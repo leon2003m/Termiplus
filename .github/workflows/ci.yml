@@ -20,7 +20,7 @@ env:
   # Go 1.24, so linting with the previous release is equivalent. Bump both
   # together once staticcheck supports 1.27.
   LINT_GO_VERSION: "1.26"
-  STATICCHECK_VERSION: "2026.2.1"
+  STATICCHECK_VERSION: "2026.2.2"
 
 jobs:
   lint:
