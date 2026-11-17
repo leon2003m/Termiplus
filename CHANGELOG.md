@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Security
+
+- The sockproxy home-archive filter now refuses a hard link that points at or
+  through a symlink earlier in the same archive. Such a link gave the symlink a
+  second name that the "nothing below a symlink" check did not track, so later
+  entries could be written through it. The effect stayed inside the throwaway
+  archive helper container; nothing reached the host.
+
 ## [1.1.2] - 2026-11-16
 
 Bugfix release for Open WebUI 0.13.3. Open WebUI 0.13.3 added a terminal
