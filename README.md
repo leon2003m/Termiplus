@@ -7,7 +7,7 @@
 > [!WARNING]
 > **Experimental. Do not use in production.** termiplus is a personal project and test environment. Most of the code was written with AI assistance and has not been independently security reviewed, so expect serious security bugs. It runs untrusted code and controls Docker on the host, so one such bug can expose the host, other users' files or your network. Run it only on a machine you can wipe, keep it off the public internet, and keep real users and real data away from it. Found a problem? See [SECURITY.md](SECURITY.md).
 
-Per-user Open Terminal containers for Open WebUI. Every user gets an isolated desktop workspace with browser, files and terminal, started on demand and stopped when idle. Users can pick a **persistent** desktop (home directory survives) or a **temporary desktop** per chat. A self-hosted replacement for the paid Open WebUI "Terminals" orchestrator.
+Per-user Open Terminal containers for Open WebUI. Every user gets an isolated desktop workspace with browser, files and terminal, started on demand and stopped when idle. Users can pick a **persistent** desktop (home directory survives) or a **temporary desktop** per chat. A GPL-3.0 alternative to the Open WebUI "Terminals" orchestrator, see [how they compare](#compared-with-open-webui-terminals).
 
 ## Focus since Open WebUI 0.13
 
@@ -50,6 +50,37 @@ Open WebUI backend ────────────────────�
 | `deploy/` | Compose file, policies, Docker runtime config, firewall script |
 
 Go standard library only, no third-party modules.
+
+## Compared with Open WebUI Terminals
+
+Open WebUI's own orchestrator, [Terminals](https://github.com/open-webui/terminals),
+also hands out per-user terminals since 0.4. This comparison is based on reading
+the source of Terminals 0.4.4 and Open Terminal 0.17.20 (2026-11-19), not on
+running them. Check upstream for changes since then.
+
+**What both do:** per-user terminals (Terminals also per chat or per model),
+CPU, memory and storage limits, idle stop and maximum lifetime, an image
+allowlist and admin-defined network settings. Both trust Open WebUI's shared key
+plus `X-User-Id`.
+
+**Where they differ:**
+
+| | termiplus | Terminals 0.4.4 |
+|---|---|---|
+| License | GPL-3.0 | Open WebUI Enterprise License: free for personal, non-commercial use; organizations need a license |
+| Docker access | Through `sockproxy`, a deny-by-default filter | Direct socket access (`aiodocker`) |
+| Runtime | gVisor or Sysbox; the socket proxy refuses other runtimes by default (`ALLOWED_RUNTIMES`) | Default Docker runtime |
+| Egress filtering | Enforced on the host (`deploy/firewall.sh`), outside the container | Optional, inside the container: its entrypoint sets iptables/dnsmasq rules (needs `NET_ADMIN`) when `OPEN_TERMINAL_ALLOWED_DOMAINS` is set |
+| Ports | Terminals stay on the internal `ot-sandbox` network | Without a network setting, container ports are published on the host (`PublishAllPorts`) |
+| Homes | Backup, restore and delete through the admin API | Persistent storage, no backup or restore |
+| Access | Keycloak/OIDC groups and per-workspace entitlements | Access to the terminal connection in Open WebUI |
+| Outside Open WebUI | MCP server, management console, view-only screen shares | None |
+| Kubernetes | No | Yes |
+| Setup | Compose files and `deploy/.env` | Configured in the Open WebUI admin UI |
+
+Pick Terminals for the simplest setup inside Open WebUI or for Kubernetes.
+Termiplus aims at stronger isolation on a single Docker host and at use outside
+Open WebUI, but it is still experimental (see the warning above).
 
 ## Layout
 
