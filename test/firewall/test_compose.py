@@ -153,7 +153,8 @@ def as_list(v):
     return list(v) if isinstance(v, (list, dict)) else [v]
 
 
-FILES = sorted(DEPLOY.glob("docker-compose*.yml"))
+# the base file first, as every deployment stacks it before its overlays
+FILES = sorted(DEPLOY.glob("docker-compose*.yml"), key=lambda f: (f.name != "docker-compose.yml", f.name))
 DOCS = {f.name: Parser(f.read_text()).parse() for f in FILES}
 SERVICES, NETWORKS = {}, {}
 for _doc in DOCS.values():
@@ -173,20 +174,39 @@ CAP_ADD = {
 }
 INTERNAL = ["ot-control", "ot-mcp", "ot-mcp-auth", "ot-mcp-ui", "ot-mcp-stream",
             "ot-mcp-kc", "kc-db", "ot-offline"]
+# the only places a tag may replace or drop what the base file sets
+TAGS = {("docker-compose.separate-vm.yml", "networks: !override"),
+        ("docker-compose.separate-vm.yml", "owui: !reset {}")}
+SIZE = re.compile(r"^(\d+(?:\.\d+)?)([bkmg]?)$", re.I)
 LOOPBACK_PORT = re.compile(r"^(127\.0\.0\.1:|\$\{[A-Z_]+:-127\.0\.0\.1:[^}]*\}:)")
 
 
-def failed_checks(svc):
-    user = str(svc.get("user", ""))
-    checks = {
-        "read_only": svc.get("read_only") is True,
-        "cap_drop": as_list(svc.get("cap_drop")) == ["ALL"],
-        "no-new-privileges": "no-new-privileges:true" in as_list(svc.get("security_opt")),
-        "user": bool(user) and user.split(":")[0] not in ("0", "root"),
-        "mem_limit": bool(svc.get("mem_limit")),
-        "pids_limit": bool(svc.get("pids_limit")),
-    }
-    return {k for k, ok in checks.items() if not ok}
+def positive(value, pattern):
+    m = pattern.match(str(value).strip())
+    return bool(m) and float(m.group(1)) > 0
+
+
+CHECKS = {
+    "read_only": lambda v: v is True,
+    "cap_drop": lambda v: as_list(v) == ["ALL"],
+    "no-new-privileges": lambda v: "no-new-privileges:true" in as_list(v),
+    "user": lambda v: bool(v) and str(v).split(":")[0] not in ("0", "root"),
+    "mem_limit": lambda v: positive(v, SIZE),
+    "pids_limit": lambda v: positive(v, re.compile(r"^(\d+)$")),
+    "cpus": lambda v: positive(v, re.compile(r"^(\d+(?:\.\d+)?)$")),
+}
+FIELD = {"no-new-privileges": "security_opt"}
+
+
+def failed_checks(svc, only_present=False):
+    failed = set()
+    for name, ok in CHECKS.items():
+        field = FIELD.get(name, name)
+        if only_present and field not in svc:
+            continue
+        if not ok(svc.get(field)):
+            failed.add(name)
+    return failed
 
 
 class ComposeHardening(unittest.TestCase):
@@ -203,6 +223,24 @@ class ComposeHardening(unittest.TestCase):
         for name, svc in OWN.items():
             with self.subTest(service=name):
                 self.assertEqual(failed_checks(svc), EXEMPT.get(name, set()))
+
+    def test_overlays_never_weaken_a_service(self):
+        # a later overlay replaces scalars, so each file must hold on its own
+        for fname, doc in DOCS.items():
+            for name, svc in (doc.get("services") or {}).items():
+                with self.subTest(file=fname, service=name):
+                    self.assertEqual(failed_checks(svc, only_present=True) - EXEMPT.get(name, set()), set())
+            for line in (DEPLOY / fname).read_text().splitlines():
+                code = strip_comment(line).strip()
+                if "!override" in code or "!reset" in code:
+                    self.assertIn((fname, code), TAGS)
+
+    def test_limit_checks_refuse_unlimited_values(self):
+        for value in ("0", "0m", "-1", "", None, "unlimited"):
+            self.assertFalse(CHECKS["mem_limit"](value), value)
+        for value in ("0", "-1", "", None, "64m"):
+            self.assertFalse(CHECKS["pids_limit"](value), value)
+        self.assertTrue(CHECKS["mem_limit"]("128m") and CHECKS["pids_limit"]("64"))
 
     def test_only_listed_services_add_capabilities(self):
         got = {n: as_list(s.get("cap_add")) for n, s in SERVICES.items() if s.get("cap_add")}
