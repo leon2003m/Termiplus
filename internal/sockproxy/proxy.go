@@ -18,7 +18,9 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +33,10 @@ type Proxy struct {
 	daemon *http.Client
 	// archiveClient has no overall timeout: home archives can take long.
 	archiveClient *http.Client
+	// volumes serialises "home volume checked, container created" against
+	// volume removal, so a home cannot vanish between the check and the
+	// create (Docker would then silently create a fresh, unchecked one).
+	volumes sync.Mutex
 
 	allowed, denied, failed atomic.Int64
 }
@@ -148,6 +154,11 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return deny("%v", err)
 		}
+		p.volumes.Lock()
+		defer p.volumes.Unlock()
+		if err := p.checkHome(r.Context(), body, !naming.ArchiveName.MatchString(name)); err != nil {
+			return err
+		}
 		return p.forward(w, r, http.MethodPost, p2, url.Values{"name": {name}}, body)
 
 	case r.Method == http.MethodPost && p2 == "/volumes/create":
@@ -175,6 +186,8 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request) error {
 		if !naming.VolumeName.MatchString(parts[1]) || len(q) != 0 {
 			return deny("volume %q not allowed", parts[1])
 		}
+		p.volumes.Lock()
+		defer p.volumes.Unlock()
 		return p.forward(w, r, http.MethodDelete, p2, nil, nil)
 
 	// image ID of an allowed terminal image, and nothing else about it: the
@@ -387,6 +400,81 @@ func (p *Proxy) resolveOwned(ctx context.Context, ref string) (string, string, i
 		return "", "", 0, deny("container %q is not managed by termiplus", ref)
 	}
 	return info.ID, name, http.StatusOK, nil
+}
+
+// checkHome makes sure the home volume a validated create mounts already
+// exists, was created through this proxy (managed label, local driver) and
+// carries the configured quota. Docker would otherwise create a missing
+// volume itself, without labels or quota. body is ValidateCreate's output.
+// quota is false for the archive helper: it never runs a workload, and it is
+// how a home created before HOME_VOLUME_SIZE was set gets exported to move
+// it onto a bounded volume.
+func (p *Proxy) checkHome(ctx context.Context, body []byte, quota bool) error {
+	var spec struct {
+		HostConfig struct {
+			Mounts []struct {
+				Source string `json:"Source"`
+			} `json:"Mounts"`
+		} `json:"HostConfig"`
+	}
+	if err := json.Unmarshal(body, &spec); err != nil {
+		return err
+	}
+	if len(spec.HostConfig.Mounts) == 0 {
+		return nil // ephemeral: no storage at all
+	}
+	vol := spec.HostConfig.Mounts[0].Source
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/volumes/"+url.PathEscape(vol), nil)
+	resp, err := p.daemon.Do(req)
+	if err != nil {
+		return fmt.Errorf("daemon: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return deny("home volume %q does not exist; create it first", vol)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("daemon volume inspect returned %d", resp.StatusCode)
+	}
+	var info struct {
+		Name    string            `json:"Name"`
+		Driver  string            `json:"Driver"`
+		Labels  map[string]string `json:"Labels"`
+		Options map[string]string `json:"Options"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
+		return fmt.Errorf("decode volume inspect: %w", err)
+	}
+	if info.Name != vol || info.Driver != "local" || info.Labels[naming.ManagedLabel] != naming.ManagedValue {
+		return deny("home volume %q is not managed by termiplus", vol)
+	}
+	// The proxy writes no driver option but the quota. With a quota
+	// configured, the volume must carry one no larger than it; a smaller one
+	// stays valid so that raising HOME_VOLUME_SIZE does not lock out existing
+	// homes (Docker cannot change a volume's options).
+	for k := range info.Options {
+		if k != "size" {
+			return deny("home volume %q has driver option %q", vol, k)
+		}
+	}
+	if quota && p.Rules.HomeVolumeSize != "" {
+		have, ok1 := volumeBytes(info.Options["size"])
+		limit, ok2 := volumeBytes(p.Rules.HomeVolumeSize)
+		if !ok1 || !ok2 || have > limit {
+			return deny("home volume %q does not carry the configured quota %s", vol, p.Rules.HomeVolumeSize)
+		}
+	}
+	return nil
+}
+
+// volumeBytes converts a size in ParseVolumeSize's form to bytes.
+func volumeBytes(v string) (int64, bool) {
+	m := volumeSizePattern.FindStringSubmatch(v)
+	if m == nil {
+		return 0, false
+	}
+	n, _ := strconv.ParseInt(m[1], 10, 64)
+	return n << map[string]uint{"M": 20, "G": 30, "T": 40}[m[2]], true
 }
 
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, method, p2 string, q url.Values, body []byte) error {

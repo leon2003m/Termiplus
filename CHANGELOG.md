@@ -12,6 +12,24 @@ All notable changes to this project are documented here. The format is based on 
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
 
+- The sockproxy now refuses to create a terminal or archive helper whose home
+  volume does not exist yet, is not labelled as managed, uses another driver or
+  carries a quota larger than `HOME_VOLUME_SIZE`. Before, Docker silently
+  created a missing named volume on its own, without the managed label and
+  without the quota, so a gateway that skipped the volume step could start a
+  terminal on an unbounded home. The volume check and the create run under one
+  lock with volume removal, so a home cannot disappear in between.
+
+### Upgrade notes
+
+- If `HOME_VOLUME_SIZE` is set now but was not when some homes were created,
+  those homes have no quota and their terminals no longer start ("does not
+  carry the configured quota"). Export such a home (the archive helper is
+  exempt from the quota check), remove it, let the terminal start once to
+  create a bounded home, then import the export; or remove `HOME_VOLUME_SIZE`.
+  Raising the size later is fine: existing homes keep their smaller quota and
+  still start.
+
 ## [1.1.2] - 2026-11-16
 
 Bugfix release for Open WebUI 0.13.3. Open WebUI 0.13.3 added a terminal
