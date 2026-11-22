@@ -171,7 +171,11 @@ process accepts `GATEWAY_URL`, `CONTROL_API_KEY[_FILE]`, `MCP_AUTH=proxy`,
 `MCP_AUDIT_FILE`, `UI_LISTEN_ADDR`, `CONSOLE_PUBLIC_URL`, `STREAM_LISTEN_ADDR`
 and `STREAM_PUBLIC_URL`. The last two names are retained for configuration
 compatibility but now serve **only `/share/`**. The console and share origin
-must differ. The optional `docker-compose.mcp-netpolicy.yml` grants the human
+must differ. The console listener answers only connections from the address of
+`UI_TRUSTED_PEER` (default `desk-auth`), the share listener only from
+`STREAM_TRUSTED_PEER` (default `desk-stream-auth`); every other peer gets 401,
+because only the own sign-in proxy may set the identity headers these listeners
+trust. The optional `docker-compose.mcp-netpolicy.yml` grants the human
 console its network-policy backend; it does not expose a model tool.
 
 **Screen-sharing kill-switch.** `MCP_SHARES=off` (case-insensitive; default and

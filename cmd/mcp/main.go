@@ -206,9 +206,11 @@ func main() {
 			}
 			srv.WithShares(shares)
 		}
-		ui := &http.Server{Addr: uiAddr, Handler: mcp.NewUI(srv, ids), ReadHeaderTimeout: 10 * time.Second}
+		// Only desk-auth may set the identity headers this listener trusts.
+		peer := config.Get("UI_TRUSTED_PEER", "desk-auth")
+		ui := &http.Server{Addr: uiAddr, Handler: mcp.OnlyFrom(peer, mcp.NewUI(srv, ids)), ReadHeaderTimeout: 10 * time.Second}
 		go func() { log.Fatal(ui.ListenAndServe()) }()
-		log.Printf("management UI listening on %s", uiAddr)
+		log.Printf("management UI listening on %s, only for %s", uiAddr, peer)
 	}
 
 	// Image-only screen shares: own listener, own origin, own sign-in proxy
@@ -228,9 +230,11 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		ds := &http.Server{Addr: streamAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		// Only desk-stream-auth may set the identity headers this listener trusts.
+		peer := config.Get("STREAM_TRUSTED_PEER", "desk-stream-auth")
+		ds := &http.Server{Addr: streamAddr, Handler: mcp.OnlyFrom(peer, h), ReadHeaderTimeout: 10 * time.Second}
 		go func() { log.Fatal(ds.ListenAndServe()) }()
-		log.Printf("screen shares listening on %s", streamAddr)
+		log.Printf("screen shares listening on %s, only for %s", streamAddr, peer)
 	}
 
 	log.Printf("termiplus mcp %s listening on %s, gateway %s, auth: %s, %s", version, addr, gatewayURL, authDesc, entDesc)

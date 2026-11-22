@@ -49,6 +49,13 @@ All notable changes to this project are documented here. The format is based on 
   create a bounded home, then import the export; or remove `HOME_VOLUME_SIZE`.
   Raising the size later is fine: existing homes keep their smaller quota and
   still start.
+- The MCP console (`:8091`) and share (`:8093`) listeners now answer only
+  connections from their own sign-in proxy. Before, any container that could
+  reach them, such as the gateway or the other proxy, could send forged
+  `X-Forwarded-User` / `X-Forwarded-Groups` headers and act as any user,
+  including an admin. Deployments that rename the proxy services must set
+  `UI_TRUSTED_PEER` and `STREAM_TRUSTED_PEER` (defaults `desk-auth` and
+  `desk-stream-auth`), or both listeners answer 401.
 
 ## [1.1.2] - 2026-11-16
 
