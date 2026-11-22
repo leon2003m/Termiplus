@@ -8,6 +8,7 @@ X-User-Id / X-Session-Id headers. Standard library only.
 """
 
 import base64
+import hashlib
 import json
 import os
 import socket
@@ -172,11 +173,50 @@ def main_checks():
     out = run(ALICE, "cat ~/scratch.txt", chat="chat-1", prefix="/p/scratch")
     check("same chat keeps its sandbox", out == "tmp", out)
 
+    cross_user_checks()
+
     print("-- interactive terminal (WebSocket)")
     out, closed = ws_terminal(ALICE, KEY)
     check("terminal session works", "ws-42" in out, out[-200:])
     out, closed = ws_terminal(ALICE, "wrong-token")
     check("wrong token closes with 4001", closed and "ws-42" not in out, out[-200:])
+
+
+def cross_user_checks():
+    """V27: what bob can reach of alice through the gateway and from his own workspace."""
+    print("-- cross-user reach through the gateway")
+    marker = "alice-marker-v27"
+    # Alice serves a marker on port 9000 inside her workspace.
+    run(ALICE, f"mkdir -p /tmp/v27 && echo {marker} > /tmp/v27/m.txt && cd /tmp/v27 && "
+               "(setsid nohup python3 -m http.server 9000 --bind 0.0.0.0 >/dev/null 2>&1 &) ; sleep 1")
+    status, body = call("GET", "/proxy/9000/m.txt", ALICE)
+    check("control: alice's app-preview route serves her marker", status == 200 and marker in body, f"{status}")
+    status, body = call("GET", "/proxy/9000/m.txt", BOB)
+    check("bob's app-preview route on port 9000 does not return alice's marker", marker not in body, f"{status}")
+    status, body = call("GET", "/proxy/9000/m.txt", BOB, "chat-v27")
+    check("same with a session header", marker not in body, f"{status}")
+
+    # The per-container key is not a gateway credential for anybody.
+    alice_key = run(ALICE, "printenv OPEN_TERMINAL_API_KEY").strip()
+    if len(alice_key) >= 16 and " " not in alice_key and "<execute failed" not in alice_key:
+        check("alice's per-container key as bearer with X-User-Id bob -> 401",
+              call("GET", "/files/cwd", BOB, key=alice_key)[0] == 401)
+        check("alice's per-container key as bearer with X-User-Id alice -> 401",
+              call("GET", "/files/cwd", ALICE, key=alice_key)[0] == 401)
+        out = run(BOB, "cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c -F -- " + json.dumps(alice_key) + " || true")
+        check("alice's key is in none of bob's /proc/*/environ", out.strip().endswith("0"), "count != 0")
+    else:
+        print("skip alice's per-container key checks: the key is not readable from her shell")
+
+    alice_hash = hashlib.sha256(ALICE.encode()).hexdigest()[:16]
+    bob_hash = hashlib.sha256(BOB.encode()).hexdigest()[:16]
+    out = run(BOB, "ls /home")
+    check("bob sees only his own home directory (ls /home)", out.split() == ["user"], out)
+    out = run(BOB, "mount | grep ot-home || true")
+    check("bob's mounts mention no home volume of alice", alice_hash not in out, "alice's volume visible")
+    check("any home volume bob sees is his own", all(bob_hash in l for l in out.splitlines() if "ot-home" in l), out)
+    out = run(BOB, "ls ~/ /tmp/v27 2>&1 | head -20")
+    check("bob does not see alice's /tmp/v27", marker not in out and "m.txt" not in out, out)
 
 
 def persistence_checks():
