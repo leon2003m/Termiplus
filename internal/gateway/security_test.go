@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,7 +34,20 @@ func resetTerminalDumps() {
 // route answers 404 as for an unknown id, alice's containers, home and
 // snapshot stay, and none of bob's requests reaches her terminals.
 func TestControlCrossUserSessionOps(t *testing.T) {
-	h := newHarness(t, withBackups(t, 3, true))
+	backups := withBackups(t, 3, true)
+	h := newHarness(t, func(o *harnessOpts) {
+		backups(o)
+		base := o.gateway
+		o.gateway = func(c *Config) {
+			base(c)
+			// desktop sessions, so preview and screen reach the owner check
+			for _, ws := range []string{"default", "scratch"} {
+				p := c.Policies[ws]
+				p.Desktop = true
+				c.Policies[ws] = p
+			}
+		}
+	})
 	var ids []string
 	for _, ws := range []string{"default", "scratch"} {
 		code, b := h.control(t, http.MethodPost, "sessions", testControlKey, "alice", `{"workspace":"`+ws+`"}`)
@@ -57,6 +72,30 @@ func TestControlCrossUserSessionOps(t *testing.T) {
 	for _, id := range ids {
 		ctrIDs[id] = h.ctr(id).id
 	}
+	frame := nativeScreen(t)
+	var screenHits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		screenHits.Add(1)
+		_, _ = w.Write(frame)
+	}))
+	defer up.Close()
+	original := h.g.mgr.addrFor
+	h.g.mgr.addrFor = func(name string, port int) string {
+		if _, ok := ctrIDs[name]; ok {
+			return strings.TrimPrefix(up.URL, "http://")
+		}
+		return original(name, port)
+	}
+	// alice herself reaches both image routes, so bob's 404 below is the
+	// owner check and not a missing desktop
+	for _, id := range ids {
+		for _, path := range []string{"preview/" + id, "screen/" + id} {
+			if code, b := h.control(t, http.MethodGet, path, testControlKey, "alice", ""); code != http.StatusOK {
+				t.Fatalf("alice %s: %d %s", path, code, b)
+			}
+		}
+	}
+	screenHits.Store(0)
 
 	resetTerminalDumps()
 	for _, id := range ids {
@@ -68,12 +107,12 @@ func TestControlCrossUserSessionOps(t *testing.T) {
 			{http.MethodGet, "screen/" + id},
 		} {
 			if code, b := h.control(t, op.method, op.path, testControlKey, "bob", ""); code != http.StatusNotFound {
-				t.Errorf("bob %s %s: want 404, got %d %s", op.method, op.path, code, b)
+				t.Errorf("bob %s %s: want 404, got %d (%d bytes)", op.method, op.path, code, len(b))
 			}
 		}
 	}
-	if d := terminalDumps(); len(d) != 0 {
-		t.Errorf("bob's requests reached alice's terminal: %q", d)
+	if d := terminalDumps(); len(d) != 0 || screenHits.Load() != 0 {
+		t.Errorf("bob's requests reached alice's terminal: %q, %d screenshots", d, screenHits.Load())
 	}
 	for id, want := range ctrIDs {
 		if c := h.ctr(id); c == nil || c.id != want || !c.running {
