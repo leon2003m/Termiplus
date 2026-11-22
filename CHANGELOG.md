@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The gateway now checks the owner of a cached terminal before routing to it.
+  Before, a ready instance in the gateway's cache was returned by container
+  name alone; only a fresh Docker inspect compared the owner label. A 64-bit
+  name-hash collision or a corrupted cache entry could therefore route one
+  user's HTTP or WebSocket traffic to another user's terminal. A mismatch is
+  now refused, and the other user's instance is left untouched.
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later

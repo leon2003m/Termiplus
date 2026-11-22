@@ -220,6 +220,13 @@ func (m *manager) ensure(ctx context.Context, userID, sessionID, policyName stri
 
 	m.mu.Lock()
 	inst := m.instances[name]
+	if inst != nil && inst.userID != userID {
+		// Same container name, different owner: a 64-bit hash collision or
+		// a corrupted cache. Refuse without touching the cached instance, so
+		// the other user's workspace is neither routed to nor disturbed.
+		m.mu.Unlock()
+		return nil, fmt.Errorf("container %s belongs to another user", name)
+	}
 	if inst != nil && inst.ready {
 		fresh := time.Since(inst.lastUsed) < probeAfter
 		m.mu.Unlock()
