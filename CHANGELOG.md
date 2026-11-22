@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format is based on 
   second name that the "nothing below a symlink" check did not track, so later
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
+- `share_desktop` no longer creates a screen-share link to a desktop session
+  whose workspace its owner is no longer entitled to. Before, a session started
+  while the owner was entitled could still be shared after the administrator
+  removed the workspace from the owner's groups. Links made earlier still run
+  until they expire (at most 24 hours) or are revoked.
 
 ## [1.1.2] - 2026-11-16
 

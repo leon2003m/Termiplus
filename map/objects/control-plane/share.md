@@ -47,6 +47,11 @@ The source path is `internal/mcp/shares.go`, `internal/mcp/stream.go`,
 `internal/preview/response.go`. Slow-reader cancellation and admission regressions
 live in `internal/mcp/stream_test.go`; callback lifetime and image budgets are
 tested in `internal/preview/response_test.go`.
+Creating a link needs the owner's current entitlement to the session's
+workspace (`shares.go:shareDesktop`,
+`shares_entitlement_test.go:TestShareCreateNeedsCurrentEntitlement`). A link
+made before the owner lost the workspace keeps working until it expires or is
+revoked: the viewer path knows only the owner id, not the owner's groups.
 The console's named-recipient picker requires ownership and entitlement and
 only returns exact enabled usernames; it never enumerates the directory.
 Protocol/ownership tests live in `internal/gateway/mcp_homes_e2e_test.go`.

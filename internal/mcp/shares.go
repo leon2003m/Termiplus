@@ -285,6 +285,10 @@ func (s *Server) shareDesktop(ctx context.Context, p Principal, args map[string]
 	if !sess.Desktop {
 		return nil, fmt.Errorf("session %q has no desktop to share", id)
 	}
+	// A session can outlive its owner's entitlement; a new link must not.
+	if !s.entitlements().Allowed(p, sess.Workspace) {
+		return nil, fmt.Errorf("you are no longer entitled to workspace %q", sess.Workspace)
+	}
 	ttl := shareDefaultTTL
 	if m, ok := args["minutes"].(float64); ok {
 		ttl = time.Duration(m) * time.Minute
