@@ -31,6 +31,13 @@ against a client that already holds credentials. Native desktop/browser/files/
 execution are supplied by the selected Open WebUI connection, not these tools.
 MCP provisioning does not automatically attach a chat to a connection.
 
+Tool errors reach the caller through `clientError` (`server.go`): a backend
+answer (gateway detail, validation text) passes through, but a failure to reach
+the gateway or Keycloak (`*url.Error`/`net.Error`) is logged and returned as
+`errBackendUnavailable`, so internal URLs and addresses never reach a chat model
+or the console. The audit log keeps the full error for admins
+(`error_leak_test.go:TestToolErrorsHideInternalAddresses`).
+
 MCP App: `internal/mcp/app.go` adds the read-only `open_workspaces` entry
 tool (model + app visible, `structuredContent`) and serves the embedded panel
 `internal/mcp/app/workspaces.html` via `resources/list|read` (authenticated).
