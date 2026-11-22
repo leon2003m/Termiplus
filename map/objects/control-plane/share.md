@@ -50,6 +50,9 @@ tested in `internal/preview/response_test.go`.
 The console's named-recipient picker requires ownership and entitlement and
 only returns exact enabled usernames; it never enumerates the directory.
 Protocol/ownership tests live in `internal/gateway/mcp_homes_e2e_test.go`.
+Link scope is tested in `internal/mcp/share_security_test.go` (`TestShareLinkScope`:
+one viewer, one session, image only; viewer headers and query never change the
+upstream session, user or control key).
 See [native desktop](../../processes/desktop-stream.md).
 
 ## Kill-switch (`MCP_SHARES=off`, `-tags noshare`)

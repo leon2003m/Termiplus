@@ -47,6 +47,7 @@ Citations: `internal/mcp/mcp.go:22` (Principal), `internal/mcp/mcp.go:104-105` (
 ## See
 
 - Source: `internal/mcp/auth.go`, `internal/mcp/mcp.go`
+- Tests: `internal/mcp/security_test.go` (`TestUIForgedIdentityNeverReachesGateway`: forged headers, query and body fields never change the console user sent to the gateway; `TestProxyIdentityHeaderLookalikes`: underscore look-alike headers and literal role names grant nothing)
 - Rule: [../../../AGENTS.md](../../../AGENTS.md). Auth code is never hand-rolled; use oauth2-proxy.
 
 ## Native integration update (2026-11-04)
