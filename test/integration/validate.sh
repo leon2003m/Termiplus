@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Live security validation for v0.1.0 (test/integration/VALIDATION.md, V1-V16).
+# Live security validation (test/integration/VALIDATION.md, V1-V32).
 #
 #   sudo RUNTIME=sysbox-runc test/integration/validate.sh
 #   sudo RUNTIME=runsc       test/integration/validate.sh
 #   BUILD=0 ...   # reuse images tagged :it (e.g. after run.sh)
+#   QUOTA=1 ...   # also run V29 (needs /var/lib/docker on XFS with prjquota)
 #
 # Needs root on a throwaway host or VM: it applies deploy/firewall.sh, flushes
 # its chains for V1 and leaves the host firewall rules of the last run in place.
@@ -34,6 +35,7 @@ SCEN=""
 scenario() { SCEN="$1"; RESULT[$SCEN]="${RESULT[$SCEN]:-PASS}"; log "$1 - $2"; }
 pass() { echo "PASS  [$SCEN] $*"; }
 fail() { echo "FAIL  [$SCEN] $*"; RESULT[$SCEN]=FAIL; }
+skip() { echo "SKIP  [$SCEN] $*"; if [ "${RESULT[$SCEN]}" = PASS ]; then RESULT[$SCEN]=SKIP; fi; }
 expect() { # description, expected exit (0 = must succeed, 1 = must fail), command...
   local d="$1" want="$2"; shift 2
   if "$@" >/dev/null 2>&1; then got=0; else got=1; fi
@@ -42,13 +44,15 @@ expect() { # description, expected exit (0 = must succeed, 1 = must fail), comma
 
 compose() {
   docker compose -p "$PROJECT" -f "$WORK/deploy/docker-compose.yml" -f "$WORK/deploy/docker-compose.netpolicy.yml" \
-    -f "$WORK/deploy/val.override.yml" "$@"
+    -f "$WORK/deploy/docker-compose.offline.yml" -f "$WORK/deploy/val.override.yml" "$@"
 }
 
 cleanup() {
   log "cleanup"
   if [ -n "$WATCH_PID" ]; then kill -- "-$WATCH_PID" >/dev/null 2>&1 || true; fi
   docker rm -f tp-val-client >/dev/null 2>&1 || true
+  if [ -n "$LISTEN_PID" ]; then kill "$LISTEN_PID" >/dev/null 2>&1 || true; fi
+  rm -f "$MARKER" /run/tp-val-escape
   if [ -n "$INT_PID" ]; then kill "$INT_PID" >/dev/null 2>&1 || true; fi
   ip netns del "$INT_NS" >/dev/null 2>&1 || true
   ip link del tp-val-h >/dev/null 2>&1 || true
@@ -58,9 +62,11 @@ cleanup() {
   mapfile -t vols < <(docker volume ls -q --filter label=termiplus.managed=true)
   if [ "${#vols[@]}" -gt 0 ]; then docker volume rm "${vols[@]}" >/dev/null 2>&1 || true; fi
   docker volume rm -f "$FOREIGN_VOL" >/dev/null 2>&1 || true
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    docker network inspect ot-sandbox >/dev/null 2>&1 || break
-    docker network rm ot-sandbox >/dev/null 2>&1 || sleep 3
+  for net in ot-sandbox ot-offline; do
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      docker network inspect "$net" >/dev/null 2>&1 || break
+      docker network rm "$net" >/dev/null 2>&1 || sleep 3
+    done
   done
   if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui >/dev/null 2>&1 || true; fi
   rm -rf "$WORK"
@@ -68,12 +74,14 @@ cleanup() {
 FOREIGN_VOL=""
 INT_PID=""
 WATCH_PID=""
+LISTEN_PID=""
+MARKER=/run/tp-val-marker
 trap cleanup EXIT
 
 if [ "$(docker ps -aq --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
   [ "$(docker volume ls -q --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-  docker network inspect ot-sandbox >/dev/null 2>&1; then
-  echo "Refusing to run: this host has termiplus containers, home volumes or ot-sandbox." >&2
+  docker network inspect ot-sandbox >/dev/null 2>&1 || docker network inspect ot-offline >/dev/null 2>&1; then
+  echo "Refusing to run: this host has termiplus containers, home volumes, ot-sandbox or ot-offline." >&2
   trap - EXIT
   rm -rf "$WORK"
   exit 1
@@ -86,6 +94,8 @@ if [ "${BUILD:-1}" = 1 ]; then
   docker build -q -t "$REG/termiplus-terminal:$TAG" "$ROOT/image" >/dev/null
 fi
 docker build -q -t "$REG/termiplus-dns-forwarder:$TAG" "$ROOT/deploy/dns-forwarder" >/dev/null
+# V31 starts the MCP image with bad settings; nothing else uses it here.
+docker build -q --target mcp -t "$REG/termiplus-mcp:$TAG" "$ROOT" >/dev/null
 TERM_IMG="$REG/termiplus-terminal:$TAG"
 
 log "prepare deployment in $WORK (runtime $RUNTIME)"
@@ -100,7 +110,9 @@ cat >"$WORK/deploy/policies.json" <<JSON
 {
   "default": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512 },
   "scratch": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512,
-               "storage": "ephemeral", "idle_timeout": "5m", "max_per_user": 2 }
+               "storage": "ephemeral", "idle_timeout": "5m", "max_per_user": 2 },
+  "offline": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512,
+               "egress": "offline" }
 }
 JSON
 cat >"$WORK/deploy/val.override.yml" <<YAML
@@ -121,13 +133,19 @@ TERMIPLUS_VERSION=$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 DNS_UPSTREAM=$UPSTREAM
 ENV
+if [ "${QUOTA:-0}" = 1 ]; then
+  printf 'HOME_VOLUME_SIZE=64M\nCONTAINER_ROOTFS_SIZE=256M\n' >>"$WORK/deploy/.env"
+fi
+# A harmless host file that no workspace may ever read (V22, V23).
+echo "tp-val-marker $(openssl rand -hex 8)" >"$MARKER"
+chmod 0600 "$MARKER"
 
 if ! docker network inspect owui >/dev/null 2>&1; then
   docker network create owui >/dev/null
   CREATED_OWUI=1
 fi
 
-log "start stack (base + netpolicy overlay)"
+log "start stack (base + netpolicy + offline overlays)"
 compose --env-file "$WORK/deploy/.env" up -d --no-build --pull never --wait --wait-timeout 180
 "$WORK/deploy/firewall.sh" >/dev/null
 # As termiplus-portlock.service does live: a new terminal's locked bridge port
