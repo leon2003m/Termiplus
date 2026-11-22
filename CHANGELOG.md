@@ -62,6 +62,10 @@ All notable changes to this project are documented here. The format is based on 
   including an admin. Deployments that rename the proxy services must set
   `UI_TRUSTED_PEER` and `STREAM_TRUSTED_PEER` (defaults `desk-auth` and
   `desk-stream-auth`), or both listeners answer 401.
+- The gateway now refuses snapshot list, download, delete and restore requests
+  while the home volume exists with another user's owner label (404, logged).
+  Before, the snapshot directory was chosen by name alone. A failed volume check
+  answers 502. Snapshots of a home that no longer exists stay reachable.
 
 ## [1.1.2] - 2026-11-16
 

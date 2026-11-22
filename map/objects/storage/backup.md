@@ -22,9 +22,10 @@ Homes are Docker volumes, so a reset or a departure would otherwise destroy data
 - A create that would prune the oldest snapshot is refused (409) unless it carries `?prune=1`. The MCP server sends that only after the human confirmation, and the gateway checks it under the store lock, so overlapping creates cannot both prune.
 - Tar entries are `user/...`, the `exportHome` format. Restores go back through the [archive helper](../workspaces/archive-helper.md), which filters uploaded tars.
 - Snapshots and departed archives share export admission and byte limits: one running or queued export per user, global export slots, a deadline, and (when configured) caps on raw tar bytes and cumulative logical member sizes. Oversized sparse members are refused before reading their body.
+- Snapshot list, download, delete and restore are refused (404) while the home volume exists with another user's owner label; a failed volume check answers 502. An absent volume passes, so snapshots stay reachable after the home is gone.
 - Without `BACKUP_DIR`, snapshots, user archives and departed handling answer "not configured". The MCP overlay sets it to `/data/backups`.
 
-Citations: `internal/gateway/backups.go:20-27` (doc), `:36` (id regexp), `:46` (Backup), `:52` (backupStore), `:59` (newBackupStore), `:71` (homeDir), `:113` (create), `internal/gateway/gateway.go:57-59`, `:200-201`, `cmd/gateway/main.go:76-77`, `internal/gateway/userhomes.go`: `restoreBackup`, `archiveUser`, `restoreUser`; `internal/gateway/homes.go`: `exportHome`, `copyHomeArchive`; `deploy/docker-compose.mcp.yml:118`.
+Citations: `internal/gateway/backups.go:20-27` (doc), `:36` (id regexp), `:46` (Backup), `:52` (backupStore), `:59` (newBackupStore), `:71` (homeDir), `:113` (create), `internal/gateway/gateway.go:57-59`, `:200-201`, `cmd/gateway/main.go:76-77`, `internal/gateway/userhomes.go`: `restoreBackup`, `archiveUser`, `restoreUser`, `:290` (serveHomeControl), `:305` + `:372` (snapshotOwnerOK); `internal/gateway/homes.go`: `exportHome`, `copyHomeArchive`, `:55` (ownedVolume), `:74` (checkHomeOwner); `deploy/docker-compose.mcp.yml:118`.
 
 ## Connected to
 
