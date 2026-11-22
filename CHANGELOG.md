@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The gateway now refuses a request that repeats `X-User-Id` or
+  `X-Session-Id` (400), or `Authorization` or `X-Admin-Key` (401), on the
+  terminal API, WebSocket upgrades, `/control/v1` and `/admin`. Before, it
+  used the first copy; a proxy in front that read a different copy could
+  disagree with the gateway about which user or key was meant. The control
+  key already had this check.
+
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later
