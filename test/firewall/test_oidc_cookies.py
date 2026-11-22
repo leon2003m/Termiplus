@@ -4,15 +4,18 @@ oauth2-proxy v7 defaults to a 168h cookie and never refreshes it, so a user
 removed from a group, or disabled in Keycloak, kept console and share access
 for up to a week (audit item OIDC-01). Both cookie-session proxies must refresh
 within minutes (the refresh re-reads the groups claim and fails for a disabled
-user) and expire within a working day.
+user). Each refresh renews the cookie, so the absolute session limit is the
+Keycloak realm's ssoSessionMaxLifespan, pinned here to a working day as well.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy" / "docker-compose.desktop.yml"
+REALM = ROOT / "deploy" / "keycloak" / "realm-termiplus.json.tmpl"
 SERVICES = ("desk-auth", "desk-stream-auth")
 MAX_REFRESH_S = 15 * 60
 MAX_EXPIRE_S = 12 * 3600
@@ -79,6 +82,19 @@ class DesktopCookieLifetime(unittest.TestCase):
                 self.assertLessEqual(expire, MAX_EXPIRE_S)
                 # oauth2-proxy refuses to start unless refresh < expire.
                 self.assertLess(refresh, expire)
+
+    def test_realm_caps_session_age(self):
+        # Refreshes renew the cookie; only the realm's SSO maximum ends an
+        # active session. Keycloak's 10h default is not relied on.
+        realm = json.loads(REALM.read_text())
+        max_life = realm.get("ssoSessionMaxLifespan")
+        idle = realm.get("ssoSessionIdleTimeout")
+        self.assertIsInstance(max_life, int)
+        self.assertIsInstance(idle, int)
+        self.assertGreater(max_life, 0)
+        self.assertLessEqual(max_life, MAX_EXPIRE_S)
+        self.assertGreater(idle, MAX_REFRESH_S)
+        self.assertLessEqual(idle, max_life)
 
     def test_duration_parser(self):
         self.assertEqual(duration("5m"), 300)

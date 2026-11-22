@@ -33,7 +33,7 @@ that join existing services through `!override`/merge. For example, without the 
 | `docker-compose.mqtt.yml` | gateway metrics to an MQTT broker | base |
 | `docker-compose.offline.yml` | network `ot-offline` (internal, icc off), gateway at 172.30.1.2, `OFFLINE_NETWORK` for gateway and sockproxy | base; host `firewall.sh`; after separate-vm |
 
-The browser sign-in proxies `desk-auth` and `desk-stream-auth` set `--cookie-refresh=5m` and `--cookie-expire=8h`: each refresh re-reads the Keycloak groups claim and fails for a disabled user, so a removed or disabled user loses console and share access within minutes instead of the oauth2-proxy default of 168h (`test/firewall/test_oidc_cookies.py`). `mcp-auth` takes bearer tokens only and has no cookie session.
+The browser sign-in proxies `desk-auth` and `desk-stream-auth` set `--cookie-refresh=5m` and `--cookie-expire=8h`: each refresh re-reads the Keycloak groups claim and fails for a disabled user, so a removed or disabled user loses console and share access within minutes instead of the oauth2-proxy default of 168h. A refresh renews the cookie, so the absolute limit is the realm's `ssoSessionMaxLifespan` (8h, `deploy/keycloak/realm-termiplus.json.tmpl`; imported on first start only) (`test/firewall/test_oidc_cookies.py`). `mcp-auth` takes bearer tokens only and has no cookie session.
 
 Policy data lives in `deploy/policies.json` ([Policy](../workspaces/policy.md)). Secrets live in `deploy/secrets/` (gitignored). Host pieces (`firewall.sh`, systemd units, `daemon.json`, `sysctl.d/`) are installed outside compose.
 

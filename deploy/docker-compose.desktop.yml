@@ -35,8 +35,10 @@ services:
       - --cookie-name=_termiplus_desk
       # Short sessions (OIDC-01): every 5 minutes the session is refreshed
       # with Keycloak, which re-reads the groups claim and fails for a
-      # disabled user (then a new login is required). The cookie itself ends
-      # after 8h. The v7 defaults (168h, no refresh) kept removed users in.
+      # disabled user (then a new login is required). Each refresh renews the
+      # 8h cookie, so the absolute limit is the realm's ssoSessionMaxLifespan
+      # (8h, realm-termiplus.json.tmpl): after it the refresh fails. The v7
+      # defaults (168h, no refresh) kept removed users in for a week.
       - --cookie-refresh=5m
       - --cookie-expire=8h
       - --email-domain=*
@@ -88,8 +90,10 @@ services:
       - --cookie-name=_termiplus_dstream
       # Short sessions (OIDC-01): every 5 minutes the session is refreshed
       # with Keycloak, which re-reads the groups claim and fails for a
-      # disabled user (then a new login is required). The cookie itself ends
-      # after 8h. The v7 defaults (168h, no refresh) kept removed users in.
+      # disabled user (then a new login is required). Each refresh renews the
+      # 8h cookie, so the absolute limit is the realm's ssoSessionMaxLifespan
+      # (8h, realm-termiplus.json.tmpl): after it the refresh fails. The v7
+      # defaults (168h, no refresh) kept removed users in for a week.
       - --cookie-refresh=5m
       - --cookie-expire=8h
       - --email-domain=*
