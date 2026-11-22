@@ -33,6 +33,7 @@ test-firewall: ## Unprivileged source identity and transactional firewall regres
 	python3 -I -B test/firewall/test_units.py
 	python3 -I -B test/firewall/test_policy.py
 	python3 -I -B test/firewall/test_dns_forwarder.py
+	python3 -I -B test/firewall/test_oidc_cookies.py
 
 cover: ## Tests with coverage report
 	go test -race -count=1 -coverprofile=coverage.out ./...

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The console and screen-share sign-in (`desk-auth`, `desk-stream-auth`)
+  now refreshes its session with Keycloak every 5 minutes and ends it after
+  8 hours. Before, oauth2-proxy's defaults kept a session for 7 days without
+  re-checking, so a user removed from a group or disabled in Keycloak kept
+  access until the cookie expired.
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later
