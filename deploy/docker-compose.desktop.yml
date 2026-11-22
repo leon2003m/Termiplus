@@ -96,6 +96,10 @@ services:
       # defaults (168h, no refresh) kept removed users in for a week.
       - --cookie-refresh=5m
       - --cookie-expire=8h
+      # Share URLs carry their token in the path and are polled every 5s;
+      # request logs would keep every viewed token (OIDC-05). Auth events,
+      # which carry no URI, are still logged.
+      - --request-logging=false
       - --email-domain=*
       - --skip-provider-button=true
       # Behind the TLS reverse proxy; trust its X-Forwarded-* headers.

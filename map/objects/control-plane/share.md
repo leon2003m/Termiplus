@@ -19,7 +19,7 @@ OIDC subject. `MCP_SHARES_FILE` persists the store.
 (`STREAM_LISTEN_ADDR`, legacy name) serves only `/share/`. Recipients get a
 normalized native desktop PNG every five seconds, never arbitrary container
 HTML, VNC bytes, audio, input or clipboard. They still sign in through
-`desk-stream-auth`. Expiry/revoke cancels in-flight reads, interrupts blocked
+`desk-stream-auth`, which runs with `--request-logging=false` because the token is in the polled path and would otherwise fill its logs (`test/firewall/test_share_logging.py`). Expiry/revoke cancels in-flight reads, interrupts blocked
 socket writes and wins over late responses. Request deadlines are 15 seconds
 for screens and five for console previews. Workspace fetches have an independent
 three-second deadline covering headers and body; timeout returns 504. After
