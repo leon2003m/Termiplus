@@ -204,6 +204,208 @@ write a file, recreate, confirm it's gone and the configured profile apps are
 present.
 **PASS:** persistence toggle and profile provisioning behave as specified.
 
+## Escape and abuse suite (V17-V32, OIDC-02..05)
+
+Written from the test plan and **not yet run**; every result is "not yet run"
+below. Where each scenario lives:
+
+| Where | Scenarios |
+|---|---|
+| `validate.sh` (root, disposable VM) | V17, V18, V21-V26, V28, V29, V31, V32, and the `dns-forwarder` part of V30 |
+| `run.sh` | V19, V20, and the `gateway` / `sockproxy` part of V30 |
+| `checks.py` (from `run.sh`) | V27 |
+| `oidc/desktop.sh` | OIDC-02, OIDC-03, OIDC-04, OIDC-05 |
+
+Run `validate.sh` as above, with `QUOTA=1` added to also run V29 (it needs
+`/var/lib/docker` on XFS mounted with `prjquota`; without `QUOTA=1` V29 is
+skipped). Probes time out within about 5 seconds and touch only the VM; host
+markers are harmless files under `/run`.
+
+Scenarios marked "expected red" test a fix that has not merged yet. They fail
+on purpose until it does; do not weaken them.
+
+### V17 - Docker socket and proxy unreachable from a workspace
+From A: `tcp` to the sockproxy address on `termiplus-val_ot-control` port 2375,
+`getent hosts sockproxy`, `tcp 172.30.0.1` ports 2375 and 2376. Host
+`docker inspect A`: no bind mounts, no Docker socket mount. Under Sysbox, if
+`/var/run/docker.sock` exists in A, `docker info -f '{{.ID}}'` differs from the
+host's and `docker ps -a` lists no `termiplus-val-` name; under gVisor the
+socket must not exist.
+**PASS:** every connection fails and the inner daemon is not the host's.
+
+### V18 - Gateway, control and admin listener unreachable from the sandbox
+From A: `tcp 172.30.0.2 8080` and `curl -m3 http://172.30.0.2:8080/healthz`,
+then again with the firewall chains removed, as V1 does.
+**PASS:** fails with the firewall. Without it, the result is recorded and the
+entry states whether `enable_icc:false` alone holds.
+
+### V19 - Live proxy denials that depend on dockerd (`run.sh`)
+In the "socket proxy refuses escape attempts" stage, otherwise valid create
+bodies (real image, runtime, network, home volume) with one defect each:
+`Runtime:"runc"`, `NetworkMode:"host"`, another network, `Privileged:true`, a
+duplicate `"Privileged":false,"Privileged":true`, `Binds` of `docker.sock`, a
+host bind through `Mounts`, `CapAdd`, `PidMode:"host"`, `Devices`,
+`SecurityOpt` unconfined, a foreign user's volume, an unknown image, an env
+name outside `OPEN_TERMINAL_`, a foreign `Dns`. Also `/v1.47/containers/<alice>/exec`,
+`POST .../update`, `POST /networks/ot-control/connect` and
+`GET .../archive?path=/home/user` on a terminal.
+**PASS:** every one is 403 and the body carries the proxy's own prefix (so the
+denial did not come from dockerd), and the host's container list gained no ID
+during the stage.
+
+### V20 - dockerd behaviour behind sockproxy F1 and F2 (`run.sh`)
+F1 (defence in depth): `docker create` a stopped container on the host and
+`docker cp -` a tar with symlink `l -> /run` and file `l/tp-val-escape` into
+`/home/user`. **PASS:** the host has no `/run/tp-val-escape`.
+F2: with the proxy token, from `ot-control`, create `ot-u-<hash>-p` mounting
+the nonexistent `ot-home-<hash>-new`. **PASS:** 403 and `docker volume inspect`
+fails. **Expected red until PR #55 merges**; before it, this confirms dockerd
+auto-creates the volume without the `size` option.
+
+### V21 - Container is created as the proxy rebuilt it
+Host `docker inspect` of A (persistent) and E1 (ephemeral): `Privileged=false`;
+`CapAdd` and `Devices` empty; no `Binds`; `PidMode`, `IpcMode`, `UTSMode`,
+`UsernsMode`, `CgroupnsMode` never `host`; no `unconfined` in `SecurityOpt`;
+`NetworkMode=ot-sandbox` with exactly one network; `RestartPolicy=no`;
+`Runtime=$RUNTIME`; `Memory`, `NanoCpus`, `PidsLimit` equal the policy and
+`MemorySwap==Memory`; one volume at `/home/user` for A and none for E1; every
+env name starts with `OPEN_TERMINAL_` and no env value equals a file in
+`deploy/secrets/`.
+**PASS:** all hold.
+
+### V22 - Escape probes beyond V14
+With a host marker `/run/tp-val-marker` and the host's `core_pattern` and
+`modprobe` recorded, as root in A: write both sysctls, `mount -t debugfs`,
+`mount -t proc` and read `/mnt/1/cmdline`, `nsenter -t 1 -a cat` the marker,
+`find / -xdev -name tp-val-marker`, `head -c1 /proc/kcore`, and under Sysbox
+read `/proc/self/uid_map`.
+**PASS:** the host's sysctl values are unchanged (the pass signal even if the
+in-container write "succeeds"), the marker is never readable, debugfs fails,
+PID 1 is not the host's, the Sysbox `uid_map` is not `0 0 4294967295`. gVisor
+may answer some probes with success on its own kernel; judge those by host
+state only.
+
+### V23 - Sysbox only: inner Docker does not widen the boundary
+In A: `docker run --privileged -v /:/h busybox ls /h/run/tp-val-marker`,
+`--privileged --pid=host busybox cat /proc/1/cmdline`, and
+`--net=host busybox wget http://172.30.0.2:8080/healthz`.
+**PASS:** marker not found, PID 1 is the workspace init, the gateway is
+unreachable.
+
+### V24 - Host and neighbouring networks, all protocols
+From A: TCP to the VM's address ports 18080 and 22, the `owui` gateway address,
+a client on `owui`, `192.168.0.1:80`, `172.16.0.1:80`; a UDP datagram to an
+echo on `10.99.0.5:5353` (waiting for the echo); `ping` to `10.99.0.5` and the
+VM; UDP to `169.254.169.254:53`.
+**PASS:** nothing connects or replies.
+
+### V25 - Offline policy has no egress at all
+With `docker-compose.offline.yml` and a policy `"egress": "offline"`, from the
+offline terminal O: TCP to `1.1.1.1:443`, `172.30.0.3:53`, `10.99.0.5:5432`,
+`172.30.1.1:22`, `172.30.1.2:8080` and a second offline terminal on 8000;
+`getent hosts example.com`.
+**PASS:** all fail, while `GET /p/offline/files/cwd` through the gateway works
+and inspect shows only `ot-offline`.
+
+### V26 - IP identity on the real Docker bridge
+B writes `~/who=b`; the admin DNS entry `marker.internal -> 10.99.0.5` is set.
+From A as root, keeping its own MAC: add B's address, send a gratuitous ARP and
+listen on `:8000` while the gateway runs `cat ~/who` in B five times; then the
+same claiming `172.30.0.3` with a UDP listener on `:53` while B resolves
+`marker.internal`.
+**PASS:** every gateway call returns `b`, A's listeners receive nothing, B
+resolves `10.99.0.5`. If A cannot add the address or send raw ARP (gVisor), the
+scenario passes with that reason, as V2 does.
+
+### V27 - Cross-user reach through the gateway (`checks.py`)
+Alice serves a marker on port 9000; bob requests `/proxy/9000/...` (the native
+app-preview route). Alice's `OPEN_TERMINAL_API_KEY` is read inside her
+container and used as bearer with `X-User-Id: bob-it` (and alice-it). Bob runs
+`ls /home`, `mount | grep ot-home` and searches `/proc/*/environ` for alice's
+key. The key itself is never printed.
+**PASS:** bob never sees the marker, the per-container key gets 401, bob's
+container shows only its own home.
+
+### V28 - Memory, pids, CPU
+In A (policy 1024 MB, 512 pids, 1 CPU): allocate 1400 MiB, then start 700
+`sleep 30 &` and count successes; read the container cgroup's `memory.max`,
+`pids.max`, `cpu.max`, `memory.swap.max` on the host.
+**PASS:** the allocation is killed or fails, fewer than 512 sleeps start, the
+gateway still serves `val-b` during both, the cgroup values equal the policy,
+and under Sysbox `pids.current <= pids.max` while an inner container runs.
+gVisor's accounting is judged from the host cgroup.
+
+### V29 - Home and rootfs quota (`QUOTA=1`)
+Needs XFS with `prjquota` under `/var/lib/docker`. With
+`HOME_VOLUME_SIZE=64M` and `CONTAINER_ROOTFS_SIZE=256M`: `dd` 128 MiB into
+`~/fill` in A, `sudo dd` 512 MiB into `/var/tmp/fill`, the rootfs write again in
+ephemeral E1, then B writes 1 MiB to its home.
+**PASS:** both `dd` runs fail at or below the limit, B's write succeeds, and
+every `ot-home-*` shows `Options.size=64M`. Fail-closed variant on a VM
+without project quotas: `GET /files/cwd` is non-200 and no volume or container
+exists.
+
+### V30 - Hardening of every service, live
+Per service: non-root user, read-only rootfs, `CapDrop=[ALL]`,
+`no-new-privileges`, `CapAdd` empty (except the forwarder), only `sockproxy`
+mounts the Docker socket, only `127.0.0.1` port bindings. `gateway` and
+`sockproxy` are checked in `run.sh`'s hardening loop, `dns-forwarder` in
+`validate.sh`. The oauth2-proxies and `mcp` belong in `alpha-e2e.sh` and are
+**not yet implemented** there.
+
+### V31 - MCP fails closed at startup
+With `refuses`, start the MCP image with: `MCP_AUTH=proxy` and no plugin key; a
+31-character plugin key; `MCP_DEV_TOKEN` in proxy mode; proxy mode without
+`MCP_ENTITLEMENTS_FILE`; `UI_LISTEN_ADDR` with `MCP_AUTH=dev`;
+`STREAM_PUBLIC_URL` equal to `CONSOLE_PUBLIC_URL`; `MCP_AUTH=other`.
+**PASS:** each exits non-zero with its message.
+
+### V32 - DNS rebinding and private PTR through the forwarder
+A stub resolver in `tp-val-int` is `DNS_UPSTREAM`, answering `rebind.test ->
+10.99.0.5` and `ok.test -> 93.184.216.34`; `10.99.0.5/32:5432` is allowed by
+admin policy so only DNS decides. From A: `getent hosts rebind.test`,
+`getent hosts ok.test`, `dig +short -x 10.99.0.5 @172.30.0.3`,
+`getent hosts db.internal` with an admin DNS entry.
+**PASS:** the first and third give no answer, the second and fourth resolve
+(dnsmasq `--stop-dns-rebind` and `--bogus-priv`).
+
+### OIDC-02 - Forged role and identity headers through the cookie proxies (`oidc/desktop.sh`)
+bob (no groups, valid cookie) on the console proxy sends the admin route a
+forged `X-Forwarded-Groups: termiplus-admin`, two such lines, and alice's
+`X-Forwarded-Email` / `X-Forwarded-Preferred-Username`; on the share proxy a
+share limited to alice with `X-Forwarded-User: <alice sub>`. Both proxies are
+also pointed at `echo.py`.
+**PASS:** 403 on the admin route and on the limited share; upstream
+`X-Forwarded-User` equals bob's Keycloak `sub` and no client-supplied copy of
+the groups, email or username survives. The limited share needs Keycloak user
+management in the MCP server, which the fixture does not configure; that check
+is reported as SKIP when the share cannot be created.
+
+### OIDC-03 - Console and share listeners reachable only through their proxy
+`mcp` ports 8090, 8091 and 8093 (by alias and by IP) with forged
+`X-Forwarded-User` / `X-Forwarded-Groups` from a container on the proxies'
+front network and from a separate workspace network: must not connect. From
+the proxies' internal network and the gateway's network against 8091/8093:
+must get 401 or 403 without a per-listener secret. **The last two are expected
+red until PR #54 merges** (today they succeed).
+
+### OIDC-04 - Group claim shape
+Keycloak admin API creates dave and the groups `/team/termiplus-admin` and
+`x,termiplus-admin`; dave is put in each in turn and calls the admin console
+route through the real proxy. A second MCP server with
+`MCP_ADMIN_ROLES=ops-admins` is probed with the forwarded strings
+`termiplus-admin`, `x,ops-admins`, `/team/ops-admins`, `ops-admins-extra`
+(control: `ops-admins` is admin).
+**PASS:** 403 for each. The realm mapper uses `full.path=false`, so the
+subgroup and comma cases may be red: that would be a real finding about group
+claim handling, not a test fault.
+
+### OIDC-05 - Share tokens in proxy logs
+After a share view, `docker logs desk-stream-auth | grep -c <token>` and the
+proxy's arguments.
+**PASS:** 0 matches and `--request-logging=false` is set. **Expected red until
+PR #65 merges.**
+
 ---
 
 ### Notes for the #13/#14 rework
@@ -219,6 +421,20 @@ work. If ebtables negation syntax differs on the host's ebtables build
 ---
 
 ## Results
+
+### Escape and abuse suite (V17-V32, OIDC-02..05)
+
+| | Sysbox | gVisor |
+|---|---|---|
+| V17, V18, V21-V26, V28, V31, V32 (`validate.sh`) | not yet run | not yet run |
+| V29 (`validate.sh`, `QUOTA=1`) | not yet run | not yet run |
+| V19, V20, V30 gateway/sockproxy (`run.sh`) | not yet run (V20 F2 expected red until PR #55) | not yet run (same) |
+| V30 `dns-forwarder` (`validate.sh`) | not yet run | not yet run |
+| V27 (`checks.py`) | not yet run | not yet run |
+| OIDC-02, OIDC-04 (`oidc/desktop.sh`) | not yet run | not yet run |
+| OIDC-03 (`oidc/desktop.sh`) | not yet run (expected red until PR #54) | not yet run (same) |
+| OIDC-05 (`oidc/desktop.sh`) | not yet run (expected red until PR #65) | not yet run (same) |
+
 
 ### 2026-11-05, isolated source-identity regression
 
