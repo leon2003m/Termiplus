@@ -215,6 +215,7 @@ below. Where each scenario lives:
 | `run.sh` | V19, V20, and the `gateway` / `sockproxy` part of V30 |
 | `checks.py` (from `run.sh`) | V27 |
 | `oidc/desktop.sh` | OIDC-02, OIDC-03, OIDC-04, OIDC-05 |
+| `alpha-e2e.sh` | the `mcp` / sign-in proxy part of V30 |
 
 Run `validate.sh` as above, with `QUOTA=1` added to also run V29 (it needs
 `/var/lib/docker` on XFS mounted with `prjquota`; without `QUOTA=1` V29 is
@@ -242,7 +243,7 @@ entry states whether `enable_icc:false` alone holds.
 ### V19 - Live proxy denials that depend on dockerd (`run.sh`)
 In the "socket proxy refuses escape attempts" stage, otherwise valid create
 bodies (real image, runtime, network, home volume) with one defect each:
-`Runtime:"runc"`, `NetworkMode:"host"`, another network, `Privileged:true`, a
+`Runtime:"runc"` (skipped under `RUNTIME=runc`, where runc is allowed), `NetworkMode:"host"`, another network, `Privileged:true`, a
 duplicate `"Privileged":false,"Privileged":true`, `Binds` of `docker.sock`, a
 host bind through `Mounts`, `CapAdd`, `PidMode:"host"`, `Devices`,
 `SecurityOpt` unconfined, a foreign user's volume, an unknown image, an env
@@ -350,8 +351,8 @@ Per service: non-root user, read-only rootfs, `CapDrop=[ALL]`,
 `no-new-privileges`, `CapAdd` empty (except the forwarder), only `sockproxy`
 mounts the Docker socket, only `127.0.0.1` port bindings. `gateway` and
 `sockproxy` are checked in `run.sh`'s hardening loop, `dns-forwarder` in
-`validate.sh`. The oauth2-proxies and `mcp` belong in `alpha-e2e.sh` and are
-**not yet implemented** there.
+`validate.sh`, and `mcp`, `mcp-auth`, `desk-auth` and `desk-stream-auth` in
+`alpha-e2e.sh` (no Docker socket for any of them).
 
 ### V31 - MCP fails closed at startup
 With `refuses`, start the MCP image with: `MCP_AUTH=proxy` and no plugin key; a
@@ -394,8 +395,10 @@ Keycloak admin API creates dave and the groups `/team/termiplus-admin` and
 `x,termiplus-admin`; dave is put in each in turn and calls the admin console
 route through the real proxy. A second MCP server with
 `MCP_ADMIN_ROLES=ops-admins` is probed with the forwarded strings
-`termiplus-admin`, `x,ops-admins`, `/team/ops-admins`, `ops-admins-extra`
-(control: `ops-admins` is admin).
+`termiplus-admin`, `/team/ops-admins`, `ops-admins-extra` (control:
+`ops-admins` is admin). A forwarded `x,ops-admins` is not probed: it is the
+legitimate header for a user in the two groups `x` and `ops-admins`, so the
+comma case is only meaningful at the IdP boundary (dave's group above).
 **PASS:** 403 for each. The realm mapper uses `full.path=false`, so the
 subgroup and comma cases may be red: that would be a real finding about group
 claim handling, not a test fault.
@@ -430,6 +433,7 @@ work. If ebtables negation syntax differs on the host's ebtables build
 | V29 (`validate.sh`, `QUOTA=1`) | not yet run | not yet run |
 | V19, V20, V30 gateway/sockproxy (`run.sh`) | not yet run (V20 F2 expected red until PR #55) | not yet run (same) |
 | V30 `dns-forwarder` (`validate.sh`) | not yet run | not yet run |
+| V30 `mcp` and sign-in proxies (`alpha-e2e.sh`) | not yet run | not yet run |
 | V27 (`checks.py`) | not yet run | not yet run |
 | OIDC-02, OIDC-04 (`oidc/desktop.sh`) | not yet run | not yet run |
 | OIDC-03 (`oidc/desktop.sh`) | not yet run (expected red until PR #54) | not yet run (same) |
