@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1196,4 +1197,57 @@ func TestWebSocketConnectionCap(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	held = append(held, wsAuthEcho(t, h.gw.URL, "/api/terminals/sess1", "alice"))
+}
+
+// A cached instance whose owner differs from the requesting user (a 64-bit
+// name-hash collision or a corrupted cache) must never be routed to, over
+// HTTP or WebSocket, and must stay intact for its real owner.
+func TestCachedInstanceOwnerMismatchRefused(t *testing.T) {
+	h := newHarness(t)
+	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != 200 {
+		t.Fatalf("warm-up: %d %s", code, b)
+	}
+	var hits atomic.Int32
+	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer trap.Close()
+
+	name := naming.Container("alice", "default")
+	h.g.mgr.mu.Lock()
+	inst := h.g.mgr.instances[name]
+	if inst == nil || !inst.ready {
+		h.g.mgr.mu.Unlock()
+		t.Fatal("alice's instance is not cached")
+	}
+	inst.userID = "mallory"
+	inst.addr = strings.TrimPrefix(trap.URL, "http://")
+	h.g.mgr.mu.Unlock()
+
+	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code == 200 {
+		t.Fatalf("owner mismatch served over HTTP: %d %s", code, b)
+	}
+
+	c, br := wsDial(t, h.gw.URL, "/api/terminals/sess1", "alice")
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	auth, _ := json.Marshal(map[string]string{"type": "auth", "token": testAPIKey})
+	if err := writeMaskedText(c, auth); err != nil {
+		t.Fatal(err)
+	}
+	op, p := readServerFrame(t, br)
+	if op != 0x8 || len(p) < 2 || binary.BigEndian.Uint16(p[:2]) != 1011 {
+		t.Fatalf("expected close 1011, got op=%d %q", op, p)
+	}
+
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("mismatched instance received %d request(s)", n)
+	}
+	h.g.mgr.mu.Lock()
+	still := h.g.mgr.instances[name]
+	h.g.mgr.mu.Unlock()
+	if still != inst || !inst.ready {
+		t.Fatal("refusal must leave the cached instance untouched")
+	}
 }
