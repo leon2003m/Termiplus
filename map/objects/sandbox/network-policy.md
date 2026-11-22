@@ -47,4 +47,5 @@ Citations: `internal/netpolicy/netpolicy.go:1-11` (rule), `:43` (Policy), `:50-6
 ## See
 
 - Source: `internal/netpolicy/`
+- Tests: `internal/netpolicy/security_test.go` (injection rows, rendered-line grammar, deny-list DNS targets)
 - Process: [netpolicy-apply](../../processes/netpolicy-apply.md)
