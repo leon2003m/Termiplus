@@ -331,7 +331,7 @@ func (u *UI) download(w http.ResponseWriter, r *http.Request, p Principal, rest 
 	}
 	resp, err := hb.HomeDownload(r.Context(), p, ws, id)
 	if err != nil {
-		uiError(w, http.StatusBadGateway, err.Error())
+		uiError(w, http.StatusBadGateway, clientError("home download", p.UserID, err))
 		return
 	}
 	defer resp.Body.Close()

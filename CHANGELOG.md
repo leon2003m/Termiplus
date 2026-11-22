@@ -19,6 +19,10 @@ All notable changes to this project are documented here. The format is based on 
   name-hash collision or a corrupted cache entry could therefore route one
   user's HTTP or WebSocket traffic to another user's terminal. A mismatch is
   now refused, and the other user's instance is left untouched.
+- MCP tool errors and console home downloads no longer show the internal URL
+  and address of the gateway or Keycloak when one of them cannot be reached.
+  The caller now sees "backend unavailable, try again later"; the details go
+  to the MCP log and the audit log.
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later

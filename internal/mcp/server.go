@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -507,7 +509,7 @@ func (s *Server) invoke(ctx context.Context, p Principal, name string, args map[
 	result, herr := t.handle(ctx, p, args)
 	if herr != nil {
 		s.audit(p, t, args, "error", herr)
-		return &toolResult{Content: []contentBlock{{Type: "text", Text: herr.Error()}}, IsError: true}, nil
+		return &toolResult{Content: []contentBlock{{Type: "text", Text: clientError(t.name, p.UserID, herr)}}, IsError: true}, nil
 	}
 	s.audit(p, t, args, "ok", nil)
 	js, err := json.Marshal(result)
@@ -519,6 +521,25 @@ func (s *Server) invoke(ctx context.Context, p Principal, name string, args map[
 		res.StructuredContent = js
 	}
 	return res, nil
+}
+
+// errBackendUnavailable is what a caller sees when a backing service (the
+// gateway, Keycloak) could not be reached. Transport errors from net/http
+// carry the internal URL and address ("Get \"http://gateway:8080/...\": dial
+// tcp 10.0.0.5:8080: connection refused"); those go to the log only.
+const errBackendUnavailable = "backend unavailable, try again later"
+
+// clientError is the text a tool or console caller may see for err. Answers
+// from a backend (gateway detail, validation messages) pass through; a
+// failure to reach a backend becomes errBackendUnavailable.
+func clientError(what, userID string, err error) string {
+	var ue *url.Error
+	var ne net.Error
+	if errors.As(err, &ue) || errors.As(err, &ne) {
+		log.Printf("%s by %q: %v", what, userID, err)
+		return errBackendUnavailable
+	}
+	return err.Error()
 }
 
 func (s *Server) findTool(name string) *tool {
