@@ -26,7 +26,10 @@ import (
 
 const storageArchive = "archive" // LabelStorage of archive helpers
 
-var errNoHome = errors.New("no such home")
+var (
+	errNoHome      = errors.New("no such home")
+	errForeignHome = errors.New("belongs to another user")
+)
 
 // homeOf returns the home volume name part of a persistent policy.
 func homeOf(policyName string, pol Policy) string {
@@ -58,9 +61,21 @@ func (m *manager) ownedVolume(ctx context.Context, userID, home string) (string,
 	case err != nil:
 		return "", fmt.Errorf("inspect volume: %w", err)
 	case v.Labels[naming.LabelUser] != userID:
-		return "", fmt.Errorf("volume %s belongs to another user", volume)
+		return "", fmt.Errorf("volume %s %w", volume, errForeignHome)
 	}
 	return volume, nil
+}
+
+// checkHomeOwner fails if the user's home volume exists with another owner's
+// label. Backups are filed under the volume name, which is a hash of the user
+// id, so a home owned by someone else means its backups may be theirs too.
+// An absent home passes: its snapshots stay reachable after the volume is
+// gone.
+func (m *manager) checkHomeOwner(ctx context.Context, userID, home string) error {
+	if _, err := m.ownedVolume(ctx, userID, home); err != nil && !errors.Is(err, errNoHome) {
+		return err
+	}
+	return nil
 }
 
 // withHelper creates the archive helper for the user's existing home, runs fn
