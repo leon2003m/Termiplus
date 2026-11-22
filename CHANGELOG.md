@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format is based on 
   second name that the "nothing below a symlink" check did not track, so later
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
+- Terminal HTTP requests no longer carry a client-sent `X-Control-Key` or
+  `X-Admin-Key` header to the workspace. Only `Cookie` and `X-Proxy-Token`
+  were removed before, so a client that sent a service key by mistake would
+  have handed it to a user-controlled container.
 
 ## [1.1.2] - 2026-11-16
 
