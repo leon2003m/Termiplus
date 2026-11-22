@@ -49,6 +49,10 @@ live in `internal/mcp/stream_test.go`; callback lifetime and image budgets are
 tested in `internal/preview/response_test.go`.
 The console's named-recipient picker requires ownership and entitlement and
 only returns exact enabled usernames; it never enumerates the directory.
+`share_desktop`'s `for_user` follows the same rule (`shares.go:findShareRecipient`):
+a missing and a disabled account get one error, and `ShareStore.CheckCap` refuses
+a capped owner before any directory lookup
+(`shares_lookup_test.go:TestShareRecipientLookupIsNotAnOracle`).
 Protocol/ownership tests live in `internal/gateway/mcp_homes_e2e_test.go`.
 See [native desktop](../../processes/desktop-stream.md).
 
