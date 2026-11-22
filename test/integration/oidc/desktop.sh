@@ -21,8 +21,8 @@ ISSUER="http://keycloak:8080/realms/termiplus"
 WORK="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$P-kc" "$P-proxy" "$P-sproxy" "$P-gw" "$P-mcp" >/dev/null 2>&1 || true
-  docker network rm "$P-net" "$P-desk" "$P-gwnet" >/dev/null 2>&1 || true
+  docker rm -f "$P-kc" "$P-proxy" "$P-sproxy" "$P-gw" "$P-mcp" "$P-mcp2" "$P-rprobe" "$P-eproxy" "$P-esproxy" >/dev/null 2>&1 || true
+  docker network rm "$P-net" "$P-desk" "$P-gwnet" "$P-ws" >/dev/null 2>&1 || true
 }
 trap 'cleanup; rm -rf "$WORK"' EXIT
 cleanup
@@ -266,6 +266,203 @@ code="$(forged "$P-desk" http://mcp:8091/ui/api/me)"
 check "proxy network, not desk-auth: forged identity on the console is refused" "$([ "$code" = 401 ] && echo 0 || echo 1)" "$code"
 code="$(forged "$P-desk" http://mcp:8093/share/x/)"
 check "proxy network, not desk-stream-auth: forged identity on the shares is refused" "$([ "$code" = 401 ] && echo 0 || echo 1)" "$code"
+
+# --- OIDC-02: forged role and identity headers through the cookie proxies ----
+# bob has no groups. Whatever role or identity headers he sends, the proxy must
+# overwrite them with what the IdP said about him.
+FORGED_EMAIL="alice@example.test"
+out="$(ui "$JARB" GET api/admin/entitlements "" -H "X-Forwarded-Groups: termiplus-admin")"
+check "OIDC-02: bob's forged X-Forwarded-Groups does not open the admin route" "$(endswith "$out" 403)" "$out"
+out="$(ui "$JARB" GET api/admin/entitlements "" -H "X-Forwarded-Groups: nobody" -H "X-Forwarded-Groups: termiplus-admin")"
+check "OIDC-02: two X-Forwarded-Groups lines do not open the admin route" "$(endswith "$out" 403)" "$out"
+out="$(ui "$JARB" GET api/admin/entitlements "" -H "X-Forwarded-Groups: termiplus-admin,termiplus-persist" -H "X-Forwarded-Preferred-Username: alice" -H "X-Forwarded-Email: $FORGED_EMAIL")"
+check "OIDC-02: forged groups plus alice's name and email do not open the admin route" "$(endswith "$out" 403)" "$out"
+out="$(ui "$JARB" GET api/sessions "" -H "X-Forwarded-Email: $FORGED_EMAIL" -H "X-Forwarded-Preferred-Username: alice")"
+check "OIDC-02: forged alice email and username do not make bob alice (still unlinked)" "$(endswith "$out" 409)" "$out"
+
+# The share is limited to alice by name; this needs Keycloak user management in
+# the MCP server (MCP_KC_ADMIN_URL), which this fixture does not configure. If
+# the share cannot be created the check is reported as skipped, not passed.
+limited="$(write "$JARC" POST api/shares "{\"session_id\":\"$sid\",\"minutes\":10,\"for_user\":\"alice\"}")"
+if [[ "$limited" == *" 200" ]]; then
+  limited_url="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1].rsplit(" ",1)[0])["url"])' "$limited")"
+  code="$(browser -b "$JARBS" -o /dev/null -w '%{http_code}' -H "X-Forwarded-User: $SUB_A" "${limited_url}screen.png")"
+  check "OIDC-02: bob with alice's subject in X-Forwarded-User cannot view a share limited to alice" "$([ "$code" = 403 ] && echo 0 || echo 1)" "$code"
+  code="$(browser -b "$JAR" -o /dev/null -w '%{http_code}' "${limited_url}screen.png")"
+  check "OIDC-02: control, alice views her own limited share" "$([ "$code" = 200 ] && echo 0 || echo 1)" "$code"
+else
+  echo "SKIP  OIDC-02: share limited to alice (needs MCP_KC_ADMIN_URL): ${limited:0:120}"
+fi
+
+# Echo upstreams: what the proxies actually pass on. Same arguments as the real
+# proxies, only the upstream and the public port differ.
+EPORT="$(freeport)"
+ESPORT="$(freeport)"
+EPUBLIC="http://127.0.0.1:$EPORT"
+ESPUBLIC="http://127.0.0.1:$ESPORT"
+echo_proxy() { # name service public-port new-redirect-base secret-file secret-name
+  local name="$1" svc="$2" port="$3" base="$4" secret="$5" target="$6" args=() a
+  while IFS= read -r a; do
+    case "$a" in
+      --upstream=*) a="--upstream=http://gateway:8080/" ;;
+      --redirect-url=*) a="--redirect-url=$base/oauth2/callback" ;;
+    esac
+    args+=("$a")
+  done < <(proxy_args "$svc")
+  docker create --name "$name" --network "$P-net" -p "127.0.0.1:$port:4180" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    -v "$WORK/client_secret:/run/secrets/desk_oidc_client_secret:ro" \
+    -v "$WORK/$secret:/run/secrets/$target:ro" \
+    "$PROXY_IMAGE" "${args[@]}" >/dev/null
+  docker network connect "$P-gwnet" "$name"
+  docker start "$name" >/dev/null
+}
+echo_proxy "$P-eproxy" desk-auth "$EPORT" "$EPUBLIC" cookie_secret desk_oidc_cookie_secret
+echo_proxy "$P-esproxy" desk-stream-auth "$ESPORT" "$ESPUBLIC" scookie_secret dstream_oidc_cookie_secret
+for base in "$EPUBLIC" "$ESPUBLIC"; do
+  for _ in $(seq 1 30); do curl -sf -m 2 "$base/ping" >/dev/null && break; sleep 1; done
+done
+SUB_B="$(curl -s -m 10 -d grant_type=password -d client_id=termiplus-desktop -d client_secret=desk-secret-it \
+  -d username=bob -d password=bob-pw "http://127.0.0.1:$KCPORT/realms/termiplus/protocol/openid-connect/token" |
+  python3 -c 'import base64,json,sys; t=json.load(sys.stdin)["access_token"].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(t+"="*(-len(t)%4)))["sub"])')"
+for pair in "$EPUBLIC _termiplus_desk console" "$ESPUBLIC _termiplus_dstream share"; do
+  read -r ebase ecookie ename <<<"$pair"
+  ejar="$WORK/ejar-$ename"
+  if login "$ejar" bob bob-pw "$ebase/anything" "$ecookie"; then
+    seen="$(browser -b "$ejar" -H "X-Forwarded-User: $SUB_A" -H "X-Forwarded-Groups: termiplus-admin" \
+      -H "X-Forwarded-Email: $FORGED_EMAIL" -H "X-Forwarded-Preferred-Username: alice" "$ebase/anything")"
+    got="$(python3 -c '
+import json, sys
+h = json.load(sys.stdin)["headers"]
+print(h.get("x-forwarded-user", ""), "|", h.get("x-forwarded-groups", ""), "|", h.get("x-forwarded-email", ""), "|", h.get("x-forwarded-preferred-username", ""))' <<<"$seen" 2>/dev/null || echo "unparsable")"
+    check "OIDC-02: $ename proxy passes bob's own subject, not the forged one, upstream" \
+      "$([[ "$got" == "$SUB_B | "* && "$got" != *"$SUB_A"* ]] && echo 0 || echo 1)" "$got"
+    check "OIDC-02: $ename proxy drops the forged groups, email and username" \
+      "$([[ "$got" != *termiplus-admin* && "$got" != *"$FORGED_EMAIL"* && "$got" != *" | alice" ]] && echo 0 || echo 1)" "$got"
+  else
+    fail "OIDC-02: bob sign-in on the $ename echo proxy"
+  fi
+done
+
+# --- OIDC-03: console and share listeners reachable only through their proxy --
+# probe NETWORK URL [header...] -> HTTP status, or ERR when nothing answered.
+probe() {
+  local net="$1" url="$2"; shift 2
+  docker run --rm --network "$net" --entrypoint /opt/open-terminal/bin/python3 "$ECHO_IMAGE" -I -c '
+import sys, urllib.request, urllib.error
+req = urllib.request.Request(sys.argv[1], headers=dict(h.split(": ", 1) for h in sys.argv[2:]))
+try:
+    print(urllib.request.urlopen(req, timeout=4).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("ERR")' "$url" "$@" 2>/dev/null || echo ERR
+}
+FWDH=("X-Forwarded-User: x" "X-Forwarded-Groups: termiplus-admin")
+docker network create "$P-ws" >/dev/null 2>&1 || true
+MCP_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$P-desk\").IPAddress}}" "$P-mcp")"
+for netname in "$P-net" "$P-ws"; do
+  for port in 8090 8091 8093; do
+    for host in mcp "$MCP_IP"; do
+      code="$(probe "$netname" "http://$host:$port/" "${FWDH[@]}")"
+      check "OIDC-03: mcp:$port ($host) unreachable from $netname (front network / workspace)" "$([ "$code" = ERR ] && echo 0 || echo 1)" "$code"
+    done
+  done
+done
+# Needs PR #54 (listener peer pinning): only the listener's own proxy is trusted.
+for netname in "$P-desk" "$P-gwnet"; do
+  for port in 8091 8093; do
+    path=ui/api/me; [ "$port" = 8093 ] && path=share/x/
+    code="$(probe "$netname" "http://mcp:$port/$path" "${FWDH[@]}")"
+    check "OIDC-03: mcp:$port with forged identity headers from $netname is refused (not its proxy)" "$([[ "$code" = 401 || "$code" = 403 || "$code" = ERR ]] && echo 0 || echo 1)" "$code"
+  done
+done
+
+# --- OIDC-04: group claim shape ----------------------------------------------
+# The realm's group mapper uses full.path=false, so a subgroup is forwarded by
+# its bare name; a group whose name contains a comma becomes two groups once
+# oauth2-proxy joins them. Both must not grant the admin role. A failure here is
+# a finding, not a test bug.
+kc_token="$(browser -d grant_type=password -d client_id=admin-cli -d username=admin -d password=admin-it \
+  http://keycloak:8080/realms/master/protocol/openid-connect/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+kca() { # method path [json] -> body
+  local method="$1" p="$2" body="${3:-}" data=()
+  [ -n "$body" ] && data=(--data "$body")
+  browser -X "$method" -H "Authorization: Bearer $kc_token" -H 'Content-Type: application/json' "${data[@]}" "http://keycloak:8080/admin/realms/termiplus/$p"
+}
+jid() { python3 -c 'import json,sys; print(next((x["id"] for x in json.load(sys.stdin) if x["name"] == sys.argv[1]), ""))' "$1"; }
+kca POST groups '{"name":"team"}' >/dev/null
+team_id="$(kca GET "groups?search=team" | jid team)"
+kca POST "groups/$team_id/children" '{"name":"termiplus-admin"}' >/dev/null
+sub_id="$(kca GET "groups/$team_id/children" | jid termiplus-admin)"
+kca POST groups '{"name":"x,termiplus-admin"}' >/dev/null
+comma_id="$(kca GET "groups?search=x,termiplus-admin" | jid "x,termiplus-admin")"
+kca POST users '{"username":"dave","enabled":true,"email":"dave@example.test","emailVerified":true,"firstName":"Dave","lastName":"D","credentials":[{"type":"password","value":"dave-pw","temporary":false}]}' >/dev/null
+dave_id="$(kca GET "users?username=dave&exact=true" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
+for entry in "$sub_id subgroup /team/termiplus-admin" "$comma_id comma x,termiplus-admin"; do
+  read -r gid kind name <<<"$entry"
+  label="$kind $name"
+  kca PUT "users/$dave_id/groups/$gid" >/dev/null
+  djar="$WORK/djar-$kind"
+  if login "$djar" dave dave-pw "$PUBLIC/ui/" _termiplus_desk; then
+    out="$(ui "$djar" GET api/admin/entitlements)"
+    check "OIDC-04: dave in group $label does not get the admin role" "$(endswith "$out" 403)" "$out"
+  else
+    fail "OIDC-04: dave sign-in ($label)"
+  fi
+  kca DELETE "users/$dave_id/groups/$gid" >/dev/null
+done
+
+# Custom role map: a second MCP server with MCP_ADMIN_ROLES=ops-admins. Only
+# the exact group name ops-admins may map to admin. A forwarded "x,ops-admins"
+# is a legitimate list of two groups (x and ops-admins), so it is not probed
+# here; a single group whose name contains a comma is checked at the real IdP
+# boundary above (the "comma" case of dave).
+docker run -d --name "$P-mcp2" --network "$P-desk" --network-alias mcp2 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true -v "$WORK/data:/data:ro" \
+  -e MCP_AUTH=proxy -e MCP_STUB_BACKEND=1 -e MCP_IDENTITY_FILE=/data/identities.json -e UI_LISTEN_ADDR=:8091 \
+  -e MCP_ENTITLEMENTS_FILE=/data/entitlements.json -e MCP_OWUI_PLUGIN_KEY=plugin-key-it-0123456789abcdef0123456789 \
+  -e STREAM_LISTEN_ADDR=:8093 -e CONSOLE_PUBLIC_URL="$PUBLIC" -e STREAM_PUBLIC_URL="$SPUBLIC" \
+  -e CONTROL_API_KEY=control-key-it-0123456789abcdef0123456789 -e MCP_ADMIN_ROLES=ops-admins \
+  -e UI_TRUSTED_PEER=rolecheck "$MCP_IMAGE" >/dev/null
+# The console listener answers only its trusted peer (UI_TRUSTED_PEER), so the
+# role probes come from one long-lived container under that name. A fresh
+# container per probe could get another address than the cached one.
+docker run -d --name "$P-rprobe" --network "$P-desk" --network-alias rolecheck \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --entrypoint /opt/open-terminal/bin/python3 "$ECHO_IMAGE" -I -c 'import time; time.sleep(3600)' >/dev/null
+role_get() { # path groups -> HTTP status, or ERR when nothing answered
+  docker exec "$P-rprobe" /opt/open-terminal/bin/python3 -I -c '
+import sys, urllib.request, urllib.error
+h = {"X-Forwarded-User": "dave", "X-Termiplus-UI": "1"}
+if sys.argv[2]:
+    h["X-Forwarded-Groups"] = sys.argv[2]
+try:
+    print(urllib.request.urlopen(urllib.request.Request(sys.argv[1], headers=h), timeout=4).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("ERR")' "http://mcp2:8091/ui/api/$1" "$2" 2>/dev/null || echo ERR
+}
+for _ in $(seq 1 30); do
+  [ "$(role_get me "")" != ERR ] && break
+  sleep 1
+done
+role_probe() { role_get admin/entitlements "$1"; }
+check "OIDC-04: custom role map, control: ops-admins is admin" "$([ "$(role_probe ops-admins)" = 200 ] && echo 0 || echo 1)" "$(role_probe ops-admins)"
+for g in "termiplus-admin" "/team/ops-admins" "ops-admins-extra"; do
+  code="$(role_probe "$g")"
+  check "OIDC-04: custom role map, forwarded groups '$g' is not admin" "$([ "$code" = 403 ] && echo 0 || echo 1)" "$code"
+done
+
+# --- OIDC-05: share tokens in proxy logs --------------------------------------
+# The token is a path segment of the share URL; desk-stream-auth must not log
+# request lines (PR #65).
+token="$(sed -E 's#^.*/share/([^/]+)/?$#\1#' <<<"$share_url")"
+n="$(docker logs "$P-sproxy" 2>&1 | grep -c -F -- "$token" || true)"
+check "OIDC-05: the share token is in none of desk-stream-auth's log lines" "$([ "$n" = 0 ] && echo 0 || echo 1)" "$n line(s)"
+sargs="$(docker inspect -f '{{join .Args " "}}' "$P-sproxy")"
+check "OIDC-05: desk-stream-auth runs with --request-logging=false" "$([[ " $sargs " == *" --request-logging=false "* ]] && echo 0 || echo 1)" "no such argument"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "desktop sign-in test FAILED"
