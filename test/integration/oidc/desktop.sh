@@ -113,14 +113,14 @@ docker create --name "$P-proxy" --network "$P-net" -p "127.0.0.1:$PORT:4180" \
   -v "$WORK/client_secret:/run/secrets/desk_oidc_client_secret:ro" \
   -v "$WORK/cookie_secret:/run/secrets/desk_oidc_cookie_secret:ro" \
   "$PROXY_IMAGE" "${PROXY_ARGS[@]}" >/dev/null
-docker network connect "$P-desk" "$P-proxy"
+docker network connect --alias desk-auth "$P-desk" "$P-proxy"
 docker start "$P-proxy" >/dev/null
 docker create --name "$P-sproxy" --network "$P-net" -p "127.0.0.1:$SPORT:4180" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$WORK/client_secret:/run/secrets/desk_oidc_client_secret:ro" \
   -v "$WORK/scookie_secret:/run/secrets/dstream_oidc_cookie_secret:ro" \
   "$PROXY_IMAGE" "${SPROXY_ARGS[@]}" >/dev/null
-docker network connect "$P-desk" "$P-sproxy"
+docker network connect --alias desk-stream-auth "$P-desk" "$P-sproxy"
 docker start "$P-sproxy" >/dev/null
 for base in "$PUBLIC" "$SPUBLIC"; do
   for _ in $(seq 1 30); do
@@ -240,6 +240,32 @@ check "revocation prevents subsequent images" "$([ "$code" = 404 ] && echo 0 || 
 
 nets="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$P-gw")"
 check "the gateway sits only on the internal network shared with the MCP server" "$([ "$nets" = "$P-gwnet " ] && echo 0 || echo 1)" "$nets"
+
+# OIDC-03: the console and share listeners trust identity headers only from
+# their own proxy. Any other peer (the gateway's network, the other proxy's
+# network) sending them is refused.
+forged() { # network url -> HTTP status of a request with forged identity headers
+  docker run --rm --network "$1" --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --entrypoint /opt/open-terminal/bin/python3 "$ECHO_IMAGE" -I -c '
+import sys, urllib.request, urllib.error
+r = urllib.request.Request(sys.argv[1], headers={"X-Forwarded-User": sys.argv[2], "X-Forwarded-Groups": "termiplus-admin"})
+try:
+    print(urllib.request.urlopen(r, timeout=5).status)
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception as e:
+    print("error", type(e).__name__)
+' "$2" "$SUB_A" 2>&1 | tail -1
+}
+for url in http://mcp:8091/ui/api/me http://mcp:8093/share/x/; do
+  code="$(forged "$P-gwnet" "$url")"
+  check "gateway network: forged identity on $url is refused" "$([ "$code" = 401 ] && echo 0 || echo 1)" "$code"
+done
+# A peer on the proxies' network that is neither proxy.
+code="$(forged "$P-desk" http://mcp:8091/ui/api/me)"
+check "proxy network, not desk-auth: forged identity on the console is refused" "$([ "$code" = 401 ] && echo 0 || echo 1)" "$code"
+code="$(forged "$P-desk" http://mcp:8093/share/x/)"
+check "proxy network, not desk-stream-auth: forged identity on the shares is refused" "$([ "$code" = 401 ] && echo 0 || echo 1)" "$code"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "desktop sign-in test FAILED"

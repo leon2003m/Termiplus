@@ -107,13 +107,15 @@ services:
       # Console and screen shares: two origins.
       CONSOLE_PUBLIC_URL: ${DESKTOP_PUBLIC_URL:?set DESKTOP_PUBLIC_URL}
       STREAM_PUBLIC_URL: ${DESKTOP_STREAM_URL:?set DESKTOP_STREAM_URL}
-      # Screen shares; trusts desk-stream-auth's identity headers.
+      # Screen shares; trusts desk-stream-auth's identity headers and
+      # answers only connections from desk-stream-auth's address.
       STREAM_LISTEN_ADDR: ":8093"
-      # Console; trusts desk-auth's identity headers. Besides
-      # desk-auth (ot-mcp-ui) only mcp-auth and the gateway share a network
-      # with the MCP server, and neither forwards browser requests to this
-      # port.
+      STREAM_TRUSTED_PEER: desk-stream-auth
+      # Console; trusts desk-auth's identity headers and answers only
+      # connections from desk-auth's address. mcp-auth, desk-stream-auth and
+      # the gateway can reach this port too, but get 401.
       UI_LISTEN_ADDR: ":8091"
+      UI_TRUSTED_PEER: desk-auth
     networks:
       ot-mcp-ui: {}
       ot-mcp-stream: {}

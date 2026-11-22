@@ -11,6 +11,13 @@ All notable changes to this project are documented here. The format is based on 
   second name that the "nothing below a symlink" check did not track, so later
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
+- The MCP console (`:8091`) and share (`:8093`) listeners now answer only
+  connections from their own sign-in proxy. Before, any container that could
+  reach them, such as the gateway or the other proxy, could send forged
+  `X-Forwarded-User` / `X-Forwarded-Groups` headers and act as any user,
+  including an admin. Deployments that rename the proxy services must set
+  `UI_TRUSTED_PEER` and `STREAM_TRUSTED_PEER` (defaults `desk-auth` and
+  `desk-stream-auth`), or both listeners answer 401.
 
 ## [1.1.2] - 2026-11-16
 
