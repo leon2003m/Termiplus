@@ -29,6 +29,7 @@ The gateway is internet-facing (through Open WebUI) and parses user traffic. If 
    - DNS empty, or exactly `ALLOWED_DNS`: `validate.go:168-175`
    - ephemeral: no mounts. Persistent: one writable volume at `/home/user` whose name carries the same user hash. A helper mounts only its own home: `validate.go:177-199`
    - env ≤ 32 entries matching a pattern; labels sanitized, duplicate keys refused: `validate.go:202-208`, `:313`
+   - then, for a terminal or helper, the proxy inspects the home volume and refuses the create unless it exists, is managed and uses the `local` driver, and for a terminal also has a quota no larger than `HOME_VOLUME_SIZE`, so Docker never auto-creates an unchecked home: `proxy.go:159`, `:412`
 5. Rebuild: `Privileged:false`, `MemorySwap=Memory`, restart `no`, `AutoRemove` for ephemerals, capped json-file logs, storage size: `validate.go:219-246`.
 6. Later calls (`start`, `stop`, `json`, `archive`, `DELETE`) are allowed only on owned names: `proxy.go:190-280`, `:281`, `:362`.
 

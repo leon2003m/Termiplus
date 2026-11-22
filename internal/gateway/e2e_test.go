@@ -291,7 +291,8 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"message":"no such volume"}`)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
+		// Like Docker: the default driver, and no options (no test sets a quota).
+		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "Labels": labels})
 	case p == "/containers/create":
 		raw, _ := io.ReadAll(r.Body)
 		d.seen = append(d.seen, string(raw))

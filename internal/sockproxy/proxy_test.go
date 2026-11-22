@@ -1,6 +1,7 @@
 package sockproxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -35,6 +36,12 @@ type fakeDaemon struct {
 	reqs       []daemonReq
 	containers map[string]fakeContainer // by name and by full ID
 	inspectErr int                      // non-zero: container inspect answers this status
+	volumes    map[string]fakeVolume
+}
+
+type fakeVolume struct {
+	Driver          string
+	Labels, Options map[string]string
 }
 
 func newDaemon(t *testing.T) (*fakeDaemon, string) {
@@ -50,7 +57,7 @@ func newDaemon(t *testing.T) (*fakeDaemon, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &fakeDaemon{containers: map[string]fakeContainer{}}
+	d := &fakeDaemon{containers: map[string]fakeContainer{}, volumes: map[string]fakeVolume{}}
 	srv := &http.Server{Handler: d}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
@@ -99,6 +106,17 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"Id": c.ID, "Name": "/" + c.Name, "Config": map[string]any{"Labels": c.Labels},
+		})
+	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "volumes":
+		d.mu.Lock()
+		v, ok := d.volumes[parts[1]]
+		d.mu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Name": parts[1], "Driver": v.Driver, "Labels": v.Labels, "Options": v.Options,
 		})
 	case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
 		w.WriteHeader(http.StatusCreated)
@@ -343,4 +361,94 @@ func queryValue(t *testing.T, raw, key string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/?"+raw, nil)
 	return req.URL.Query().Get(key)
+}
+
+// SP-02: a terminal may only be created on a home volume that already exists
+// and was created through the proxy with the configured quota. Docker would
+// otherwise create a missing volume itself, unlabelled and unbounded.
+func TestProxyCreateRequiresManagedHomeVolume(t *testing.T) {
+	rules := testRules
+	rules.HomeVolumeSize = "20G"
+	name := naming.Container("u1", "default")
+	vol := naming.Volume("u1", "default")
+	body, err := json.Marshal(goodCreate(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quota := map[string]string{"size": "20G"}
+	cases := []struct {
+		label string
+		vol   *fakeVolume
+		want  int
+	}{
+		{"missing", nil, http.StatusForbidden},
+		{"bigger quota", &fakeVolume{"local", managed, map[string]string{"size": "1T"}}, http.StatusForbidden},
+		{"no quota", &fakeVolume{"local", managed, nil}, http.StatusForbidden},
+		{"extra option", &fakeVolume{"local", managed, map[string]string{"size": "20G", "device": "/"}}, http.StatusForbidden},
+		{"unmanaged", &fakeVolume{"local", nil, quota}, http.StatusForbidden},
+		{"other driver", &fakeVolume{"nfs", managed, quota}, http.StatusForbidden},
+		{"bad size", &fakeVolume{"local", managed, map[string]string{"size": "lots"}}, http.StatusForbidden},
+		{"managed", &fakeVolume{"local", managed, quota}, http.StatusCreated},
+		// Created before HOME_VOLUME_SIZE was raised: still bounded, still fine.
+		{"smaller quota", &fakeVolume{"local", managed, map[string]string{"size": "10G"}}, http.StatusCreated},
+		{"same quota other unit", &fakeVolume{"local", managed, map[string]string{"size": "20480M"}}, http.StatusCreated},
+	}
+	run := func(rules Rules, c struct {
+		label string
+		vol   *fakeVolume
+		want  int
+	}) {
+		p, d, _ := setup(t, rules)
+		if c.vol != nil {
+			d.volumes[vol] = *c.vol
+		}
+		rec := call(p, http.MethodPost, "/containers/create?name="+name, bytes.NewReader(body), nil)
+		if rec.Code != c.want {
+			t.Errorf("%s: got %d, want %d (%s)", c.label, rec.Code, c.want, rec.Body.String())
+		}
+		created := false
+		for _, r := range d.requests() {
+			if r.Method == http.MethodPost && r.Path == "/containers/create" {
+				created = true
+			}
+		}
+		if created != (c.want == http.StatusCreated) {
+			t.Errorf("%s: create forwarded = %v", c.label, created)
+		}
+	}
+	for _, c := range cases {
+		run(rules, c)
+	}
+	// The archive helper of a home without a quota may still be created, so
+	// the home can be exported; it still needs an existing, managed volume.
+	helper, err := json.Marshal(goodCreate(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		vol  *fakeVolume
+		want int
+	}{
+		{nil, http.StatusForbidden},
+		{&fakeVolume{"local", nil, nil}, http.StatusForbidden},
+		{&fakeVolume{"local", managed, nil}, http.StatusCreated},
+	} {
+		p, d, _ := setup(t, rules)
+		if c.vol != nil {
+			d.volumes[vol] = *c.vol
+		}
+		rec := call(p, http.MethodPost, "/containers/create?name="+naming.Archive("u1", "default"), bytes.NewReader(helper), nil)
+		if rec.Code != c.want {
+			t.Errorf("helper on %+v: got %d, want %d (%s)", c.vol, rec.Code, c.want, rec.Body.String())
+		}
+	}
+	// Without a quota the volume still has to exist and be managed.
+	rules.HomeVolumeSize = ""
+	run(rules, cases[0])
+	run(rules, cases[4])
+	run(rules, struct {
+		label string
+		vol   *fakeVolume
+		want  int
+	}{"no quota configured", &fakeVolume{"local", managed, nil}, http.StatusCreated})
 }
