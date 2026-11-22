@@ -54,6 +54,10 @@ made before the owner lost the workspace keeps working until it expires or is
 revoked: the viewer path knows only the owner id, not the owner's groups.
 The console's named-recipient picker requires ownership and entitlement and
 only returns exact enabled usernames; it never enumerates the directory.
+`share_desktop`'s `for_user` follows the same rule (`shares.go:findShareRecipient`):
+a missing and a disabled account get one error, and `ShareStore.CheckCap` refuses
+a capped owner before any directory lookup
+(`shares_lookup_test.go:TestShareRecipientLookupIsNotAnOracle`).
 Protocol/ownership tests live in `internal/gateway/mcp_homes_e2e_test.go`.
 Link scope is tested in `internal/mcp/share_security_test.go` (`TestShareLinkScope`:
 one viewer, one session, image only; viewer headers and query never change the

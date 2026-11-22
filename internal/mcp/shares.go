@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -146,14 +147,8 @@ func (s *ShareStore) Create(owner, session, workspace string, ttl time.Duration,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	active := 0
-	for _, sh := range s.shares {
-		if sh.Owner == owner && now.Before(sh.Expires) {
-			active++
-		}
-	}
-	if active >= shareMaxActive {
-		return Share{}, "", fmt.Errorf("you already have %d active share links: revoke one first", shareMaxActive)
+	if err := s.capLocked(owner, now); err != nil {
+		return Share{}, "", err
 	}
 	sh := Share{ID: h[:12], Hash: h, Owner: owner, Session: session, Workspace: workspace,
 		Created: now.UTC().Truncate(time.Second), Expires: now.Add(ttl).UTC().Truncate(time.Second), ForSubject: forSubject, ForName: forName}
@@ -163,6 +158,28 @@ func (s *ShareStore) Create(owner, session, workspace string, ttl time.Duration,
 		return Share{}, "", err
 	}
 	return sh, token, nil
+}
+
+// CheckCap reports whether owner is below the active-link limit. Callers run it
+// before any directory lookup so a capped owner cannot probe usernames;
+// Create re-checks under the same lock it inserts with.
+func (s *ShareStore) CheckCap(owner string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capLocked(owner, s.now())
+}
+
+func (s *ShareStore) capLocked(owner string, now time.Time) error {
+	active := 0
+	for _, sh := range s.shares {
+		if sh.Owner == owner && now.Before(sh.Expires) {
+			active++
+		}
+	}
+	if active >= shareMaxActive {
+		return fmt.Errorf("you already have %d active share links: revoke one first", shareMaxActive)
+	}
+	return nil
 }
 
 // Lookup returns the active share for a link token.
@@ -301,7 +318,10 @@ func (s *Server) shareDesktop(ctx context.Context, p Principal, args map[string]
 		if s.dir == nil {
 			return nil, errors.New("sharing with one named user needs user management (Keycloak) configured; leave for_user empty to share with any signed-in user who has the link")
 		}
-		u, err := s.findUser(ctx, forName)
+		if err := s.shares.CheckCap(p.UserID); err != nil {
+			return nil, err
+		}
+		u, err := s.findShareRecipient(ctx, forName)
 		if err != nil {
 			return nil, err
 		}
@@ -347,4 +367,21 @@ func (s *Server) shareTools() []tool {
 		gate:        s.shareGate,
 		handle:      s.shareDesktop,
 	}}
+}
+
+// findShareRecipient resolves for_user like the console's people picker: only
+// an exact, enabled username. Missing and disabled accounts get the same
+// error so a share request cannot tell them apart.
+func (s *Server) findShareRecipient(ctx context.Context, username string) (*DirUser, error) {
+	if !usernamePattern.MatchString(username) {
+		return nil, fmt.Errorf("invalid username %q", username)
+	}
+	u, err := s.dir.FindUser(ctx, username)
+	if err != nil {
+		return nil, errors.New("could not look up the recipient; try again later")
+	}
+	if u == nil || !u.Enabled || !strings.EqualFold(u.Username, username) {
+		return nil, fmt.Errorf("no enabled user %q to share with", username)
+	}
+	return u, nil
 }

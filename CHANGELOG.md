@@ -81,6 +81,10 @@ All notable changes to this project are documented here. The format is based on 
   while the owner was entitled could still be shared after the administrator
   removed the workspace from the owner's groups. Links made earlier still run
   until they expire (at most 24 hours) or are revoked.
+- `share_desktop` with `for_user` no longer tells a missing account apart from
+  a disabled one, and an owner who already has the maximum of active links gets
+  that error before any directory lookup. Before, repeated refused requests
+  could be used to test which usernames exist and which are disabled.
 
 ## [1.1.2] - 2026-11-16
 
