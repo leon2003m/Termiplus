@@ -50,6 +50,7 @@ Rotating the key secret changes every container's config hash (`lifecycle.go:208
 ## See
 
 - Source: `cmd/gateway/main.go:46-74`, `cmd/mcp/main.go:33-68`
+- Tests: `internal/gateway/security_test.go` (`TestKeyMatrix`: each key opens only its own API in its own header; `TestKeysMustDiffer`; no gateway key, cookie or proxy token reaches a workspace)
 - Never read or commit `deploy/secrets/`.
 
 ## Native integration update (2026-11-04)

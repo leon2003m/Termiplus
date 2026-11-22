@@ -70,6 +70,7 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		if err != nil {
 			return
 		}
+		recordTerminalFrame(p)
 		var msg map[string]string
 		_ = json.Unmarshal(p, &msg)
 		if msg["token"] != apiKey || r.Header.Get("X-User-Id") == "" {
@@ -90,7 +91,33 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		mux.HandleFunc(path, wsHandler)
 	}
 
-	return httptest.NewServer(mux)
+	return httptest.NewServer(recordTerminal(mux))
+}
+
+// terminalSeen holds every request line, header block and first WebSocket
+// frame any fake terminal received, so a test can check what crossed the
+// gateway.
+var terminalSeen struct {
+	mu    sync.Mutex
+	dumps []string
+}
+
+func recordTerminal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s %s\n", r.Method, r.URL.RequestURI())
+		_ = r.Header.Write(&b)
+		terminalSeen.mu.Lock()
+		terminalSeen.dumps = append(terminalSeen.dumps, b.String())
+		terminalSeen.mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func recordTerminalFrame(p []byte) {
+	terminalSeen.mu.Lock()
+	terminalSeen.dumps = append(terminalSeen.dumps, "frame "+string(p))
+	terminalSeen.mu.Unlock()
 }
 
 func readAnyClientFrame(r io.Reader) ([]byte, error) {

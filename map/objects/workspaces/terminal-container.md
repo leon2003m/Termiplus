@@ -47,6 +47,7 @@ Citations: `internal/naming/naming.go:31-44` (regexes), `:49-82` (Suffix, Contai
 ## See
 
 - Source: `internal/naming/naming.go`, `internal/gateway/lifecycle.go`
+- Tests: `internal/gateway/security_test.go` (`TestControlCrossUserSessionOps`: another user's session id answers 404 on every control route)
 - Process: [request-to-terminal](../../processes/request-to-terminal.md), [sockproxy-create](../../processes/sockproxy-create.md)
 
 `internal/gateway/control.go:withStream` exposes in-memory observed start/activity
