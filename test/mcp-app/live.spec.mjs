@@ -86,7 +86,7 @@ await test("a signed-in viewer gets screen pixels from the share", async () => {
   // create a fresh share to learn its URL (the list never returns tokens)
   const url = await page.evaluate(async () => {
     const r = await fetch("/mcp", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "share_desktop", arguments: { action: "create", session_id: (JSON.parse((await (await fetch("/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "list_sessions", arguments: {} } }) })).json()).result.content[0].text).find((s) => s.desktop).session_id), minutes: 10, _confirmed: true } } }) });
+      body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "share_desktop", arguments: { action: "create", session_id: (JSON.parse((await (await fetch("/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "list_sessions", arguments: {} } }) })).json()).result.content[0].text).find((s) => s.desktop).session_id), minutes: 10 }, _meta: { "io.termiplus/confirmed": true } } }) });
     return JSON.parse((await r.json()).result.content[0].text).url;
   });
   assert.match(url, /^https:\/\/stream\.test:8443\/share\/[0-9a-f]{64}\/$/);

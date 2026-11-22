@@ -404,6 +404,7 @@ func (s *Server) callTool(r *http.Request, raw json.RawMessage) (*toolResult, *r
 	var params struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
+		Meta      map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, &rpcError{Code: codeInvalidParams, Message: "invalid params"}
@@ -411,7 +412,17 @@ func (s *Server) callTool(r *http.Request, raw json.RawMessage) (*toolResult, *r
 	if params.Arguments == nil {
 		params.Arguments = map[string]any{}
 	}
-	delete(params.Arguments, "_model")
+	// Models write tool arguments, so no argument may carry a control flag:
+	// every "_" key (_confirmed, _model, ...) is dropped, and confirmation is
+	// taken only from outside the arguments (see wireConfirmed).
+	for k := range params.Arguments {
+		if strings.HasPrefix(k, "_") {
+			delete(params.Arguments, k)
+		}
+	}
+	if wireConfirmed(r, params.Meta) {
+		params.Arguments["_confirmed"] = true
+	}
 	if !modelTool(params.Name) {
 		reason := errors.New("this operation is available only in the human management console")
 		log.Printf("model tool %q by %q denied: %s", params.Name, p.UserID, reason)
@@ -433,6 +444,25 @@ func (s *Server) callTool(r *http.Request, raw json.RawMessage) (*toolResult, *r
 		params.Arguments["_model"] = true
 	}
 	return s.invoke(r.Context(), p, params.Name, params.Arguments)
+}
+
+// confirmHeader is set by the Open WebUI plugin, and confirmMetaKey by the
+// workspace panel through its MCP Apps host, only after a human said yes.
+// Neither is part of the tool arguments a model writes.
+const (
+	confirmHeader  = "X-Termiplus-Confirmed"
+	confirmMetaKey = "io.termiplus/confirmed"
+)
+
+// wireConfirmed reports a confirmation sent beside the tool call: exactly one
+// confirmHeader with the value "1", or params._meta[confirmMetaKey] == true.
+// Any other header value or a repeated header confirms nothing.
+func wireConfirmed(r *http.Request, meta map[string]any) bool {
+	if v := r.Header.Values(confirmHeader); len(v) == 1 && v[0] == "1" {
+		return true
+	}
+	ok, _ := meta[confirmMetaKey].(bool)
+	return ok
 }
 
 // modelTool is deliberately an allowlist. New console operations are never
@@ -465,8 +495,8 @@ func (s *Server) invoke(ctx context.Context, p Principal, name string, args map[
 	}
 	if needConfirm && !confirmed(args) {
 		// The OWUI plugin must obtain an explicit human confirmation (a modal)
-		// and re-call with "_confirmed": true. The server will not run a gated
-		// action without it.
+		// and re-call with the confirmation header; callTool sets _confirmed
+		// only from that header or the panel's _meta flag.
 		return nil, &rpcError{
 			Code:    codeConfirmRequired,
 			Message: "human confirmation required",

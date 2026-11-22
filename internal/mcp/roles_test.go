@@ -73,13 +73,15 @@ func TestRoleMapIsAdminGroup(t *testing.T) {
 	}
 }
 
-// proxyToolCall calls an MCP tool as the sign-in proxy would forward it.
+// proxyToolCall calls an MCP tool as the sign-in proxy would forward it, with
+// the plugin's confirmation header.
 func proxyToolCall(t *testing.T, s *Server, groups, tool string, args map[string]any) rpcResp {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": tool, "arguments": args}})
 	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
 	req.Header.Set(proxyUserHeader, "alice")
+	req.Header.Set(confirmHeader, "1")
 	if groups != "" {
 		req.Header.Set(proxyGroupsHeader, groups)
 	}
@@ -95,7 +97,7 @@ func proxyToolCall(t *testing.T, s *Server, groups, tool string, args map[string
 func TestRoleMapMCPEndpoint(t *testing.T) {
 	m, _ := NewRoleMap([]string{"ki-nutzer"}, []string{"ki-admin"})
 	s := NewServer(ProxyHeaderAuthenticator{Roles: m}, NewStubBackend("https://gw.example"), "test").WithRoles(m)
-	persist := map[string]any{"workspace": "desk", "persistent": true, "_confirmed": true}
+	persist := map[string]any{"workspace": "desk", "persistent": true}
 	for _, g := range []string{"ki-nutzer", "/ki-nutzer", "role:ki-nutzer", "other,/ki-nutzer"} {
 		var sess Session
 		result(t, proxyToolCall(t, s, g, "request_session", persist), &sess)
@@ -112,7 +114,7 @@ func TestRoleMapMCPEndpoint(t *testing.T) {
 
 func TestRoleMapDefaultsUnchanged(t *testing.T) {
 	s := NewServer(ProxyHeaderAuthenticator{}, NewStubBackend("https://gw.example"), "test")
-	persist := map[string]any{"workspace": "desk", "persistent": true, "_confirmed": true}
+	persist := map[string]any{"workspace": "desk", "persistent": true}
 	if resp := proxyToolCall(t, s, RolePersist, "request_session", persist); resp.Error != nil {
 		t.Fatalf("default role refused: %+v", resp.Error)
 	}

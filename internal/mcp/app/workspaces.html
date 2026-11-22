@@ -62,7 +62,9 @@ button:disabled{opacity:.5;cursor:default}
     if (!m || m.jsonrpc !== "2.0") return;
     if (m.id != null && pending[m.id] && (("result" in m) || ("error" in m))) {
       var p = pending[m.id]; delete pending[m.id];
-      if (m.error) p.reject(new Error(m.error.message || "request failed")); else p.resolve(m.result);
+      // -32010: the host dropped the confirmation in _meta; the console still works.
+      if (m.error) p.reject(new Error(m.error.code === -32010 ? "This chat app did not pass the confirmation on. Use the management console for this action." : (m.error.message || "request failed")));
+      else p.resolve(m.result);
       return;
     }
     if (m.method === "ui/notifications/tool-result") render(parseResult(m.params));
@@ -125,16 +127,17 @@ button:disabled{opacity:.5;cursor:default}
   }
 
   // call runs a management tool through the host. Destructive actions are
-  // armed by a first click and sent with _confirmed only on the second; the
-  // host adds its own confirmation, and the server still enforces every gate.
-  function call(name, args) {
+  // armed by a first click and only the second click passes confirmed=true,
+  // which goes in the request's _meta (never in the arguments: the server
+  // drops "_"-prefixed arguments). The server still enforces every gate.
+  function call(name, args, confirmed) {
     status("Working…");
     // A host that never answers must not leave the panel on "Working…".
     var timer, limit = new Promise(function (_, reject) {
       timer = setTimeout(function () { reject(new Error("No answer from the host. Press Refresh to see the current state.")); }, 120000);
     });
     var done = function () { clearTimeout(timer); };
-    var p = Promise.race([request("tools/call", { name: name, arguments: args }), limit]);
+    var p = Promise.race([request("tools/call", confirmed ? { name: name, arguments: args, _meta: { "io.termiplus/confirmed": true } } : { name: name, arguments: args }), limit]);
     p.then(done, done);
     return p.then(parseResult);
   }
@@ -189,12 +192,12 @@ button:disabled{opacity:.5;cursor:default}
       // with its home kept. On a temporary session the backend just removes it
       // (no replacement), so "Restart" would be a lie there — offer it only for
       // persistent sessions, like Reset below.
-      if (s.persistent) r.appendChild(action("Restart", function () { return call("reset_workspace", { session_id: s.session_id, _confirmed: true }); }, true));
+      if (s.persistent) r.appendChild(action("Restart", function () { return call("reset_workspace", { session_id: s.session_id }, true); }, true));
       // Factory reset wipes /home; only a persistent workspace has one. A
       // snapshot is always taken first (the server refuses the wipe otherwise).
-      if (s.persistent && state.home_remove !== false) r.appendChild(dangerAction("Reset (wipe home)", function () { return call("wipe_home", { session_id: s.session_id, _confirmed: true }); }));
+      if (s.persistent && state.home_remove !== false) r.appendChild(dangerAction("Reset (wipe home)", function () { return call("wipe_home", { session_id: s.session_id }, true); }));
       if (s.desktop && state.sharing !== false) r.appendChild(action("Share screen (1 h)", function () {
-        return call("share_desktop", { action: "create", session_id: s.session_id, minutes: 60, _confirmed: true });
+        return call("share_desktop", { action: "create", session_id: s.session_id, minutes: 60 }, true);
       }, true));
       return r;
     }, "No sessions. Open the native terminal in this chat to start one.");

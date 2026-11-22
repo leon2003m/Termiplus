@@ -16,23 +16,23 @@ The Open WebUI plugin forwards the model's call with the user's OAuth token, plu
 
 ## Why this shape
 
-The model decides *what* to call, so nothing on the model's side may decide *whether* it runs. Token checks are done by oauth2-proxy, not hand-written code. The Open WebUI id is taken from the plugin only together with its key, and only once per subject (see [IdentityStore](../objects/identity/identity-store.md)). Confirmation is a round-trip: the server refuses with `codeConfirmRequired`. The plugin drops any `_confirmed` the model sent, shows a modal, and re-calls with `_confirmed: true` only after a human clicks yes.
+The model decides *what* to call, so nothing on the model's side may decide *whether* it runs. Token checks are done by oauth2-proxy, not hand-written code. The Open WebUI id is taken from the plugin only together with its key, and only once per subject (see [IdentityStore](../objects/identity/identity-store.md)). Confirmation is a round-trip that never travels in tool arguments, because the model writes those: `callTool` strips every `_`-prefixed argument. The server refuses with `codeConfirmRequired`; the plugin shows a modal and re-calls with exactly one `X-Termiplus-Confirmed: 1` header only after a human clicks yes. The MCP App panel instead sends `params._meta["io.termiplus/confirmed"]: true` on a destructive button's second click. A native connection with neither gets `codeConfirmRequired` on gated tools; never configure a static confirm header on one.
 
 ## Steps
 
-1. Plugin: bearer token, plugin key and user headers. A model-supplied `_confirmed` is stripped: `integrations/openwebui/termiplus_workspaces.py:337-356`.
+1. Plugin: bearer token, plugin key and user headers. Model-supplied `_` arguments are stripped: `integrations/openwebui/termiplus_workspaces.py:218`.
 2. oauth2-proxy (`mcp-auth`) checks the token and sets `X-Forwarded-User`/`-Groups`: `deploy/docker-compose.mcp.yml:47`.
-3. `ServeHTTP`: POST only, body ≤ 1 MiB, JSON-RPC 2.0, dispatch: `internal/mcp/server.go:231-276`.
-4. `callTool`: `Authenticate` builds the [Principal](../objects/identity/principal.md); `ids.Record` binds subject → user id and fails closed on a conflict: `server.go:303-321`, `internal/mcp/auth.go:40`.
-5. `invoke`: the tool's gate checks role and entitlement (refusal is audited `denied`): `server.go:337-347`.
-6. Confirmation: static (`destructive`) or per-argument (`confirmIf`). Without `_confirmed`, `codeConfirmRequired` is returned and nothing is audited: `server.go:348-360`.
-7. Plugin shows the modal and re-calls on yes: `termiplus_workspaces.py:364-375`, `:389`.
+3. `ServeHTTP`: POST only, body ≤ 1 MiB, JSON-RPC 2.0, dispatch: `internal/mcp/server.go:288`.
+4. `callTool`: `Authenticate` builds the [Principal](../objects/identity/principal.md); `ids.Record` binds subject → user id and fails closed on a conflict: `server.go:385-395`, `internal/mcp/auth.go:40`. It then strips every `_` argument (`server.go:419`) and sets `_confirmed` only from the wire (`server.go:423`, `wireConfirmed` at `:460`).
+5. `invoke`: the tool's gate checks role and entitlement (refusal is audited `denied`): `server.go:482`.
+6. Confirmation: static (`destructive`) or per-argument (`confirmIf`). Without a wire confirmation, `codeConfirmRequired` is returned and nothing is audited: `server.go:496-501`.
+7. Plugin shows the modal and re-calls with the header on yes: `termiplus_workspaces.py:230-236`.
 8. Handler → `GatewayBackend.do` → `/control/v1/...` with `X-Control-Key` and `X-User-Id`: `internal/mcp/gateway_backend.go:187`.
-9. Audit `ok` or `error`, then a text result: `server.go:362-373`, `internal/mcp/audit.go:187`.
+9. Audit `ok` or `error`, then a text result: `server.go:512`, `internal/mcp/audit.go:187`.
 
 ## If you change this
 
-- **Hits:** the plugin (error codes, the `_confirmed` contract), the console (same `invoke`), [Audit log](../objects/control-plane/audit-log.md) entries, `internal/mcp/server_test.go`, `integrations/openwebui/test_termiplus_workspaces.py`, `test/integration/alpha-e2e.sh`. Auth headers are a security boundary: see [AGENTS.md](../../AGENTS.md).
+- **Hits:** the plugin and panel (error codes, the confirm header / `_meta` contract), the console (same `invoke`), [Audit log](../objects/control-plane/audit-log.md) entries, `internal/mcp/server_test.go`, `integrations/openwebui/test_termiplus_workspaces.py`, `test/integration/alpha-e2e.sh`. Auth headers are a security boundary: see [AGENTS.md](../../AGENTS.md).
 - **Does not hit:** the plain terminal path ([request-to-terminal](request-to-terminal.md))
 
 ## Surfaces

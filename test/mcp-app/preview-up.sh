@@ -299,7 +299,7 @@ sessions="$(docker exec tp-preview-harness node /app/harness.mjs call list_sessi
 case "$sessions" in
   *'"desktop":true'*) echo "desktop session already present" ;;
   *) docker exec tp-preview-harness node /app/harness.mjs call request_session \
-    '{"workspace":"desk","persistent":true,"label":"My desktop","_confirmed":true}' || echo "(slow first start: the session continues in the background)" ;;
+    '{"workspace":"desk","persistent":true,"label":"My desktop"}' --confirmed || echo "(slow first start: the session continues in the background)" ;;
 esac
 case "$sessions" in
   *'"Scratch term"'*) ;;

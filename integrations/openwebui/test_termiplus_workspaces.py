@@ -380,6 +380,67 @@ class OpenWebUIUserHeaders(unittest.TestCase):
         self.assertEqual(HeaderRecorder.seen, [])
 
 
+class ConfirmRecorder(http.server.BaseHTTPRequestHandler):
+    """Answers the first call with "confirmation required", later ones with OK."""
+
+    seen: list = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        ConfirmRecorder.seen.append((self.headers.get_all(plugin.CONFIRM_HEADER) or [], body))
+        if len(ConfirmRecorder.seen) == 1:
+            reply = {"jsonrpc": "2.0", "id": 1, "error": {"code": plugin.CODE_CONFIRM_REQUIRED, "message": "confirm"}}
+        else:
+            reply = {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{}"}]}}
+        out = json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *_):
+        pass
+
+
+class ConfirmationOnTheWire(unittest.TestCase):
+    """MCP-01: confirmation travels only as the header, and only after a yes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = http.server.HTTPServer(("127.0.0.1", 0), ConfirmRecorder)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.srv.server_address[1]}/"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def run_tool(self, answer):
+        ConfirmRecorder.seen = []
+        t = plugin.Tools()
+        t.valves.mcp_url = self.url
+        t.valves.timeout_seconds = 5
+        args = {"session_id": "s-1", "_confirmed": True, "_meta": {"io.termiplus/confirmed": True}}
+        return asyncio.run(t._run("destroy_session", args, TOKEN, Recorder(answer), None))
+
+    def test_header_only_after_yes(self):
+        self.run_tool(True)
+        self.assertEqual(len(ConfirmRecorder.seen), 2)
+        (first_h, first_b), (second_h, second_b) = ConfirmRecorder.seen
+        self.assertEqual(first_h, [])
+        self.assertEqual(second_h, ["1"])
+        for body in (first_b, second_b):
+            self.assertEqual(body["params"]["arguments"], {"session_id": "s-1"})
+            self.assertNotIn("_meta", body["params"])
+
+    def test_no_header_after_no(self):
+        out = self.run_tool(False)
+        self.assertIn("cancelled", out)
+        self.assertEqual([h for h, _ in ConfirmRecorder.seen], [[]])
+
+
 PW = "f" * 64
 DESK = {"session_id": "ot-u-1-desk", "workspace": "desk", "desktop": True}
 

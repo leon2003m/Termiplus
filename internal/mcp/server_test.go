@@ -24,6 +24,13 @@ type rpcResp struct {
 
 func call(t *testing.T, s *Server, token, method string, params any) rpcResp {
 	t.Helper()
+	return rpcWithHeaders(t, s, token, method, params, nil)
+}
+
+// rpcWithHeaders sends one JSON-RPC request with extra HTTP headers; each
+// value in a header's slice is added separately, so duplicates can be tested.
+func rpcWithHeaders(t *testing.T, s *Server, token, method string, params any, headers map[string][]string) rpcResp {
+	t.Helper()
 	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": method}
 	if params != nil {
 		body["params"] = params
@@ -32,6 +39,11 @@ func call(t *testing.T, s *Server, token, method string, params any) rpcResp {
 	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, vs := range headers {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
 	}
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, req)
@@ -45,6 +57,14 @@ func call(t *testing.T, s *Server, token, method string, params any) rpcResp {
 func toolCall(t *testing.T, s *Server, token, name string, args map[string]any) rpcResp {
 	t.Helper()
 	return call(t, s, token, "tools/call", map[string]any{"name": name, "arguments": args})
+}
+
+// confirmedToolCall sends a tools/call as the OpenWebUI plugin does after the
+// user confirmed in its dialog: with the confirmation header, never an argument.
+func confirmedToolCall(t *testing.T, s *Server, token, name string, args map[string]any) rpcResp {
+	t.Helper()
+	return rpcWithHeaders(t, s, token, "tools/call", map[string]any{"name": name, "arguments": args},
+		map[string][]string{confirmHeader: {"1"}})
 }
 
 // consoleToolCall exercises the human console's internal dispatcher. Wire-level
@@ -189,7 +209,7 @@ func TestPersistentSessionNeedsConfirmation(t *testing.T) {
 	}
 	// With confirmation it succeeds.
 	var sess Session
-	result(t, toolCall(t, s, "persist-tok", "request_session", map[string]any{"workspace": "desk", "persistent": true, "_confirmed": true}), &sess)
+	result(t, confirmedToolCall(t, s, "persist-tok", "request_session", map[string]any{"workspace": "desk", "persistent": true}), &sess)
 	if !sess.Persistent || sess.UserID != "" { // UserID is json:"-"
 		t.Fatalf("unexpected persistent session: %+v", sess)
 	}
@@ -205,7 +225,7 @@ func TestDestroyNeedsConfirmation(t *testing.T) {
 		t.Fatalf("destroy without confirmation should be refused, got %+v", resp.Error)
 	}
 	var out map[string]any
-	result(t, toolCall(t, s, "user-tok", "destroy_session", map[string]any{"session_id": sess.ID, "_confirmed": true}), &out)
+	result(t, confirmedToolCall(t, s, "user-tok", "destroy_session", map[string]any{"session_id": sess.ID}), &out)
 	if out["destroyed"] != sess.ID {
 		t.Fatalf("expected destroyed %s, got %v", sess.ID, out)
 	}
@@ -248,13 +268,13 @@ func TestNetworkPolicyNeedsAdmin(t *testing.T) {
 func TestModelCannotInvokeConsoleToolsEvenAsAdmin(t *testing.T) {
 	s, _ := newAuditedServer(t)
 	for _, name := range []string{"set_network_policy", "get_network_policy", "manage_user", "manage_group", "manage_departed", "get_audit_log", "set_entitlements", "get_entitlements"} {
-		resp := toolCall(t, s, "admin-tok", name, map[string]any{"_confirmed": true, "_model": false})
+		resp := confirmedToolCall(t, s, "admin-tok", name, map[string]any{"_confirmed": true, "_model": false})
 		if resp.Error == nil || resp.Error.Code != codeForbidden {
 			t.Fatalf("%s exposed to model: %+v", name, resp)
 		}
 	}
 	for _, action := range []string{"delete", "restore"} {
-		resp := toolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": action, "workspace": "desk", "_confirmed": true, "_model": false})
+		resp := confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": action, "workspace": "desk", "_confirmed": true, "_model": false})
 		if resp.Error == nil || resp.Error.Code != codeForbidden {
 			t.Fatalf("snapshot %s exposed to model: %+v", action, resp)
 		}

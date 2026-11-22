@@ -13,7 +13,7 @@ The model-facing JSON-RPC surface is an explicit allowlist in
 `internal/mcp/server.go:modelTool`. It permits workspace/session listing,
 request/destroy/reset lifecycle, snapshot list/create, and expiring desktop
 shares. `listTools` filters discovery; `callTool` independently rejects direct
-calls to every excluded tool, including admin callers with `_confirmed=true`.
+calls to every excluded tool, including admin callers with a real wire confirmation.
 
 Snapshot delete/restore are refused at this transport. Model confirmation is
 removed for snapshot creation so it can never request implicit pruning. A full
@@ -46,7 +46,7 @@ rebuilt panel state plus a human `note` via `app.go:panelResult` (built on
 one `tools/call` — no second `open_workspaces` refresh, which halves a host's
 per-call approval prompts. The merge keeps each tool's original result fields
 (e.g. share `url`) for model-only hosts, so the change is additive and the
-gates/`_confirmed` rule are untouched. The panel shows a just-created share
+gates and confirmation rule are untouched. The panel shows a just-created share
 `url` once (`showNewShare` in `app/workspaces.html`: read-only input set as
 text, Copy and Dismiss buttons, cleared on the next action), because the share
 store keeps only the token hash and the URL cannot be recovered later. `cmd/mcp` under `MCP_STUB_BACKEND=1`
@@ -57,7 +57,7 @@ through a host harness mirroring Open WebUI's AppBridge.
 
 Factory reset: `wipe_home` (`internal/mcp/homes.go`, tool; `GatewayBackend.WipeHome`
 -> `POST /control/v1/sessions/<id>/wipe-home`, `internal/gateway/control.go`)
-is a destructive, app-visible tool that always requires `_confirmed=true`
+is a destructive, app-visible tool that always requires a wire confirmation (plugin header or panel `_meta`)
 (same gate as `destroy_session`). It is distinct from `reset_workspace`, which
 keeps the home. `gateway.wipeHome` (`internal/gateway/userhomes.go`) is
 fail-closed and ordered: (0) known prerequisites are checked before anything

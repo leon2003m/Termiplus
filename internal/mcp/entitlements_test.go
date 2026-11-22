@@ -83,7 +83,7 @@ func TestServerEnforcesEntitlements(t *testing.T) {
 
 	// Not entitled: forbidden before any confirmation is asked for, even when
 	// the caller claims to have confirmed.
-	resp := toolCall(t, s, "user-tok", "request_session", map[string]any{"workspace": "desk", "persistent": true, "_confirmed": true})
+	resp := confirmedToolCall(t, s, "user-tok", "request_session", map[string]any{"workspace": "desk", "persistent": true})
 	if resp.Error == nil || resp.Error.Code != codeForbidden {
 		t.Fatalf("alice got %+v, want forbidden", resp.Error)
 	}
