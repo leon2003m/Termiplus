@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format is based on 
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
 - The gateway no longer passes a terminal's `Location` header through as is.
-  A redirect to the terminal's own address becomes a path; one to any other
+  A redirect to the terminal's own address becomes a path under the same
+  `/p/<policy>` prefix as the request; one to any other
   host, a `//host` or backslash form, or a repeated header is dropped. Before,
   a workspace could answer with a redirect to an internal address (cloud
   metadata, other services) for the Open WebUI backend to follow.
