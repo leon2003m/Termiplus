@@ -72,6 +72,10 @@ All notable changes to this project are documented here. The format is based on 
   host, a `//host` or backslash form, or a repeated header is dropped. Before,
   a workspace could answer with a redirect to an internal address (cloud
   metadata, other services) for the Open WebUI backend to follow.
+- Terminal HTTP requests no longer carry a client-sent `X-Control-Key` or
+  `X-Admin-Key` header to the workspace. Only `Cookie` and `X-Proxy-Token`
+  were removed before, so a client that sent a service key by mistake would
+  have handed it to a user-controlled container.
 
 ## [1.1.2] - 2026-11-16
 

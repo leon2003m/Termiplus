@@ -450,8 +450,11 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = inst.addr
 			pr.Out.Header.Set("Authorization", "Bearer "+inst.key)
-			pr.Out.Header.Del("Cookie")
-			pr.Out.Header.Del("X-Proxy-Token")
+			// The workspace is untrusted: it must never see a service key,
+			// even one a client sent by mistake.
+			for _, h := range []string{"Cookie", "X-Proxy-Token", controlKeyHeader, adminKeyHeader} {
+				pr.Out.Header.Del(h)
+			}
 			if r.Method == http.MethodGet && rest == "/openapi.json" {
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}

@@ -58,6 +58,9 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		}
 		w.WriteHeader(http.StatusFound)
 	})
+	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"uri": r.RequestURI, "header": r.Header})
+	})
 	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(r) {
 			http.Error(w, "bad key", http.StatusUnauthorized)
