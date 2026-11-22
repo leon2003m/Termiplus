@@ -390,8 +390,10 @@ for entry in "$sub_id subgroup /team/termiplus-admin" "$comma_id comma x,termipl
 done
 
 # Custom role map: a second MCP server with MCP_ADMIN_ROLES=ops-admins. Only
-# the exact group name ops-admins may map to admin; the forwarded strings below
-# are what oauth2-proxy sends for the claim values named in each label.
+# the exact group name ops-admins may map to admin. A forwarded "x,ops-admins"
+# is a legitimate list of two groups (x and ops-admins), so it is not probed
+# here; a single group whose name contains a comma is checked at the real IdP
+# boundary above (the "comma" case of dave).
 docker run -d --name "$P-mcp2" --network "$P-desk" --network-alias mcp2 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true -v "$WORK/data:/data:ro" \
   -e MCP_AUTH=proxy -e MCP_STUB_BACKEND=1 -e MCP_IDENTITY_FILE=/data/identities.json -e UI_LISTEN_ADDR=:8091 \
@@ -405,7 +407,7 @@ for _ in $(seq 1 30); do
 done
 role_probe() { probe "$P-desk" "http://mcp2:8091/ui/api/admin/entitlements" "X-Forwarded-User: dave" "X-Termiplus-UI: 1" "X-Forwarded-Groups: $1"; }
 check "OIDC-04: custom role map, control: ops-admins is admin" "$([ "$(role_probe ops-admins)" = 200 ] && echo 0 || echo 1)" "$(role_probe ops-admins)"
-for g in "termiplus-admin" "x,ops-admins" "/team/ops-admins" "ops-admins-extra"; do
+for g in "termiplus-admin" "/team/ops-admins" "ops-admins-extra"; do
   code="$(role_probe "$g")"
   check "OIDC-04: custom role map, forwarded groups '$g' is not admin" "$([ "$code" = 403 ] && echo 0 || echo 1)" "$code"
 done

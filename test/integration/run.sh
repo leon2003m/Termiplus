@@ -210,7 +210,9 @@ expect 403 "image build" -H "$T" -X POST $P/build
 expect 403 "inspect unmanaged container" -H "$T" $P/containers/termiplus-it-gateway-1/json
 expect 403 "path traversal" -H "$T" --path-as-is $P/containers/../images/json
 # V19: valid-looking bodies with one smuggled defect each.
-create "runtime runc" "$(RT_=runc mk '' '')"
+# With RUNTIME=runc (local smoke test) runc is explicitly allowed, so this
+# probe would rightly succeed; it only applies to isolated runtimes.
+if [ "$RT" != runc ]; then create "runtime runc" "$(RT_=runc mk '' '')"; fi
 create "NetworkMode host" "$(NET_=host mk '' '')"
 create "other managed network" "$(NET_=ot-control mk '' '')"
 create "Privileged:true" "$(mk '' '"Privileged":true,')"
