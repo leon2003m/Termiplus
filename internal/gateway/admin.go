@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,8 +94,7 @@ func (g *Gateway) putNetPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) checkAdminKey(r *http.Request) bool {
-	got := r.Header.Get(adminKeyHeader)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(g.cfg.AdminKey)) == 1
+	return keyMatches(r.Header.Values(adminKeyHeader), g.cfg.AdminKey)
 }
 
 // serveHomes handles /admin/homes/<home>[/archive] for the user in X-User-Id:
@@ -108,8 +106,8 @@ func (g *Gateway) checkAdminKey(r *http.Request) bool {
 //	                           the home itself (needs ALLOW_HOME_REMOVE=1 on
 //	                           the socket proxy)
 func (g *Gateway) serveHomes(w http.ResponseWriter, r *http.Request, rest string) {
-	userID := r.Header.Get("X-User-Id")
-	if !naming.UserID.MatchString(userID) || userID == specUser {
+	userID, ok := oneHeader(r.Header, "X-User-Id")
+	if !ok || !naming.UserID.MatchString(userID) || userID == specUser {
 		httpError(w, http.StatusBadRequest, "valid X-User-Id required")
 		return
 	}

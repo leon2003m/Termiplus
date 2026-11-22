@@ -23,8 +23,8 @@ Open WebUI thinks it talks to *one* Open Terminal. The gateway must therefore be
 1. Reject encoded slashes and non-canonical paths: `internal/gateway/gateway.go:250-263`.
 2. Admin and control APIs are tried first, each with its own key: `gateway.go:267-273`.
 3. Split `/p/<policy>`, defaulting to `default`. An unknown policy is 404: `gateway.go:275-284`, `:403`.
-4. Bearer check, except for WebSockets, which authenticate in their first message (`ws.go:78`): `gateway.go:286-292`, `:363`.
-5. Validate `X-User-Id` and `X-Session-Id`. Spec paths use a shared spec user: `gateway.go:300-334`.
+4. Bearer check, except for WebSockets, which authenticate in their first message (`ws.go:78`): `gateway.go:286-292`, `:413` (exactly one `Authorization` header).
+5. Validate `X-User-Id` and `X-Session-Id`. Each may be sent at most once; a repeated one is 400 (`oneHeader`), so a proxy in front and the gateway cannot read different copies. Spec paths use a shared spec user: `gateway.go:343-380`, `duplicate_headers_test.go`.
 6. `ensure`: name = `naming.Container` or `naming.Ephemeral`, lock per name, fast path for a ready instance: `internal/gateway/lifecycle.go:218-242`.
 7. Inspect. Refuse on an owner label mismatch. Recreate when the config hash differs, the container is on any network besides its policy's one (`networkOK`), an ephemeral sandbox is stopped, or a stopped persistent container's image moved: `lifecycle.go:244-279`, `:186`.
 8. `admit` (capacity, making room for ephemerals), then `create` via [sockproxy-create](sockproxy-create.md), then start: `lifecycle.go:281-298`, `:348`, `:481`.

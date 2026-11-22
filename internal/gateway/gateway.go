@@ -340,7 +340,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := r.Header.Get("X-User-Id")
+	userID, ok := oneHeader(r.Header, "X-User-Id")
+	if !ok {
+		httpError(w, http.StatusBadRequest, "duplicate X-User-Id header")
+		return
+	}
 	if userID == "" {
 		switch {
 		case !ws && r.Method == http.MethodGet && rest == "/health":
@@ -360,7 +364,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// For ephemeral policies the chat decides which sandbox is used: every
 	// chat gets its own fresh container. Persistent policies ignore it.
-	sessionID := r.Header.Get("X-Session-Id")
+	sessionID, ok := oneHeader(r.Header, "X-Session-Id")
+	if !ok {
+		httpError(w, http.StatusBadRequest, "duplicate X-Session-Id header")
+		return
+	}
 	switch {
 	case userID == specUser:
 		sessionID = "spec"
@@ -403,12 +411,29 @@ func (g *Gateway) ensureError(w http.ResponseWriter, userID, policy string, err 
 }
 
 func (g *Gateway) checkBearer(r *http.Request) bool {
-	h := r.Header.Get("Authorization")
+	vals := r.Header.Values("Authorization")
+	if len(vals) != 1 {
+		return false
+	}
+	h := vals[0]
 	const prefix = "Bearer "
 	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
 		return false
 	}
 	return g.tokenOK(strings.TrimSpace(h[len(prefix):]))
+}
+
+// oneHeader returns a header's value if it was sent at most once. A repeated
+// header is refused (ok false): a proxy in front may read a different copy
+// than Header.Get does, so the two would disagree about who is asking.
+func oneHeader(h http.Header, name string) (string, bool) {
+	switch vals := h.Values(name); len(vals) {
+	case 0:
+		return "", true
+	case 1:
+		return vals[0], true
+	}
+	return "", false
 }
 
 func (g *Gateway) tokenOK(tok string) bool {
