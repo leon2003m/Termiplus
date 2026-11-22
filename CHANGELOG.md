@@ -23,6 +23,13 @@ All notable changes to this project are documented here. The format is based on 
   and address of the gateway or Keycloak when one of them cannot be reached.
   The caller now sees "backend unavailable, try again later"; the details go
   to the MCP log and the audit log.
+- The console and screen-share sign-in (`desk-auth`, `desk-stream-auth`)
+  now refreshes its session with Keycloak every 5 minutes and ends it after
+  8 hours. Before, oauth2-proxy's defaults kept a session for 7 days without
+  re-checking, so a user removed from a group or disabled in Keycloak kept
+  access until the cookie expired. The realm now caps a sign-in at 8 hours
+  (SSO Session Max). Keycloak imports the realm only on first start, so set
+  that value by hand on existing deployments (see `docs/deploy-alpha.md` §6).
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later

@@ -231,6 +231,14 @@ or `termiplus-admin` (console administration). Workspace entitlements are
 edited in the console. Each user has to use the Open WebUI tool once before the
 console can show their sessions (see `docs/mcp.md`, §8).
 
+Removing a user from a group or disabling them takes effect in the console and
+screen shares within about 5 minutes: `desk-auth` and `desk-stream-auth`
+refresh their session with Keycloak every 5 minutes, and that refresh fails for
+a disabled user. A signed-in session lasts at most 8 hours (realm
+`ssoSessionMaxLifespan`). The realm file is imported only on Keycloak's first
+start; on an existing deployment set **Realm settings → Sessions → SSO Session
+Max** to 8 hours by hand.
+
 ## 7. Native connection and migration
 
 Configure a terminal connection to `http://gateway:8080/p/default` with the gateway
