@@ -150,12 +150,17 @@ def kc_token(user):
     return d["access_token"]
 
 
-def mcp(user, owui_id, name, args=None, token=None, key=True, timeout=180):
-    """tools/call on the MCP server through oauth2-proxy. Returns (error_code|None, text|dict)."""
+def mcp(user, owui_id, name, args=None, token=None, key=True, timeout=180, confirmed=False):
+    """tools/call on the MCP server through oauth2-proxy. Returns (error_code|None, text|dict).
+
+    confirmed=True sends the human yes the way the plugin does: as the
+    X-Termiplus-Confirmed header (the server ignores "_" arguments)."""
     token = token or kc_token(user)
     h = {"Authorization": "Bearer " + token, "X-Termiplus-Owui-User": owui_id}
     if key:
         h["X-Termiplus-Owui-Key"] = PLUGIN_KEY
+    if confirmed:
+        h["X-Termiplus-Confirmed"] = "1"
     code, d = http("POST", "http://mcp-auth:4180/", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": name, "arguments": args or {}}}, h, timeout)
     if code != 200:

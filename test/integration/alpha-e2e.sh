@@ -214,9 +214,12 @@ token() { # user -> access token of the owui client, as Open WebUI would hold it
 }
 docker run -d --name tp-a2e-client --network owui "$REG/termiplus-terminal:$TAG" sleep infinity >/dev/null
 PLUGIN_KEY="$(cat "$WORK/deploy/secrets/mcp_owui_plugin_key")"
-mcp() { # token owui-user tool args-json -> tool result text or "ERROR <code>"
+mcp() { # token owui-user tool args-json [confirm] -> tool result text or "ERROR <code>"
+  # "confirm" sends the human yes as the plugin does, as a header.
   local body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$3\",\"arguments\":$4}}"
-  docker exec tp-a2e-client curl -s -m 180 -H "Authorization: Bearer $1" -H "X-Termiplus-Owui-Key: $PLUGIN_KEY" \
+  local confirm=()
+  [ "${5:-}" = confirm ] && confirm=(-H "X-Termiplus-Confirmed: 1")
+  docker exec tp-a2e-client curl -s -m 180 "${confirm[@]}" -H "Authorization: Bearer $1" -H "X-Termiplus-Owui-Key: $PLUGIN_KEY" \
     -H "X-Termiplus-Owui-User: $2" -H 'Content-Type: application/json' -d "$body" http://mcp-auth:4180/ |
     python3 -c '
 import json, sys
@@ -232,9 +235,9 @@ out="$(mcp "$TA" owui-alice list_workspaces '{}')"
 check "alice lists the desk workspace (desktop)" "$(has "$out" '"name":"desk"')" "$out"
 out="$(mcp "$TA" owui-alice request_session '{"workspace":"desk","persistent":true}')"
 check "persistent desk needs confirmation" "$(is "$out" "ERROR -32010")" "$out"
-out="$(mcp "$TB" owui-bob request_session '{"workspace":"desk","persistent":true,"_confirmed":true}')"
+out="$(mcp "$TB" owui-bob request_session '{"workspace":"desk","persistent":true}' confirm)"
 check "bob (no persist group) is forbidden" "$(is "$out" "ERROR -32003")" "$out"
-out="$(mcp "$TA" owui-alice request_session '{"workspace":"desk","persistent":true,"_confirmed":true}')"
+out="$(mcp "$TA" owui-alice request_session '{"workspace":"desk","persistent":true}' confirm)"
 check "alice gets a native desktop session" "$(has "$out" '"desktop":true')" "$out"
 SID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["session_id"])' "$out" 2>/dev/null || true)"
 rt="$(docker inspect -f '{{.HostConfig.Runtime}}' "$SID" 2>/dev/null || true)"
