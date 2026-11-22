@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format is based on 
   second name that the "nothing below a symlink" check did not track, so later
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
+- Refused tool calls are still audited, but no longer with their arguments,
+  and their error text is capped at 256 bytes. Before, any signed-in user could
+  send padded refused calls until real changes were rotated out of the audit log.
 
 ## [1.1.2] - 2026-11-16
 
