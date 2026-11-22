@@ -18,7 +18,7 @@ administration is human-only. Both need a record of who changed what. Read-only 
 
 ## Shape
 
-- Entry: time, actor (user id, or `termiplus` for automatic jobs), subject, tool, args (capped at 4 KiB of JSON), outcome (`ok` | `error` | `denied`), error.
+- Entry: time, actor (user id, or `termiplus` for automatic jobs), subject, tool, args (capped at 4 KiB of JSON), outcome (`ok` | `error` | `denied`), error. A `denied` entry keeps no args and at most 256 bytes of error, so refusals any signed-in user can produce cannot rotate real changes out (`audit_test.go:TestAuditDenialsCannotRotateOutChanges`).
 - `MCP_AUDIT_MAX_MB` (default 5). Read with `get_audit_log` (admin), at most 500 entries.
 
 Citations: `internal/mcp/audit.go:1-30` (doc), `:32` (AuditEntry), `:43` (AuditLog), `:65` (Append), `:84` (rotate), `:187` (Server.audit), `cmd/mcp/main.go:103-104`

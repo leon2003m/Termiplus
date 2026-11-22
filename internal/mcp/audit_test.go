@@ -164,3 +164,37 @@ func TestAuditArgsAreBounded(t *testing.T) {
 		t.Fatal("only control args: nothing to record")
 	}
 }
+
+// Refusals cost an attacker nothing, so they must not be able to push real
+// changes out of the rotated log by padding their arguments or error text.
+func TestAuditDenialsCannotRotateOutChanges(t *testing.T) {
+	s, _ := newAuditedServer(t)
+	var sess Session
+	result(t, consoleToolCall(t, s, "admin-tok", "request_session", map[string]any{"workspace": "default"}), &sess)
+	s.WithEntitlements(&Entitlements{Default: "deny", Workspaces: map[string][]string{"default": {"nobody"}}})
+
+	pad := strings.Repeat("A", 4<<10)
+	for i := 0; i < 3000; i++ {
+		args := map[string]any{"workspace": "default", "persistent": true, "pad": pad}
+		if i%2 == 1 {
+			args = map[string]any{"workspace": pad} // refused with the name in the error
+		}
+		resp := toolCall(t, s, "user-tok", "request_session", args)
+		if resp.Error == nil || resp.Error.Code != codeForbidden {
+			t.Fatalf("call %d not refused: %+v", i, resp)
+		}
+	}
+	got := auditEntries(t, s, map[string]any{"actor": "carol", "tool": "request_session"})
+	if len(got) != 1 || got[0].Outcome != "ok" {
+		t.Fatalf("carol's change was rotated out by denials: %+v", got)
+	}
+	denied := auditEntries(t, s, map[string]any{"actor": "alice", "limit": float64(2)})
+	if len(denied) != 2 {
+		t.Fatalf("denials not recorded: %+v", denied)
+	}
+	for _, e := range denied {
+		if e.Outcome != "denied" || e.Args != nil || len(e.Error) > auditMaxDenied+len("…") {
+			t.Fatalf("denied entry keeps caller data: args=%d error=%d bytes", len(e.Args), len(e.Error))
+		}
+	}
+}

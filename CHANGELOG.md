@@ -85,6 +85,9 @@ All notable changes to this project are documented here. The format is based on 
   a disabled one, and an owner who already has the maximum of active links gets
   that error before any directory lookup. Before, repeated refused requests
   could be used to test which usernames exist and which are disabled.
+- Refused tool calls are still audited, but no longer with their arguments,
+  and their error text is capped at 256 bytes. Before, any signed-in user could
+  send padded refused calls until real changes were rotated out of the audit log.
 
 ## [1.1.2] - 2026-11-16
 
