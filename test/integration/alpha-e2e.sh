@@ -207,6 +207,33 @@ compose up -d --no-build --pull missing --wait --wait-timeout 300
 setsid "$WORK/deploy/firewall.sh" --watch-ports >/dev/null 2>&1 &
 WATCH_PID=$!
 
+# V30 (VALIDATION.md): the control-plane services and their sign-in proxies are
+# hardened like gateway/sockproxy in run.sh. None of them may hold the socket.
+log "service hardening (mcp and the sign-in proxies)"
+for svc in mcp mcp-auth desk-auth desk-stream-auth; do
+  id="$(compose ps -q "$svc")"
+  [ -n "$id" ] || { fail "$svc is not running"; continue; }
+  user="$(docker inspect -f '{{.Config.User}}' "$id")"
+  ro="$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$id")"
+  caps="$(docker inspect -f '{{.HostConfig.CapDrop}}' "$id")"
+  capadd="$(docker inspect -f '{{len .HostConfig.CapAdd}}' "$id")"
+  secopt="$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$id")"
+  priv="$(docker inspect -f '{{.HostConfig.Privileged}}' "$id")"
+  sockmnt="$(docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$id" | grep -c 'docker.sock' || true)"
+  binds="$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}} {{end}}{{end}}' "$id")"
+  echo "$svc: user=$user readonly=$ro capdrop=$caps capadd=$capadd secopt=$secopt privileged=$priv docker.sock=$sockmnt ports=[$binds]"
+  case "$user" in "" | 0 | 0:* | root | root:*) fail "$svc runs as root" ;; esac
+  [ "$ro" = true ] || fail "$svc has a writable rootfs"
+  [[ "$caps" == *ALL* ]] || fail "$svc does not drop all capabilities"
+  [ "$capadd" = 0 ] || fail "$svc adds capabilities"
+  [ "$priv" = false ] || fail "$svc is privileged"
+  [[ "$secopt" == *no-new-privileges* ]] || fail "$svc lacks no-new-privileges"
+  [ "$sockmnt" = 0 ] || fail "$svc mounts the Docker socket"
+  for ip in $binds; do
+    [ "$ip" = 127.0.0.1 ] || fail "$svc publishes a port on $ip, not 127.0.0.1"
+  done
+done
+
 token() { # user -> access token of the owui client, as Open WebUI would hold it
   browser -d grant_type=password -d client_id=owui -d "client_secret=$(cat "$WORK/deploy/secrets/owui_oidc_client_secret")" \
     -d "username=$1" -d "password=$1-pw-a2e" -d scope=openid https://sso.test/realms/termiplus/protocol/openid-connect/token |
