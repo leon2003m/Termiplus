@@ -457,6 +457,7 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 			}
 		},
 		ModifyResponse: func(response *http.Response) error {
+			confineLocation(response.Header, inst.addr, policyPrefix(r.URL.Path))
 			if r.Method == http.MethodGet && rest == "/openapi.json" {
 				return describeDesktopActions(response)
 			}
@@ -472,6 +473,70 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 	g.mgr.touch(inst, 0)
 	rp.ServeHTTP(w, r)
 	g.mgr.touch(inst, 0)
+}
+
+// confineLocation keeps a terminal's redirect inside the terminal. A Location
+// that names the terminal's own address becomes a path; a path gets the
+// request's /p/<policy> prefix back, so following it reaches the same
+// workspace and not the default one. A Location that names any
+// other host, or that a client could read as another host ("//x", "/\x",
+// control characters), is removed. Open WebUI reads gateway answers from its
+// backend; if that client follows redirects, a passed-through absolute
+// Location would let a workspace point it at internal addresses.
+func confineLocation(h http.Header, terminalAddr, prefix string) {
+	loc := h.Values("Location")
+	if len(loc) == 0 {
+		return
+	}
+	h.Del("Location")
+	if len(loc) != 1 {
+		return
+	}
+	if v, ok := terminalRedirect(loc[0], terminalAddr, prefix); ok {
+		h.Set("Location", v)
+	}
+}
+
+// policyPrefix is the /p/<policy> part of a gateway path, or "" for a path
+// that uses the default policy without a prefix.
+func policyPrefix(p string) string {
+	if !strings.HasPrefix(p, "/p/") {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(p, "/p/"), "/")
+	return "/p/" + name
+}
+
+func terminalRedirect(v, terminalAddr, prefix string) (string, bool) {
+	if v == "" || strings.ContainsAny(v, "\\") {
+		return "", false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x21 || v[i] == 0x7f {
+			return "", false
+		}
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return "", false
+	}
+	if u.Scheme != "" || u.Host != "" {
+		if !strings.EqualFold(u.Scheme, "http") || !strings.EqualFold(u.Host, terminalAddr) {
+			return "", false
+		}
+		u.Scheme, u.Host = "", ""
+		if u.Path == "" {
+			u.Path = "/"
+		}
+	}
+	out := u.String()
+	if strings.HasPrefix(out, "//") {
+		return "", false
+	}
+	if strings.HasPrefix(out, "/") {
+		out = prefix + out
+	}
+	return out, true
 }
 
 // splitPolicy turns /p/<policy>/rest into (policy, /rest). Paths without the

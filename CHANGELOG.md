@@ -66,6 +66,12 @@ All notable changes to this project are documented here. The format is based on 
   while the home volume exists with another user's owner label (404, logged).
   Before, the snapshot directory was chosen by name alone. A failed volume check
   answers 502. Snapshots of a home that no longer exists stay reachable.
+- The gateway no longer passes a terminal's `Location` header through as is.
+  A redirect to the terminal's own address becomes a path under the same
+  `/p/<policy>` prefix as the request; one to any other
+  host, a `//host` or backslash form, or a repeated header is dropped. Before,
+  a workspace could answer with a redirect to an internal address (cloud
+  metadata, other services) for the Open WebUI backend to follow.
 
 ## [1.1.2] - 2026-11-16
 
