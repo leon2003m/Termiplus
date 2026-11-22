@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The screen-share sign-in proxy (`desk-stream-auth`) no longer writes request
+  logs. A share link carries its token in the URL path and the viewer polls
+  it every five seconds, so every viewed token ended up in `docker logs`.
+  Anyone who read those logs and can sign in could open a share that was
+  not limited to one recipient. Sign-in events are still logged.
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later

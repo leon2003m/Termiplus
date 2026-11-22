@@ -80,6 +80,10 @@ services:
       - --cookie-secure=true
       - --cookie-samesite=lax
       - --cookie-name=_termiplus_dstream
+      # Share URLs carry their token in the path and are polled every 5s;
+      # request logs would keep every viewed token (OIDC-05). Auth events,
+      # which carry no URI, are still logged.
+      - --request-logging=false
       - --email-domain=*
       - --skip-provider-button=true
       # Behind the TLS reverse proxy; trust its X-Forwarded-* headers.
