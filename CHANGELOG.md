@@ -11,6 +11,19 @@ All notable changes to this project are documented here. The format is based on 
   second name that the "nothing below a symlink" check did not track, so later
   entries could be written through it. The effect stayed inside the throwaway
   archive helper container; nothing reached the host.
+- MCP tool calls no longer accept a `_confirmed` argument as human
+  confirmation. A model writes tool arguments, so it could add
+  `"_confirmed": true` itself on a native MCP connection and skip the
+  confirmation dialog for destructive actions such as `destroy_session`,
+  `wipe_home` or persistent sessions. The server now ignores every argument
+  that starts with `_`. Confirmation comes only from the
+  `X-Termiplus-Confirmed: 1` header, which the Open WebUI plugin sends after
+  the user clicks yes, or from the MCP App panel's
+  `_meta["io.termiplus/confirmed"]` flag. Update the plugin together with the
+  MCP server. On a native MCP connection without the plugin or panel, gated
+  tools now always answer "human confirmation required"; use the management
+  console for those actions. Never configure the confirm header as a static
+  connection header.
 
 - The sockproxy now refuses to create a terminal or archive helper whose home
   volume does not exist yet, is not labelled as managed, uses another driver or

@@ -52,4 +52,4 @@ Citations: `internal/gateway/backups.go:20-27` (doc), `:36` (id regexp), `:46` (
 
 ## Native integration update (2026-11-04)
 
-Snapshot pruning, deletion and restoration are human-only. Model creation strips _confirmed and cannot set prune=1; capacity fails without removing older backups. Source: internal/mcp/server.go:callTool; internal/gateway/mcp_homes_e2e_test.go:TestMCPSnapshots.
+Snapshot pruning, deletion and restoration are human-only. Model creation strips every `_` argument and cannot set prune=1; capacity fails without removing older backups. Source: internal/mcp/server.go:callTool; internal/gateway/mcp_homes_e2e_test.go:TestMCPSnapshots.

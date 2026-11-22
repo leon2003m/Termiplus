@@ -18,7 +18,8 @@ license: see the termiplus repository
 # - The model only sees the fixed functions below. It can never set the
 #   confirmation flag: when the server answers "human confirmation required",
 #   the plugin asks the user in an Open WebUI dialog and only repeats the call
-#   with "_confirmed": true after an explicit yes.
+#   with the X-Termiplus-Confirmed: 1 header after an explicit yes. The server
+#   ignores any "_"-prefixed argument, so tool arguments cannot confirm.
 # - Desktop, browser, files and terminal interactions use Open WebUI's native
 #   terminal connection. This plugin adds only Termiplus lifecycle/storage tools
 #   and a link to the human management console.
@@ -37,6 +38,7 @@ from pydantic import BaseModel, Field
 CODE_UNAUTHENTICATED = -32001
 CODE_FORBIDDEN = -32003
 CODE_CONFIRM_REQUIRED = -32010
+CONFIRM_HEADER = "X-Termiplus-Confirmed"
 
 EventCall = Optional[Callable[[dict], Awaitable[Any]]]
 EventEmitter = Optional[Callable[[dict], Awaitable[None]]]
@@ -231,7 +233,7 @@ class Tools:
                         f"termiplus: {tool} was cancelled by the user. Do not call it again; "
                         "tell the user it was cancelled and wait for them to ask again."
                     )
-                resp = await self._call(tool, {**args, "_confirmed": True}, headers)
+                resp = await self._call(tool, args, {**headers, CONFIRM_HEADER: "1"})
                 err = resp.get("error")
             if err:
                 return _describe_error(tool, err)

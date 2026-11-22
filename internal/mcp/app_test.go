@@ -199,7 +199,7 @@ func TestActionToolsReturnPanelStateAndNote(t *testing.T) {
 		ShareID  string                    `json:"share_id"`
 	}
 	var p panel
-	result(t, toolCall(t, s, "tok", "share_desktop", map[string]any{"action": "create", "session_id": desk.ID, "_confirmed": true}), &p)
+	result(t, confirmedToolCall(t, s, "tok", "share_desktop", map[string]any{"action": "create", "session_id": desk.ID}), &p)
 	if !strings.HasPrefix(p.Note, "Shared My desktop for 60 min.") || len(p.Shares) != 1 || p.URL == "" || p.ShareID == "" {
 		t.Fatalf("share result: %+v", p)
 	}
@@ -215,7 +215,7 @@ func TestActionToolsReturnPanelStateAndNote(t *testing.T) {
 		t.Fatalf("snapshot result: %+v", p)
 	}
 	p = panel{}
-	result(t, toolCall(t, s, "tok", "destroy_session", map[string]any{"session_id": scratch.ID, "_confirmed": true}), &p)
+	result(t, confirmedToolCall(t, s, "tok", "destroy_session", map[string]any{"session_id": scratch.ID}), &p)
 	if p.Note != "Stopped Scratch term." || len(p.Sessions) != 1 {
 		t.Fatalf("destroy result: %+v", p)
 	}

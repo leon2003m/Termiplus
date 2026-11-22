@@ -29,10 +29,26 @@ seven plugin MCP tools, the `open_workspaces` panel entry and one plugin-only li
 
 **Network policy, entitlements, users, groups, audit queries and departed-user
 management are not model tools.** The MCP transport rejects direct calls even
-from an admin account and even with a forged `_confirmed` argument. Human
+from an admin account and even after a real confirmation. Human
 console routes call an internal dispatcher after OIDC, role and CSRF checks.
 Snapshot deletion/restoration and pruning are available only through that human
 path. Identity-provider administration remains available in the provider console.
+
+### How confirmation reaches the server
+
+The model writes tool arguments, so arguments never confirm: the server drops
+every `_`-prefixed argument (`_confirmed`, `_model`, ...) before dispatch.
+A gated call runs only with one of these, both outside the arguments:
+
+- exactly one `X-Termiplus-Confirmed: 1` HTTP header, which the Open WebUI
+  plugin sends only when it repeats a call after the user clicked yes in its
+  dialog;
+- `"_meta": {"io.termiplus/confirmed": true}` (a JSON boolean) in the
+  `tools/call` params, which the workspace panel sends only on a destructive
+  button's second click.
+
+Never configure `X-Termiplus-Confirmed` as a static header on a native MCP
+connection: every model call would then count as confirmed.
 
 The plugin's confirmation modal protects against accidental destructive calls
 in normal chat use. It is not cryptographic proof of human consent for a client
@@ -54,12 +70,15 @@ The panel's buttons call the existing tools (`reset_workspace`,
 `destroy_session`, `manage_snapshots` create, `share_desktop`) through the host.
 Those tools are listed with `_meta.ui.visibility: ["app"]`, so an MCP Apps host
 hides them from the model. The panel never calls `request_session`; opening it
-starts nothing. Destructive buttons need a second click in the panel, and the
-host asks the user before every app tool call.
+starts nothing. Destructive buttons need a second click in the panel, which
+then sends the `_meta` confirmation above. If a host does not forward `_meta`,
+those buttons get "confirmation required" and the panel points to the console.
 
 Visibility is a host convention, not authorization. The server enforces the same
-allowlist, RBAC, entitlement and `_confirmed` rules for every caller, so the
-Open WebUI plugin keeps working unchanged and a forged call gains nothing.
+allowlist, RBAC, entitlement and confirmation rules for every caller, so a
+forged call gains nothing. Over a native connection alone, gated tools are
+refused with "confirmation required" unless the panel confirms them; use the
+plugin or the console for those.
 Snapshot restore/delete, pruning and administration stay in the human console.
 
 A native Open WebUI MCP connection (Streamable HTTP) goes through the same

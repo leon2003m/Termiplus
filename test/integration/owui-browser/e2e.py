@@ -355,7 +355,7 @@ def wipe_home_default(c):
     c.ok("the panel does not offer 'Reset (wipe home)'", panel_wipe_button(page).count() == 0, f.locator("body").inner_text()[:300])
     page.close()
     for attempt in (1, 2):
-        code, res = L.mcp("alice", alice, "wipe_home", {"session_id": sid, "_confirmed": True})
+        code, res = L.mcp("alice", alice, "wipe_home", {"session_id": sid}, confirmed=True)
         c.ok("a direct wipe_home call #%d gets the clear error" % attempt,
              code == "tool-error" and "factory reset is disabled" in str(res) and "ALLOW_HOME_REMOVE" in str(res) and "unavailable" not in str(res),
              "%s %s" % (code, str(res)[:300]))
@@ -468,7 +468,7 @@ def sessions(c):
     listed = [s.get("session_id") for s in as_list(res, "sessions")]
     c.ok("list_sessions shows the new session", sid in listed, listed)
     if sid:
-        code, res = L.mcp("alice", alice, "destroy_session", {"session_id": sid, "_confirmed": True})
+        code, res = L.mcp("alice", alice, "destroy_session", {"session_id": sid}, confirmed=True)
         c.ok("destroy_session removes it", code is None, "%s %s" % (code, str(res)[:200]))
         code, res = L.mcp("alice", alice, "list_sessions")
         listed = [s.get("session_id") for s in as_list(res, "sessions")]
@@ -538,7 +538,7 @@ def snapshots(c):
     sid = sess[0]["session_id"] if sess else None
     code, res = L.mcp("alice", alice, "reset_workspace", {"session_id": sid})
     c.ok("reset_workspace asks for confirmation first (-32010)", code == -32010, "%s %s" % (code, res))
-    code, res = L.mcp("alice", alice, "reset_workspace", {"session_id": sid, "_confirmed": True})
+    code, res = L.mcp("alice", alice, "reset_workspace", {"session_id": sid}, confirmed=True)
     pc = [x for x in L.containers_of(alice) if x["policy"] == "default"]
     cid1 = L.sh("docker inspect -f '{{.Id}}' %s" % pc[0]["name"])[1] if pc else ""
     out = L.run_in(alice, "default", "cat ~/snap.txt")
@@ -572,7 +572,7 @@ def console(c):
 @check("10_normal_user", "Normal user: no persist/admin rights; the server refuses, not just the UI")
 def normal_user(c):
     bob, alice, root = uid("bob"), uid("alice"), uid("root")
-    code, res = L.mcp("bob", bob, "request_session", {"workspace": "default", "persistent": True, "_confirmed": True})
+    code, res = L.mcp("bob", bob, "request_session", {"workspace": "default", "persistent": True}, confirmed=True)
     c.ok("bob requesting a persistent session is forbidden (-32003)", code == -32003, "%s %s" % (code, res))
     for tool, args in (("set_entitlements", {"default": "allow", "workspaces": {}}), ("get_audit_log", {}), ("get_network_policy", {}),
                        ("manage_user", {"action": "list"}), ("manage_group", {"action": "list"})):

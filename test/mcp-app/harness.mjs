@@ -11,7 +11,7 @@
 // and reset the user's sessions.
 //
 //   node harness.mjs                       serve
-//   node harness.mjs call TOOL '{json}'    (live) call one tool, print result
+//   node harness.mjs call TOOL '{json}' [--confirmed]   (live) call one tool, print result
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -41,8 +41,10 @@ async function liveToken() {
   return cached.token;
 }
 
-async function upstream(body) {
+async function upstream(body, confirmed = false) {
   const headers = { "content-type": "application/json" };
+  // As the Open WebUI plugin does after a yes; tool arguments never confirm.
+  if (confirmed) headers["x-termiplus-confirmed"] = "1";
   if (live) {
     headers.authorization = "Bearer " + (await liveToken());
     headers["x-termiplus-owui-key"] = env.PLUGIN_KEY;
@@ -56,7 +58,7 @@ async function upstream(body) {
 if (process.argv[2] === "call") {
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
     params: { name: process.argv[3], arguments: JSON.parse(process.argv[4] || "{}") } });
-  const resp = await upstream(body);
+  const resp = await upstream(body, process.argv[5] === "--confirmed");
   const raw = await resp.text();
   let d;
   try { d = JSON.parse(raw); } catch { console.log("ERROR HTTP " + resp.status + " (not JSON; a slow create can outlast the proxy's 30 s)"); process.exit(1); }

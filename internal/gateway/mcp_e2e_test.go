@@ -44,14 +44,30 @@ type mcpOut struct {
 	} `json:"error"`
 }
 
+// call sends a tools/call. "_confirmed": true in args stands for a human yes:
+// it is sent the way the OpenWebUI plugin sends it, as the confirmation
+// header, because the server ignores "_" arguments.
 func (c *mcpChain) call(t *testing.T, token, tool string, args map[string]any) mcpOut {
 	t.Helper()
+	confirmed := args["_confirmed"] == true
+	if confirmed {
+		rest := make(map[string]any, len(args))
+		for k, v := range args {
+			if k != "_confirmed" {
+				rest[k] = v
+			}
+		}
+		args = rest
+	}
 	raw, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": tool, "arguments": args},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+token)
+	if confirmed {
+		req.Header.Set("X-Termiplus-Confirmed", "1")
+	}
 	w := httptest.NewRecorder()
 	c.srv.ServeHTTP(w, req)
 	var out mcpOut
