@@ -46,11 +46,11 @@ func TestShareRecipientLookupIsNotAnOracle(t *testing.T) {
 		t.Fatalf("stub should seed a desktop session: %+v", state.Sessions)
 	}
 	share := func(forUser string) (string, bool) {
-		args := map[string]any{"action": "create", "session_id": desk.ID, "_confirmed": true}
+		args := map[string]any{"action": "create", "session_id": desk.ID}
 		if forUser != "" {
 			args["for_user"] = forUser
 		}
-		return toolText(t, toolCall(t, s, "tok", "share_desktop", args))
+		return toolText(t, confirmedToolCall(t, s, "tok", "share_desktop", args))
 	}
 
 	disabled, isErr := share("erin")

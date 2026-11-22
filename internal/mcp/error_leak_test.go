@@ -67,8 +67,8 @@ func TestToolErrorsHideInternalAddresses(t *testing.T) {
 	if desk == "" {
 		t.Fatal("stub should seed a desktop session")
 	}
-	text, isErr = toolText(t, toolCall(t, s2, "tok", "share_desktop",
-		map[string]any{"action": "create", "session_id": desk, "for_user": "bob", "_confirmed": true}))
+	text, isErr = toolText(t, confirmedToolCall(t, s2, "tok", "share_desktop",
+		map[string]any{"action": "create", "session_id": desk, "for_user": "bob"}))
 	if !isErr {
 		t.Fatalf("share with a closed directory should fail, got %q", text)
 	}

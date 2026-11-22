@@ -378,7 +378,7 @@ func (s *Server) findShareRecipient(ctx context.Context, username string) (*DirU
 	}
 	u, err := s.dir.FindUser(ctx, username)
 	if err != nil {
-		return nil, errors.New("could not look up the recipient; try again later")
+		return nil, errors.New(errBackendUnavailable)
 	}
 	if u == nil || !u.Enabled || !strings.EqualFold(u.Username, username) {
 		return nil, fmt.Errorf("no enabled user %q to share with", username)

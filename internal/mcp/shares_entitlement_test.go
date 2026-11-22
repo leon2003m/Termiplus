@@ -33,19 +33,19 @@ func TestShareCreateNeedsCurrentEntitlement(t *testing.T) {
 	if desk.ID == "" || desk.Workspace != "desk" {
 		t.Fatalf("stub should seed a desk session: %+v", state.Sessions)
 	}
-	create := map[string]any{"action": "create", "session_id": desk.ID, "_confirmed": true}
+	create := map[string]any{"action": "create", "session_id": desk.ID}
 
 	// Entitled: the link is created.
 	var ok struct {
 		ShareID string `json:"share_id"`
 	}
-	result(t, toolCall(t, s, "before", "share_desktop", create), &ok)
+	result(t, confirmedToolCall(t, s, "before", "share_desktop", create), &ok)
 	if ok.ShareID == "" {
 		t.Fatal("entitled owner could not share")
 	}
 
 	// Demoted: the same session can no longer be shared.
-	resp := toolCall(t, s, "after", "share_desktop", create)
+	resp := confirmedToolCall(t, s, "after", "share_desktop", create)
 	if text, isErr := toolText(t, resp); !isErr || !strings.Contains(text, "no longer entitled") {
 		t.Fatalf("demoted owner created a share: %s", text)
 	}
