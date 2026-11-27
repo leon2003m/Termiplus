@@ -88,6 +88,7 @@ jobs:
   # repository, so a pull request here must not depend on the mirror.
   govulncheck:
     runs-on: docker
+    # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
       image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
     timeout-minutes: 10
