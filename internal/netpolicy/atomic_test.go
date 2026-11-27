@@ -205,7 +205,7 @@ func TestWriteFilesAtomicRollbackIncomplete(t *testing.T) {
 		return os.Rename(o, n)
 	}
 	err := writeFilesAtomic(changes)
-	if err == nil || !strings.Contains(err.Error(), "rollback incomplete") {
+	if err == nil || !strings.Contains(err.Error(), "rollback incomplete") || strings.Contains(err.Error(), "<nil>") {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Contains(err.Error(), "previous files restored") {

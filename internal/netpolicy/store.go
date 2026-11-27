@@ -2,6 +2,7 @@ package netpolicy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -209,7 +210,7 @@ func writeFilesAtomic(changes []fileChange) error {
 					}
 				}
 				if e != nil {
-					rollbackErr = fmt.Errorf("%v; rollback %s: %w", rollbackErr, prev.path, e)
+					rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback %s: %w", prev.path, e))
 				}
 			}
 			cleanup()
