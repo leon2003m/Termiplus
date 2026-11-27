@@ -29,3 +29,26 @@ func TestSameOrigin(t *testing.T) {
 		}
 	}
 }
+
+// Role lists from MCP_ADMIN_ROLES and friends: blanks and empty entries
+// must not become a role that a token could match.
+func TestSplitRoles(t *testing.T) {
+	for in, want := range map[string][]string{
+		"":                       nil,
+		" , ,":                   nil,
+		"admin":                  {"admin"},
+		" admin , termiplus-ops": {"admin", "termiplus-ops"},
+		"a,,b,":                  {"a", "b"},
+	} {
+		got := splitRoles(in)
+		if len(got) != len(want) {
+			t.Errorf("splitRoles(%q) = %q, want %q", in, got, want)
+			continue
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Errorf("splitRoles(%q) = %q, want %q", in, got, want)
+			}
+		}
+	}
+}
