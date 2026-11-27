@@ -133,9 +133,12 @@ func TestHealthcheckExitCodes(t *testing.T) {
 		HealthcheckIfRequested(os.Getenv("TP_TEST_ADDR"), "/healthz")
 		os.Exit(3) // HealthcheckIfRequested must exit by itself
 	}
-	var gotPath string
+	gotPath := make(chan string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
+		select {
+		case gotPath <- r.URL.Path:
+		default:
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -146,8 +149,8 @@ func TestHealthcheckExitCodes(t *testing.T) {
 	if code, out := runChild(t, "TestHealthcheckExitCodes", "TP_TEST_ADDR=:"+port); code != 0 {
 		t.Fatalf("healthy: exit %d, out=%q", code, out)
 	}
-	if gotPath != "/healthz" {
-		t.Fatalf("path = %q, want /healthz", gotPath)
+	if p := <-gotPath; p != "/healthz" {
+		t.Fatalf("path = %q, want /healthz", p)
 	}
 
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
