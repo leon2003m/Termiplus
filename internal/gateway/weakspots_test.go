@@ -224,7 +224,9 @@ func TestAdminExportStreamCutAtCap(t *testing.T) {
 			c.ExportMaxBytes = limit
 		}
 	})
-	h.get(t, "/files/cwd", "alice", testAPIKey)
+	if code, _ := h.get(t, "/files/cwd", "alice", testAPIKey); code != http.StatusOK {
+		t.Fatalf("home setup: %d", code)
+	}
 	h.docker.mu.Lock()
 	h.docker.files[naming.Volume("alice", "default")] = map[string]string{
 		"a-small": "x", "b-big": strings.Repeat("y", 64<<10),
@@ -239,13 +241,24 @@ func TestAdminExportStreamCutAtCap(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("export status %d, want a 200 stream that is cut", resp.StatusCode)
+	}
 	if len(body) > limit {
 		t.Fatalf("client received %d bytes, cap is %d", len(body), limit)
 	}
 	tr := tar.NewReader(bytes.NewReader(body))
 	var readErr error
-	for readErr == nil {
-		_, readErr = tr.Next()
+	entries := 0
+	for {
+		if _, readErr = tr.Next(); readErr != nil {
+			break
+		}
+		entries++
+	}
+	// At least one entry proves a tar was streamed, not an error body.
+	if entries == 0 {
+		t.Fatalf("no tar entry before the cut: %v", readErr)
 	}
 	if errors.Is(readErr, io.EOF) {
 		t.Fatal("a cut export looks like a complete tar")
@@ -289,7 +302,7 @@ func TestAdminExportEmptyArchive(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if last := reqs[len(reqs)-1]; !strings.HasPrefix(last, "DELETE /containers/") {
+	if last, want := reqs[len(reqs)-1], "DELETE /containers/"+naming.Archive("alice", "default"); last != want {
 		t.Fatalf("helper not removed, last request %q", last)
 	}
 }
