@@ -47,5 +47,6 @@ Citations: `internal/sockproxy/validate.go:17` (Rules), `:134` (ValidateCreate),
 ## See
 
 - Source: `internal/sockproxy/`, `cmd/sockproxy/main.go`
-- Tests: `internal/sockproxy/proxy_test.go` (end to end against a fake dockerd: deny-by-default, rebuilt bodies, owner resolution by ID, narrow reads), `security_test.go` (forced/refused create fields, `FuzzFilterHomeTar`); `cmd/sockproxy/main_test.go` (fail-closed startup refusals, run in a child process)
+- Tests: `internal/sockproxy/proxy_test.go` (end to end against a fake dockerd: deny-by-default, rebuilt bodies, owner resolution by ID, narrow reads), `security_test.go` (forced/refused create fields, `FuzzFilterHomeTar`)
 - Process: [sockproxy-create](../../processes/sockproxy-create.md)
+- Startup tests: `cmd/sockproxy/main_test.go` (fail-closed startup refusals, run in a child process)
