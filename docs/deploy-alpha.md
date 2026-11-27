@@ -1,24 +1,58 @@
 # Deploying Termiplus
 
-Release **1.1.2** includes the MCP control plane, native desktop workspaces and
-management console on top of the hardened terminal stack. These components
-are enabled through Compose overlays. This guide and `setup-alpha.sh` retain
-their historical filenames for compatibility; they also apply to the stable
-release. Follow the security guidance in the repository README.
+Release **1.1.2** includes these components on top of the hardened terminal stack:
+
+- the MCP control plane
+- native desktop workspaces
+- the management console
+
+You enable these components through Compose overlays. This guide and `setup-alpha.sh` keep their historical filenames for compatibility. They also apply to the stable release.
+
+Follow the security guidance in the repository README.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| workspace | An environment that a policy defines. The user works in it |
+| session | A running terminal container of a workspace |
+| terminal | A terminal container that runs user code |
+| gateway | The termiplus service that authenticates requests and provisions containers |
+| MCP server | The termiplus service that gives AI models and the console tools. It calls the gateway |
+| console | The human web page for lifecycle, backups, access and screen shares |
+| screen share | An expiring, view-only link to a desktop |
+| overlay | An extra Compose file that adds a feature to the base stack |
+| host source pin | A host firewall rule that ties one workspace to its bridge port, MAC address and IPv4 address. A binding is the same thing |
+| source guard | A bridge firewall chain that drops every packet that does not match a host source pin |
+| persistent | A workspace with a home volume. The files stay when the container stops |
+| ephemeral | A workspace without a home volume. Docker deletes its container when it stops |
+| persist role | The role `termiplus-persist`. A user needs it to start persistent workspaces |
+| neighbour entry | An entry in the ARP table of a system. It maps an IPv4 address to a MAC address |
+| poisoned entry | A neighbour entry that an attacker made false, so that requests go to the wrong container |
+| network namespace | The private network stack of a container or of the host |
+| origin | The scheme, host name and port of a web address. A browser keeps pages of different origins apart |
+| OIDC | OpenID Connect, the single sign-on protocol of Keycloak |
+| issuer | The URL that names the OIDC provider. Tokens carry it |
+| digest reference | An image name that ends in `@sha256:` and a hash. It names exactly one image build |
+| release assets | The files that the release page offers for download |
+| ARP | The protocol that finds the MAC address of an IPv4 address |
+| timer | The systemd timer `termiplus-firewall-watch.timer`. It checks the host firewall every 20 seconds |
+
+## Overlays
 
 | Overlay | Adds |
 |---|---|
-| `docker-compose.mcp.yml` | MCP server + `mcp-auth` (oauth2-proxy, bearer tokens from Open WebUI) |
+| `docker-compose.mcp.yml` | MCP server and `mcp-auth` (oauth2-proxy, bearer tokens from Open WebUI) |
 | `docker-compose.desktop.yml` | `desk-auth` (oauth2-proxy, browser sign-in) for `/ui/` (console); `desk-stream-auth` for `/share/` (image-only screen shares) on a separate origin |
-| `docker-compose.keycloak.yml` | Keycloak + Postgres, if you do not already run an OIDC provider |
+| `docker-compose.keycloak.yml` | Keycloak and Postgres, if you do not already run an OIDC provider |
 
 ## 1. Prepare (once)
 
-Keep the secrets outside the source checkout, in the deployment's own
-directory, for example `/opt/docker/termiplus/secrets`. Every compose file
-reads them from `TERMIPLUS_SECRETS_DIR` (absolute path, stored in
-`deploy/.env` by the script); without it they land in `deploy/secrets/`, which
-only suits tests and quick trials.
+Keep the secrets outside the source checkout. Use a directory that only this deployment uses, for example `/opt/docker/termiplus/secrets`.
+
+Every compose file reads the secrets from `TERMIPLUS_SECRETS_DIR`. This is an absolute path. The script stores it in `deploy/.env`. Without it, the secrets land in `deploy/secrets/`. Use that location only for tests and quick trials.
+
+To prepare a new deployment, run this:
 
 ```sh
 sudo install -d -o "$USER" -m 0700 /opt/docker/termiplus/secrets
@@ -31,10 +65,7 @@ deploy/setup-alpha.sh
 sudo chown -R 65534:65534 deploy/mcp-data deploy/backups
 ```
 
-**Existing deployment with secrets in `deploy/secrets/`:** copy them over
-*before* switching, otherwise the script generates new ones (new API keys,
-new Keycloak client and database passwords) that no longer match the running
-stack and its stored data:
+**Existing deployment with secrets in `deploy/secrets/`:** copy the secrets to the new directory *before* you run `setup-alpha.sh` with `TERMIPLUS_SECRETS_DIR`. Otherwise the script generates new secrets (new API keys, new Keycloak client and database passwords). These new secrets no longer match the running stack and its stored data.
 
 ```sh
 sudo install -d -o "$USER" -m 0700 /opt/docker/termiplus/secrets
@@ -43,61 +74,78 @@ cp -a deploy/secrets/. /opt/docker/termiplus/secrets/
 
 Keep the old directory until the stack has come up cleanly on the new path.
 
-`setup-alpha.sh` creates every missing secret in that directory (it
-never overwrites one), renders the Keycloak realm (clients `owui`,
-`termiplus-mcp`, `termiplus-desktop`; groups `termiplus-users`,
-`termiplus-persist`, `termiplus-admin`), writes `deploy/.env` and prints the
-Open WebUI settings. It also creates `deploy/mcp-data/entitlements.json`, which
-denies every workspace until an admin grants them in the console, and
-`deploy/backups/` for home snapshots (mode 0700). It starts nothing.
+`setup-alpha.sh` does these things:
+
+1. It creates every missing secret in that directory. It never overwrites a secret.
+2. It renders the Keycloak realm. The clients are `owui`, `termiplus-mcp` and `termiplus-desktop`. The groups are `termiplus-users`, `termiplus-persist` and `termiplus-admin`.
+3. It writes `deploy/.env`.
+4. It prints the Open WebUI settings.
+5. It creates `deploy/mcp-data/entitlements.json`. This file denies every workspace until an admin grants them in the console.
+6. It creates `deploy/backups/` for home snapshots (mode 0700).
+
+The script starts nothing.
 
 ## 2. TLS and names
 
-Put your TLS reverse proxy in front of:
+Put your TLS reverse proxy in front of these URLs:
 
 - `KEYCLOAK_PUBLIC_URL` → `127.0.0.1:8180`
 - `DESKTOP_PUBLIC_URL` → `127.0.0.1:4181` (console)
-- `DESKTOP_STREAM_URL` → `127.0.0.1:4183` (screen shares; must be
-  a different origin from the console, preferably another host name: whoever
-  runs code in a desktop controls what it serves, and that must never run on
-  the console's origin. The MCP server refuses to start if the two match.)
+- `DESKTOP_STREAM_URL` → `127.0.0.1:4183` (screen shares)
 
+`DESKTOP_STREAM_URL` must be a different origin from the console. Preferably, use another host name. Whoever runs code in a desktop controls what that desktop serves. That content must never run on the origin of the console. The MCP server refuses to start if the two origins match.
 
-Open WebUI and both oauth2-proxies must reach the issuer
-(`KEYCLOAK_PUBLIC_URL/realms/termiplus`) under that same URL, because token
-issuers are compared literally.
+Open WebUI and both oauth2-proxies must reach the issuer (`KEYCLOAK_PUBLIC_URL/realms/termiplus`) under that same URL. They compare issuer URLs character by character. Use exactly the same URL in all three.
 
 ## 3. Desktop workspaces
 
-For the published amd64 desktop, set the following in `deploy/.env` after
-running setup:
+For the published amd64 desktop, set these values in `deploy/.env` after you run setup:
 
 ```dotenv
 TERMIPLUS_VERSION=1.1.2
 TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.1.2
 ```
 
-Prefer digest references from the release assets when pinning deployed images.
-Alternatively, build `image/` first, then `image/desktop` with that base and set
-`TERMINAL_IMAGE` to that complete desktop image. The socket proxy must allow
-the same image; do not change connection keys or rename home volumes.
-The shipped `deploy/policies.json` offers **Desktop** (`default`, persistent)
-and **Temporary desktop** (`scratch`, per chat). Both use Sysbox and enable
-native Desktop and Browser. Their memory/CPU/PID limits remain in effect.
+When you pin deployed images, prefer digest references. The release assets list the digests.
 
-The image includes XFCE, TigerVNC over its private Unix socket, Dolphin,
-Kate, Chromium as its sole browser, audio support, the dark Termiplus theme,
-and the Termiplus wallpaper. The native desktop starts on demand. Missing user
-preferences are seeded when it starts; personal themes and wallpaper choices
-are preserved. Chromium's sandbox stays enabled.
+Alternatively, build the images yourself:
 
-When consolidating an older installation, keep `default` and its existing home
-volume name. `desk` and `sysbox` previously shared that home; back up container
-root filesystems before removing those redundant policies. Back up ephemeral
-workspaces before retiring `tempdesk` or recreating `scratch`; they have no home
-volume. Update Open WebUI's existing `default`/`scratch` connection names to
-Desktop/Temporary desktop and remove duplicate connections. Keep connection
-credentials and access grants. No home volume needs renaming or deletion.
+1. Build the terminal image from `image/`. `make build` does this together with the other images.
+2. Build `image/desktop` with that base.
+3. Set `TERMINAL_IMAGE` to that complete desktop image.
+
+The socket proxy must allow the same image. Do not change connection keys. Do not rename home volumes.
+
+The shipped `deploy/policies.json` offers two workspaces:
+
+- **Desktop** (`default`, persistent)
+- **Temporary desktop** (`scratch`, per chat)
+
+Both use Sysbox and enable native Desktop and Browser. Their memory, CPU and PID limits remain in effect.
+
+The image includes these items:
+
+- XFCE
+- TigerVNC over its private Unix socket
+- Dolphin
+- Kate
+- Chromium as its sole browser
+- audio support
+- the dark Termiplus theme
+- the Termiplus wallpaper
+
+The native desktop starts on demand. When it starts, it seeds missing user preferences. It preserves personal themes and wallpaper choices. The Chromium sandbox stays enabled.
+
+To consolidate an older installation, do these steps:
+
+1. Keep `default` and its existing home volume name. `desk` and `sysbox` previously shared that home.
+2. Back up container root filesystems before you remove those redundant policies.
+3. Back up ephemeral workspaces before you retire `tempdesk` or recreate `scratch`. They have no home volume.
+4. In Open WebUI, rename the existing `default` and `scratch` connections to Desktop and Temporary desktop.
+5. Remove duplicate connections.
+6. Keep connection credentials and access grants.
+
+You do not rename or delete a home volume.
 
 ## 4. Start
 
@@ -112,55 +160,69 @@ cd ..
 sudo deploy/firewall.sh   # as for the base stack
 ```
 
-If `mcp-auth` or `desk-auth` start before Keycloak has finished its first boot,
-their OIDC discovery fails ("Bootstrap in progress") and they restart until it
-answers; `docker restart` them to skip the back-off. Both run with
-`--reverse-proxy`, so they trust `X-Forwarded-*` from any client that can reach
-them: keep them reachable only from your TLS proxy (they listen on 127.0.0.1
-and the Open WebUI network).
+The last command applies the host firewall in the same way as for the base stack. See the egress rules step in the repository README.
 
-Rerun `firewall.sh` whenever the gateway container is recreated (new image or
-config): the gateway gets a new MAC address, and until the firewall pins the
-new one, terminals cannot be reached.
+`mcp-auth` or `desk-auth` can start before Keycloak has finished its first boot. Their OIDC discovery then fails ("Bootstrap in progress"). The failed container restarts until Keycloak answers. To skip the back-off, run `docker restart` on the failed container.
+
+`desk-auth` and `desk-stream-auth` run with `--reverse-proxy`. They therefore trust `X-Forwarded-*` from any client that can reach them. Keep them reachable only from your TLS proxy. They listen on 127.0.0.1 and the Open WebUI network.
+
+Run `firewall.sh` again whenever the gateway container is recreated (new image or config). The gateway then gets a new MAC address. Until the firewall pins the new MAC address, terminals cannot be reached.
 
 ### Host source-identity update
 
-The original 1.0.0 release's MAC port locks alone do not prevent a Sysbox workspace from
-claiming another workspace's IPv4 address in ARP. Install the updated host script
-before allowing untrusted workspaces to run. Container image updates alone are
-insufficient; no Open WebUI change is required. The republished 1.0.0 release
-includes the fix; replace any digest pins from the withdrawn release with the
-new release's digest assets.
+The MAC port locks of the original 1.0.0 release do not prevent one attack. In this attack, a Sysbox workspace claims the IPv4 address of another workspace in ARP.
 
-The host needs `ebtables`, `flock`, and `lsns` with the `NETNSID` output column,
-plus Linux and iproute2 6.2 or newer for locked bridge ports. Discovery matches
-the host's `link-netnsid` to Docker's PID namespace using `lsns`; workspace-owned
-interface names, indices and MAC addresses are not trusted. Failed or ambiguous
-discovery leaves the affected ports denied.
+Install the updated host script before you allow untrusted workspaces to run. Container image updates alone are insufficient. No Open WebUI change is required.
+
+The republished 1.0.0 release includes the fix. Replace any digest pins from the withdrawn release with the digest assets of the new release.
+
+#### Host requirements
+
+The host needs these items:
+
+- `ebtables`
+- `flock`
+- `lsns` with the `NETNSID` output column
+- Linux and iproute2 6.2 or newer, for locked bridge ports
+
+Discovery matches the `link-netnsid` of the host to the PID namespace of Docker. It uses `lsns` for this. It does not trust workspace-owned interface names, indices and MAC addresses. Failed or ambiguous discovery leaves the affected ports denied.
 
 Docker must use its **iptables firewall backend**, with `DOCKER-USER` present.
-The iptables tools may use either the legacy or nft compatibility implementation;
-Docker's native nftables backend is unsupported. Without `DOCKER-USER`, validation
-fails before any L3 transaction, including the static denies, commits. Docker may
-also move its IPv6 jump above `TERMIPLUS6` on restart; the next timer apply restores
-Termiplus's first-position hook.
 
-Both Compose networks allocate workspace addresses only from their upper `/25`
-(`172.30.0.128/25` and `172.30.1.128/25`). Low addresses are reserved for static
-services, including the gateway `.2` and DNS forwarder `.3`, even when those
-services are stopped. **Updating Compose does not change an existing network's
-IPAM.** During maintenance, stop/remove the attached containers, recreate both
-sandbox networks with the new ranges, then recreate services and workspaces.
-Preserve all home volumes; do not use `down -v`. Existing low-address workspaces
-must be recreated. The forwarder allowance additionally requires the Docker
-Compose service label `com.docker.compose.service=dns-forwarder`, matching IP/MAC
-and a resolved host port. A `termiplus.managed=true` container never qualifies.
-An absent or unverified forwarder receives neither DNS allowances nor a special
-source-address DROP; it remains subject to ordinary terminal isolation rules.
+- The iptables tools can use either the legacy or the nft compatibility implementation.
+- Docker's native nftables backend is unsupported.
+- Without `DOCKER-USER`, validation fails before any L3 transaction commits. This includes the static denies.
+- Docker can move its IPv6 jump above `TERMIPLUS6` on restart. The next timer apply restores the first-position hook of Termiplus.
 
-During a maintenance window, stop untrusted workspace workloads, update the host
-checkout to the fixed revision and use that checkout's paths below (adjust the
-installed unit's `ExecStart` if necessary):
+#### Network ranges
+
+Both Compose networks allocate workspace addresses only from their upper `/25` (`172.30.0.128/25` and `172.30.1.128/25`). An upper `/25` is the second half of a network. Its addresses end in a number from 128 to 255. A new deployment needs no action. An existing deployment needs the steps below.
+
+Low addresses are reserved for static services, even when those services are stopped. Examples: the gateway `.2` and the DNS forwarder `.3`.
+
+**Updating Compose does not change the IPAM of an existing network.** To apply the new ranges, do these steps during maintenance:
+
+1. Stop and remove the attached containers.
+2. Recreate both sandbox networks with the new ranges.
+3. Recreate the services and the workspaces.
+
+Preserve all home volumes. Do not use `down -v`. You must recreate existing workspaces that have low addresses.
+
+The forwarder allowance needs all of these items:
+
+- the Docker Compose service label `com.docker.compose.service=dns-forwarder`
+- a matching IP and MAC address
+- a resolved host port
+
+A `termiplus.managed=true` container never qualifies.
+
+An absent or unverified forwarder receives no DNS allowances. It also receives no special source-address DROP. Ordinary terminal isolation rules still apply to it.
+
+#### Install the update
+
+1. During a maintenance window, stop the untrusted workspace workloads.
+2. Update the host checkout to the fixed revision.
+3. Use the paths of that checkout in the commands below. If necessary, adjust the `ExecStart` of the installed unit.
 
 ```sh
 sudo deploy/firewall.sh
@@ -176,101 +238,117 @@ sudo deploy/firewall.sh --lock-ports
 sudo deploy/firewall.sh --if-needed
 ```
 
-Both final commands must succeed once containers have settled. Inspect
-`ebtables -t nat -L PREROUTING` for a bridge-scoped `TERMIPLUS-IP-S*` guard on
-`ot-sandbox` and `TERMIPLUS-IP-O*` on `ot-offline` when present. Each active
-chain must contain exactly the resolved port/MAC/IPv4 and ARP sender tuples,
-followed by an explicit `DROP`. Never flush an attached source guard to resolve
-connectivity problems: inspect Docker/namespace discovery and watcher logs.
-IP policy updates now render and validate complete IPv4 and IPv6 snapshots before
-committing each family atomically. An interrupted update retains that family's
-previous complete rules. Only Termiplus chains and hooks are replaced; Docker
-and unrelated rules are preserved. A completion marker in
-`/run/termiplus-portlock/policy.applied` binds full chain contents to the script,
-egress file, upstreams and service identities. Each apply/current-state check
-uses one port-discovery snapshot per bridge for source guards, service pins,
-rendering and the marker. A service appearing during an apply changes the next
-check's fingerprint instead of certifying rules that omitted it. Legacy service
-pin chain contents are hashed too. Missing rules or changed policy
-inputs cause the timer to retry. Static denies remain installed when the gateway
-is absent. The DNS forwarder may reach only validated upstreams on TCP/UDP 53;
-admin exceptions do not widen its access.
+Both final commands must succeed after the containers have settled.
 
-The policy path now starts the repeatable `termiplus-firewall-reload.service`.
-Installing that unit and restarting the path are necessary on existing hosts;
-starting an already-active boot service does not reapply a changed policy.
+To check the result, inspect `ebtables -t nat -L PREROUTING`. Look for these chains when they are present:
 
-If the bridge was already attacked, clear the affected workspace IP's neighbour
-entry inside the gateway network namespace after installing the pins, or
-recreate the gateway and reapply the firewall. That prevents an existing poisoned
-entry from continuing to direct requests to the wrong port. Investigate any
-suspected key disclosure and follow [the security policy](../SECURITY.md#workspace-source-identity).
+- a bridge-scoped `TERMIPLUS-IP-S*` guard on `ot-sandbox`
+- a bridge-scoped `TERMIPLUS-IP-O*` guard on `ot-offline`
+
+Each active chain must contain exactly these items, followed by an explicit `DROP`:
+
+- the resolved port/MAC/IPv4 tuples
+- the ARP sender tuples
+
+Never flush an attached source guard to resolve connectivity problems. Inspect Docker/namespace discovery and the watcher logs instead.
+
+#### How policy updates work
+
+- IP policy updates render and validate complete IPv4 and IPv6 snapshots. They then commit each family atomically.
+- An interrupted update retains the previous complete rules of that family.
+- The update replaces only Termiplus chains and hooks. It preserves Docker rules and unrelated rules.
+- A completion marker in `/run/termiplus-portlock/policy.applied` binds the full chain contents to the script, the egress file, the upstreams and the service identities.
+- Each apply or current-state check uses one port-discovery snapshot per bridge. The snapshot serves source guards, service pins, rendering and the marker.
+- A service can appear during an apply. This changes the fingerprint of the next check. The apply does not certify rules that omitted the service.
+- The check also hashes the contents of legacy service pin chains.
+- Missing rules or changed policy inputs cause the timer to retry.
+- Static denies remain installed when the gateway is absent.
+- The DNS forwarder may reach only validated upstreams on TCP/UDP 53. Admin exceptions do not widen its access.
+
+The policy path now starts the repeatable `termiplus-firewall-reload.service`. On existing hosts, install that unit and restart the path. Starting an already-active boot service does not reapply a changed policy.
+
+#### If the bridge was attacked
+
+If an attacker already used the bridge, do one of these actions after you install the source pins:
+
+- Clear the neighbour entry of the affected workspace IP inside the network namespace of the gateway.
+- Recreate the gateway and apply the firewall again.
+
+Either action removes a poisoned entry. A poisoned entry can send requests to the wrong port.
+
+If you suspect that an attacker obtained a container key, follow [the security policy](../SECURITY.md#workspace-source-identity).
 
 ## 5. Open WebUI
 
-Set the environment printed by `setup-alpha.sh` (OIDC client `owui`,
-`OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true` so existing accounts keep their id and
-terminal homes, `OAUTH_SESSION_TOKEN_ENCRYPTION_KEY`) and restart Open WebUI.
+Set the environment that `setup-alpha.sh` printed, then restart Open WebUI. The environment contains these items:
+
+- OIDC client `owui`
+- `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`, so that existing accounts keep their id and terminal homes
+- `OAUTH_SESSION_TOKEN_ENCRYPTION_KEY`
+
 Two more settings are needed:
 
-- `OAUTH_CODE_CHALLENGE_METHOD=S256`. The shipped Keycloak client `owui`
-  requires PKCE with S256; without this variable Open WebUI sends no challenge
-  method and sign-in fails with `Missing parameter: code_challenge_method`.
-- `AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=60` (seconds). Open WebUI's default
-  of 10 s can expire while a workspace starts cold, so the first tool call
-  after a start would fail.
+- `OAUTH_CODE_CHALLENGE_METHOD=S256`. The shipped Keycloak client `owui` requires PKCE with S256. Without this variable, Open WebUI sends no challenge method. Sign-in then fails with `Missing parameter: code_challenge_method`.
+- `AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=60` (seconds). The default of Open WebUI is 10 s. This can expire while a workspace starts cold. The first tool call after a start would then fail.
 
-Install `integrations/openwebui/termiplus_workspaces.py` as a tool and set its
-valves `mcp_url`, `plugin_key` and `ui_url` (see its README).
+Install `integrations/openwebui/termiplus_workspaces.py` as a tool. Set its valves `mcp_url`, `plugin_key` and `ui_url` (see its README).
 
 ## 6. Users
 
-In the Keycloak admin console (realm `termiplus`) create users with verified
-e-mail addresses and add them to `termiplus-persist` (persistent workspaces)
-or `termiplus-admin` (console administration). Workspace entitlements are
-edited in the console. Each user has to use the Open WebUI tool once before the
-console can show their sessions (see `docs/mcp.md`, §8).
+To add users, do these steps:
 
-Removing a user from a group or disabling them takes effect in the console and
-screen shares within about 5 minutes: `desk-auth` and `desk-stream-auth`
-refresh their session with Keycloak every 5 minutes, and that refresh fails for
-a disabled user. A signed-in session lasts at most 8 hours (realm
-`ssoSessionMaxLifespan`). The realm file is imported only on Keycloak's first
-start; on an existing deployment set **Realm settings → Sessions → SSO Session
-Max** to 8 hours by hand.
+1. In the Keycloak admin console (realm `termiplus`), create users with verified e-mail addresses.
+2. Add each user to `termiplus-persist` (persistent workspaces) or `termiplus-admin` (console administration).
+3. Edit the workspace entitlements in the console.
+
+Each user must use the Open WebUI tool once. This links the single sign-on identity of the user to the Open WebUI id. Only then can the console show their sessions (see [MCP doc: Console, homes and access](mcp.md#console-homes-and-access)).
+
+A change takes effect in the console and in screen shares within about 5 minutes. This applies when you remove a user from a group or disable the user. `desk-auth` and `desk-stream-auth` refresh their session with Keycloak every 5 minutes. That refresh fails for a disabled user.
+
+A signed-in session lasts at most 8 hours (realm `ssoSessionMaxLifespan`). Keycloak imports the realm file only on its first start. On an existing deployment, set **Realm settings → Sessions → SSO Session Max** to 8 hours by hand.
 
 ## 7. Native connection and migration
 
-Configure a terminal connection to `http://gateway:8080/p/default` with the gateway
-API key and appropriate Open WebUI connection access rules. Select it in the
-chat, then open the native Desktop/Browser tabs. Use `/p/scratch` for Temporary
-desktop. The assistant uses the same
-connection's native tools. For ephemeral profiles use a saved chat and let native
-requests create that chat's workspace; MCP-created ephemeral sessions are separate.
+To use the native connection, do these steps:
 
-The console manages lifecycle, backups, access and screen shares. It no longer
-opens its own interactive desktop or forwards arbitrary app ports. The retained
-`DESKTOP_STREAM_URL` setting now means the **screen-share origin**. Remove old
-forward-service settings and routes when upgrading. See [migration](mcp.md#migration-from-the-alpha-checkpoint).
+1. Configure a terminal connection to `http://gateway:8080/p/default`. Use the gateway API key (the file `gateway_api_key` in your secrets directory) and appropriate Open WebUI connection access rules.
+2. Select the connection in the chat.
+3. Open the native Desktop and Browser tabs.
 
-Screen-share requests have a 15-second deadline and console thumbnails five
-seconds. Workspace fetches have a separate three-second deadline, including
-headers and body, returning 504 on timeout. After normalization, writes have two
-seconds plus one second per 4 MiB
-(at most four seconds), capped by the request/share deadline. Revoking or
-expiring a share interrupts a blocked write. MCP accepts four image responses,
-one per viewer and at most two per owner; gateway accepts eight, at most four
-per user. Only decoding and
-encoding are serialized; slow workspace fetches and cache hits do not hold that
-slot. Excess responses return 429 with `Retry-After: 1`; the share viewer retries
-at its normal five-second interval. Decoder timeout/write-start errors select
-504/503 respectively; an already closed socket may prevent error delivery.
-These bounds also apply behind a proxy.
+For Temporary desktop, use `/p/scratch`. The assistant uses the native tools of the same connection.
+
+For ephemeral profiles, use a saved chat. Let native requests (requests that come through the native connection) create the workspace of that chat. Sessions that MCP creates for ephemeral profiles are separate.
+
+The console manages lifecycle, backups, access and screen shares. It no longer opens its own interactive desktop. It no longer forwards arbitrary app ports.
+
+The retained `DESKTOP_STREAM_URL` setting now means the **screen-share origin**. When you upgrade, remove the old forward-service settings and routes. See [migration](mcp.md#migration-from-the-alpha-checkpoint).
+
+### Image share limits
+
+These limits apply to screen-share images. They also apply behind a proxy.
+
+| Item | Limit |
+|---|---|
+| Screen-share request | 15-second deadline |
+| Console thumbnail | five seconds |
+| Workspace fetch, including headers and body | separate three-second deadline; 504 on timeout |
+| Write, after normalization | two seconds plus one second per 4 MiB, at most four seconds, capped by the request or share deadline |
+| MCP image responses | four in total, one per viewer, at most two per owner |
+| Gateway image responses | eight in total, at most four per user |
+
+Observe these rules:
+
+- Revoking or expiring a share interrupts a blocked write.
+- Only decoding and encoding are serialized. Slow workspace fetches and cache hits do not hold that slot.
+- Excess responses return 429 with `Retry-After: 1`. The share viewer retries at its normal five-second interval.
+- A decoder timeout selects 504. A write-start error selects 503 (504/503 respectively).
+- An already closed socket can prevent error delivery.
 
 ## Verification
 
-`make check` validates Go, plugin and configuration code. The native image smoke
-test is `.github/scripts/desktop-smoke.sh IMAGE [RUNTIME]`. OIDC fixture tests
-are in `test/integration/oidc/`; `alpha-e2e.sh` requires a dedicated throwaway
-host and applies the host firewall. Historical alpha desktop results do not
-establish native Desktop/Browser compatibility; report the actual checks run.
+- `make check` validates Go, plugin and configuration code.
+- The native image smoke test is `.github/scripts/desktop-smoke.sh IMAGE [RUNTIME]`.
+- OIDC fixture tests are in `test/integration/oidc/`.
+- `alpha-e2e.sh` requires a dedicated throwaway host. It applies the host firewall.
+
+Historical alpha desktop results do not establish native Desktop/Browser compatibility. Report the actual checks that you ran.
