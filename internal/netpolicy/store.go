@@ -123,6 +123,10 @@ func (s *Store) write(p Policy) error {
 	return nil
 }
 
+// rename is a test seam. Production code always uses os.Rename; tests replace
+// it to force a publication failure that permissions cannot cause reliably.
+var rename = os.Rename
+
 type fileChange struct {
 	path string
 	data []byte
@@ -188,7 +192,7 @@ func writeFilesAtomic(changes []fileChange) error {
 	}
 	for i := range staged {
 		f := &staged[i]
-		if err := os.Rename(f.tmp, f.path); err != nil {
+		if err := rename(f.tmp, f.path); err != nil {
 			var rollbackErr error
 			for j := i - 1; j >= 0; j-- {
 				prev := staged[j]
@@ -253,5 +257,5 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := os.Chmod(tmpName, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return rename(tmpName, path)
 }
