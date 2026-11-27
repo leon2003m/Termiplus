@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func noTempFiles(t *testing.T, dir string) {
+func noAtomicTemps(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -34,7 +34,7 @@ func TestWriteFileAtomicHappyPath(t *testing.T) {
 	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o644 {
 		t.Fatalf("mode %v, want 0644", fi.Mode().Perm())
 	}
-	noTempFiles(t, dir)
+	noAtomicTemps(t, dir)
 }
 
 func TestWriteFileAtomicFailures(t *testing.T) {
@@ -63,7 +63,7 @@ func TestWriteFileAtomicFailures(t *testing.T) {
 			t.Fatalf("target changed: %q", b)
 		}
 		os.Chmod(dir, 0o700)
-		noTempFiles(t, dir)
+		noAtomicTemps(t, dir)
 	})
 	t.Run("rename fails onto directory", func(t *testing.T) {
 		dir := t.TempDir()
@@ -80,6 +80,6 @@ func TestWriteFileAtomicFailures(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(p, "keep")); string(b) != "k" {
 			t.Fatal("target dir changed")
 		}
-		noTempFiles(t, dir)
+		noAtomicTemps(t, dir)
 	})
 }
