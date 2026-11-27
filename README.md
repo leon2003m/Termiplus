@@ -26,7 +26,7 @@ termiplus gives each Open WebUI user a private Open Terminal container. Each use
 | Desktop | The graphical desktop in a workspace (XFCE). Open WebUI shows it natively |
 | Connection key | The key that Open WebUI sends to the gateway. It is the gateway key |
 | Container key | The key of one workspace. The gateway derives it with HMAC from `KEY_SECRET` and the container name |
-| Runtime | The Docker runtime that runs a workspace: gVisor (`runsc`) or Sysbox (`sysbox-runc`). Both isolate a workspace from the host kernel. Sysbox also lets a workspace run its own Docker |
+| Runtime | The Docker runtime that runs a workspace: gVisor (`runsc`) or Sysbox (`sysbox-runc`). gVisor puts its own user-space kernel between the workspace and the host kernel. Sysbox uses the host kernel directly and isolates the workspace with user namespaces. Sysbox also lets a workspace run its own Docker |
 | Egress | Network traffic that leaves a workspace |
 | Overlay | An extra Compose file that you add to the base Compose files to turn on one feature |
 | Netpolicy | The admin network policy. It sets custom DNS entries and internal egress rules at runtime |
