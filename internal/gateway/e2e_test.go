@@ -1037,9 +1037,18 @@ func TestRemovedContainerIsRecreated(t *testing.T) {
 	c.srv.Close()
 	delete(h.docker.ctrs, name)
 	h.docker.mu.Unlock()
+	// The closed port can be reused at once by a parallel test's fake
+	// terminal, whose unauthenticated /health would answer 200 and keep the
+	// stale instance. Point the cached instance at a server that stays open
+	// for this test and refuses /health, so the probe always fails.
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer dead.Close()
 	// make the cached instance look idle so the next request probes it
 	h.g.mgr.mu.Lock()
 	h.g.mgr.instances[name].lastUsed = time.Now().Add(-time.Minute)
+	h.g.mgr.instances[name].addr = strings.TrimPrefix(dead.URL, "http://")
 	h.g.mgr.mu.Unlock()
 
 	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != 200 {
