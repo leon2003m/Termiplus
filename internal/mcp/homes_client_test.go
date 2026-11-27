@@ -257,7 +257,7 @@ func (h *homeStub) UserHomes(context.Context, string, string) (json.RawMessage, 
 	return nil, nil
 }
 
-func TestSnapshotWouldPrune(t *testing.T) {
+func TestSnapshotWouldPruneAnswers(t *testing.T) {
 	ctx := context.Background()
 	p := Principal{UserID: "alice"}
 	create := map[string]any{"action": "create", "workspace": "dev"}
