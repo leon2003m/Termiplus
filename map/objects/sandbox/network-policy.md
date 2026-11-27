@@ -26,7 +26,7 @@ Citations: `internal/netpolicy/netpolicy.go:1-11` (rule), `:43` (Policy), `:50-6
 
 ## Atomic write tests
 
-`internal/netpolicy/atomic_test.go` tests `writeFilesAtomic`. The cases are: success (mode 0644, no temp files), three staging failures (no target changes), rollback after a failed second or third rename, removal of new files, incomplete rollback, and a failed `Store.Put` (files and `s.current` stay the same). The test seam is `var rename = os.Rename` in `store.go`. Do not use it in production code.
+`internal/netpolicy/rollback_test.go` tests `writeFilesAtomic`. The cases are: success (mode 0644, no temp files), three staging failures (no target changes), rollback after a failed second or third rename, removal of new files, incomplete rollback, and a failed `Store.Put` (files and `s.current` stay the same). The test seam is `var rename = os.Rename` in `store.go`. Do not use it in production code.
 
 ## Connected to
 
