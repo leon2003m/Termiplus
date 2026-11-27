@@ -27,7 +27,7 @@ See the [supported tool inventory and maintained adaptations](tool-support.md). 
 | --- | --- |
 | Termiplus | The product of this repository |
 | model | The AI that answers in the chat |
-| plugin | The Termiplus Workspaces plugin. The Workspace Tools extension and the MCP plugin are the same thing |
+| plugin | The Termiplus Workspaces plugin. The administrator installs it through the Workspace Tools extension of Open WebUI. It is also called the MCP plugin |
 | picker | The menu in the chat where the user selects a connection |
 | capability | A secret token that lets one client use one VNC stream |
 | OIDC | OpenID Connect. The sign-in standard |
@@ -220,11 +220,11 @@ Other facts about the image:
 - btop replaces htop.
 - We omit Ristretto and ImageMagick on purpose.
 
-Startup repairs these items, on saved homes and on new desktops:
+On saved homes and on new desktops, startup does these steps:
 
-- obsolete app defaults
-- logout controls and lock controls, which startup hides
-- inherited shortcuts that are absent from partial saved files
+- It repairs obsolete app defaults.
+- It hides logout controls and lock controls.
+- It also disables inherited logout and lock shortcuts that are absent from partial saved files.
 
 Startup keeps malformed MIME settings, panel settings and shortcut settings as `.invalid-*` backups. Then it restores valid defaults.
 

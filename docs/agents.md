@@ -18,7 +18,7 @@ None of this is a security boundary. The model can read all of it and can change
 | model | The AI that answers in the chat |
 | user | The person who owns the workspace |
 | container | The isolated process area in which a workspace runs |
-| socket proxy | The Termiplus program that limits which Docker calls a workspace can make |
+| socket proxy | The Termiplus program that limits which Docker calls the gateway can make for a workspace |
 | firewall | The Termiplus rules that limit the network traffic of a workspace |
 | link | A symbolic link: a file name that points to another file |
 | idle | Without activity for a set time |
@@ -32,7 +32,7 @@ None of this is a security boundary. The model can read all of it and can change
 | terminal image | The container image for a workspace without a desktop |
 | desktop image | The container image for a workspace with a desktop. It has all the tools of the terminal image |
 | persistent mode | Only `/home/user` stays when the container stops |
-| sandbox mode | The system deletes the workspace together with the chat |
+| sandbox mode | The workspace has no storage. The system deletes it when the chat goes idle |
 | policy | The settings of a workspace. They come from the administrator |
 | gateway | The termiplus service that sits between Open WebUI and the workspace |
 
@@ -42,7 +42,7 @@ At every start, `image/agent/agent-setup` writes `/etc/termiplus/AGENTS.md`. It 
 
 Open WebUI reads that file into every turn of a chat that uses the terminal. It reads up to 32 KB. The manifest states:
 
-- the mode: persistent (only `/home/user` stays) or sandbox (the system deletes the workspace with the chat)
+- the mode: persistent (only `/home/user` stays) or sandbox (the system deletes the workspace when the chat goes idle)
 - whether sudo works
 - whether the workspace has a desktop
 - the rules (see the next list)

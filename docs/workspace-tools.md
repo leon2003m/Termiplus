@@ -32,7 +32,7 @@ Termiplus does not implement these items:
 | sandbox | The isolated container area of one chat |
 | MCP | Model Context Protocol. The protocol that the Termiplus tools use |
 | home | The persistent files of a user |
-| home profile | The settings and files of a home |
+| home profile | The name that groups policies which share one home volume |
 | snapshot | A backup of a home. This document uses the word snapshot for it |
 | model | The AI that answers in the chat |
 | Termiplus | The product of this repository |

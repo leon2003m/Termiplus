@@ -26,7 +26,7 @@ This tool does not give access to these administration functions:
 
 | Term | Meaning |
 | --- | --- |
-| administrator | The person who installs and runs Termiplus and Open WebUI. This person does all install steps in this file |
+| administrator | The person who installs and runs Termiplus and Open WebUI. The administrator does the install steps or gives them to a script or AI agent |
 | gateway | The Termiplus service between Open WebUI and the workspace containers |
 | home | The persistent files of a user |
 | Open WebUI | The web interface of the chat |
