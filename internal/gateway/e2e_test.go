@@ -578,6 +578,26 @@ func TestUserlessSpecRequests(t *testing.T) {
 	}
 }
 
+func TestOpenAPIAlwaysFromSpecContainer(t *testing.T) {
+	h := newHarness(t)
+	// A user's container is under that user's control; the shared tool
+	// schema must not come from it, even when the request names the user.
+	code, body := h.get(t, "/openapi.json", "alice", testAPIKey)
+	if code != 200 || !strings.Contains(body, "openapi") {
+		t.Fatalf("openapi: %d %s", code, body)
+	}
+	if h.ctr(naming.Container("alice", "default")) != nil {
+		t.Fatal("openapi with X-User-Id must not start the user's container")
+	}
+	if h.ctr(naming.Container(specUser, "default")) == nil {
+		t.Fatal("openapi with X-User-Id must use the spec container")
+	}
+	// The spec identity itself stays unusable as a header value.
+	if code, _ := h.get(t, "/openapi.json", specUser, testAPIKey); code != 400 {
+		t.Fatalf("spec user header: %d, want 400", code)
+	}
+}
+
 func TestRejectsNonCanonicalPath(t *testing.T) {
 	h := newHarness(t)
 	// ".." and "//" must be refused before routing, so a terminal that
