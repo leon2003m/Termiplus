@@ -80,3 +80,30 @@ jobs:
           apt-get install -y -qq --no-install-recommends python3 >/dev/null
       - name: make test test-plugin test-firewall
         run: make test test-plugin test-firewall
+
+  # Repository scan (Go dependencies, Dockerfiles, compose, secrets), as in
+  # the trivy-config job of .github/workflows/security.yml. A HIGH or
+  # CRITICAL finding with a fix fails the job.
+  trivy:
+    runs-on: docker
+    # updatecli.d/go.yaml finds this image by the timeout below; keep both.
+    container:
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git -c http.extraHeader="Authorization: token $TOKEN" \
+            fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install trivy
+        run: .github/scripts/install-tools.sh trivy
+      - name: Scan repository (dependencies, Dockerfiles, compose, secrets)
+        run: |
+          "$HOME/.local/bin/trivy" fs --quiet --exit-code 1 \
+            --scanners vuln,misconfig,secret --severity HIGH,CRITICAL \
+            --ignore-unfixed --format table .
