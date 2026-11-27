@@ -230,7 +230,9 @@ func decodeGateway(req *http.Request, resp *http.Response, out any) error {
 		var e struct {
 			Detail string `json:"detail"` // the gateway's httpError shape
 		}
-		msg := strings.TrimSpace(string(data))
+		// Only the gateway's own JSON detail goes back to the caller. Any
+		// other body (a router or proxy page) is replaced by the status text.
+		msg := http.StatusText(resp.StatusCode)
 		if json.Unmarshal(data, &e) == nil && e.Detail != "" {
 			msg = e.Detail
 		}
