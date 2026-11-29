@@ -139,7 +139,14 @@ button:disabled{opacity:.5;cursor:default}
     var done = function () { clearTimeout(timer); };
     var p = Promise.race([request("tools/call", confirmed ? { name: name, arguments: args, _meta: { "io.termiplus/confirmed": true } } : { name: name, arguments: args }), limit]);
     p.then(done, done);
-    return p.then(parseResult);
+    if (!confirmed) return p.then(parseResult);
+    // Some hosts (Open WebUI 0.13.5) drop _meta and mask the server's -32010
+    // as a generic failure. Point at the console, which always works.
+    return p.then(parseResult, function (e) {
+      var msg = (e && e.message) || "request failed";
+      if (msg.indexOf("management console") >= 0 || msg.indexOf("No answer from the host") === 0) throw e;
+      throw new Error(msg + ". This chat app may not pass the confirmation on. Use the management console for this action.");
+    });
   }
   function isState(r) { return !!r && typeof r === "object" && (Array.isArray(r.sessions) || Array.isArray(r.workspaces)); }
   function action(label, run, destructive) {
