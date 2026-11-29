@@ -37,7 +37,7 @@ if not os.environ.get("WEBUI_SECRET_KEY"):
 
 from open_webui.models.config import Config
 from open_webui.models.users import Users
-from open_webui.utils.tools import get_terminal_tools
+from open_webui.utils.tools import get_machine_tools
 
 EXPECTED = {
     "send_user_terminal_input",
@@ -915,7 +915,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             self.options.base_url.replace("http://", "ws://")
             .replace("https://", "wss://")
             .rstrip("/")
-            + f'/api/v1/terminals/{self.options.terminal_id}/api/terminals/{shell["id"]}'
+            + f'/api/v1/machines/{self.options.terminal_id}/api/terminals/{shell["id"]}'
         )
         async with self.client.ws_connect(ws_url) as ws:
             await ws.send_json(
@@ -1024,7 +1024,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
         ) as self.client:
             user = await self.http("/api/v1/auths/")
             require(user["role"] == "admin", "Use authorized admin test credentials")
-            connections = await Config.get("terminal_server.connections", []) or []
+            connections = await Config.get("machines.connections", []) or []
             connection = next(
                 c for c in connections if c.get("id") == self.options.terminal_id
             )
@@ -1048,9 +1048,9 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             )
             self.chat_id = chat["id"]
             self.proxy_root = (
-                f"/api/v1/terminals/{self.options.terminal_id}/chats/{self.chat_id}"
+                f"/api/v1/machines/{self.options.terminal_id}/chats/{self.chat_id}"
             )
-            self.tools, _ = await get_terminal_tools(
+            self.tools, _ = await get_machine_tools(
                 request,
                 self.options.terminal_id,
                 await Users.get_user_by_id(user["id"]),

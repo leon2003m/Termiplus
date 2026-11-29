@@ -113,7 +113,7 @@ def register_connections(tok, mcp=True):
     conns = [{"id": "tp-" + p, "name": n, "enabled": True, "url": "http://gateway:8080/p/" + p,
               "path": "/openapi.json", "key": GW_KEY, "auth_type": "bearer", "config": {"access_grants": PUBLIC}}
              for p, n in POLICIES]
-    code, d = owui("POST", "/api/v1/configs/terminal_servers", {"TERMINAL_SERVER_CONNECTIONS": conns}, tok)
+    code, d = owui("POST", "/api/v1/configs/machines", {"MACHINE_CONNECTIONS": conns}, tok)
     if code != 200:
         raise RuntimeError("terminal connections: %s %s" % (code, redact(d)))
     if mcp:

@@ -220,7 +220,7 @@ def bootstrap(c):
     tok = L.admin_token()
     S["admin"] = tok
     L.register_connections(tok)
-    code, d = L.owui("GET", "/api/v1/terminals/", None, tok)
+    code, d = L.owui("GET", "/api/v1/machines/", None, tok)
     ids = sorted(x["id"] for x in d) if code == 200 else []
     c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-i18n", "tp-scratch"], ids)
     code, d = L.owui("GET", "/api/v1/configs/tool_servers", None, tok)
@@ -694,9 +694,9 @@ def desktop_tab(c):
     L.native(alice, "default", "execute?wait=0", "POST", {"command": "cd /tmp && python3 -m http.server 3017 --bind 127.0.0.1"}, session="saved-chat")
     time.sleep(4)
     _, tok = fresh_page("alice")
-    code, d = L.owui("GET", "/api/v1/terminals/tp-default/ports", None, tok)
+    code, d = L.owui("GET", "/api/v1/machines/tp-default/ports", None, tok)
     c.ok("Open WebUI's /ports lists the running app", code == 200 and "3017" in json.dumps(d), "%s %s" % (code, str(d)[:200]))
-    code, d, _ = L.http("GET", L.CHAT + "/api/v1/terminals/tp-default/proxy/3017/", None, {"Authorization": "Bearer " + tok}, raw=True)
+    code, d, _ = L.http("GET", L.CHAT + "/api/v1/machines/tp-default/proxy/3017/", None, {"Authorization": "Bearer " + tok}, raw=True)
     c.ok("app preview through Open WebUI's proxy returns the page", code == 200 and b"preview-ok" in d, "%s %s" % (code, d[:150]))
 
 

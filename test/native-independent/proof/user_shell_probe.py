@@ -2,7 +2,7 @@
 """Bounded positive user-shell probe using the documented native transport.
 
 Reference: reference/open_webui_terminals.py:588-665.
-  WS route:  /api/v1/terminals/<server_id>/api/terminals/<session_id>
+  WS route:  /api/v1/machines/<server_id>/api/terminals/<session_id>
   First message: {"type":"auth","token":"<JWT>","chat_id":"<saved chat>"}
   The relay validates the JWT, then authenticates upstream with the configured
   connection key. No token is placed in a URL, cookie, log or exception.
@@ -98,7 +98,7 @@ def main():
         return 1
     session_id = json.loads(body).get("id")
     result["terminal_session_created"] = bool(session_id)
-    ws_path = "/api/v1/terminals/%s/api/terminals/%s" % (
+    ws_path = "/api/v1/machines/%s/api/terminals/%s" % (
         ctx["terminal_id"], urllib.parse.quote(session_id, safe=""))
 
     raw = socket.create_connection((host, port), timeout=10)
