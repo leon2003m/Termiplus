@@ -1,5 +1,10 @@
 # Open Terminal standard-image comparison
 
+Note: the image now pins Open Terminal **0.18.9**. This review compares the
+official **0.16.0** image only and was not repeated for 0.18.9. For 0.18.9 only
+the `image/Dockerfile` environment (agents off, session cap) and the Desktop
+router schema names were checked, from source.
+
 Reviewed 2026-11-04 against the official **v0.16.0** image, matching the server
 version pinned in `image/Dockerfile`. The upstream checkout's current branch
 already differs; the release tag is the comparison baseline.

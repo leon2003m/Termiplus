@@ -1,7 +1,7 @@
 # Open WebUI workspace tool
 
-Requires Open WebUI **0.13+**, OIDC sign-in and the Termiplus MCP overlay.
-Open Terminal **0.17.8** supplies desktop/browser interaction through the native
+Requires Open WebUI **0.13.5+**, OIDC sign-in and the Termiplus MCP overlay.
+Open Terminal **0.18.9** supplies desktop/browser interaction through the native
 terminal connection. This tool manages only Termiplus workspace lifecycle,
 list/create snapshots and expiring screen-share links. It exposes no network,
 user/group, departed-user, entitlement or backup-deletion administration.
@@ -29,7 +29,7 @@ separation. See [control plane](../../docs/mcp.md) for the complete contract.
 
 ## Install through the Open WebUI API
 
-The following request sequence applies to Open WebUI 0.13.0. Use an admin API
+The following request sequence applies to Open WebUI 0.13.5. (The plugin itself is unchanged.) Use an admin API
 credential supplied by the administrator and an HTTPS origin such as
 `https://chat.example.com`; all paths below are relative to that origin. Keep
 the credential in memory (for example, prompt with Python `getpass.getpass()`),

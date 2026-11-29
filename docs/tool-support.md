@@ -4,6 +4,14 @@ Verified baseline: **Open WebUI 0.13.0**, **Open Terminal 0.16.0**, Termiplus
 Workspaces plugin **0.6.0**, on 2026-11-05. This is the supported and tested
 inventory, not a promise about every later upstream version.
 
+Target since the upgrade: **Open WebUI 0.13.5** and **Open Terminal 0.18.9**.
+These are not yet verified live. Open WebUI 0.13.5 renamed terminal servers to
+Machines (`/api/v1/machines/<id>/`, `machines.connections`,
+`get_machine_tools`). The Desktop schema annotation now finds the Action schema
+through the request body of `/desktop/action`, because Open Terminal 0.18 has
+one Action model for the Desktop and one for the Browser. Coding agents are off
+in the image (`OPEN_TERMINAL_ENABLE_AGENTS=false`); see the README to enable them.
+
 ## What “drop-in” means here
 
 Termiplus is a **replacement terminal-server connection behind the normal

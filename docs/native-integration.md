@@ -12,6 +12,24 @@ image supplies narrow command/startup wrappers. See the [supported tool inventor
 and maintained adaptations](tool-support.md) for all 23 native tools, eight
 optional plugin methods and the precise compatibility boundary.
 
+## Upgrade to Open WebUI 0.13.5 and Open Terminal 0.18.9
+
+- Open WebUI 0.13.5 calls terminal servers "Machines": admin API
+  `/api/v1/configs/machines` (key `MACHINE_CONNECTIONS`), proxy
+  `/api/v1/machines/<id>/`, stored under `machines.connections`. The old routes
+  are gone. The gateway still answers 404 on `/api/v1/*`, so Open WebUI treats it
+  as a plain machine.
+- Open Terminal 0.18 moved the Desktop to `open_terminal/desktop/router.py` and
+  both Desktop and Browser define `Action`. The gateway resolves the Desktop
+  action schema through the `/desktop/action` request body.
+- The first WebSocket message may carry new numeric fields (such as `cursor`).
+  The gateway keeps them exact.
+- Coding agents are off in the image; shells survive a disconnect, but the idle
+  stop still ends them; the session cap of 16 is set again; a folder workspace
+  uses the session id `folder:<id>:<user>`, which gets its own sandbox under
+  ephemeral policies.
+- Status: tests in this repository pass; a live check with Docker is still open.
+
 ## Ownership
 
 | Feature | Current owner |

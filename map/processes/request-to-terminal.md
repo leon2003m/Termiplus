@@ -23,7 +23,7 @@ Open WebUI thinks it talks to *one* Open Terminal. The gateway must therefore be
 1. Reject encoded slashes and non-canonical paths: `internal/gateway/gateway.go:250-263`.
 2. Admin and control APIs are tried first, each with its own key: `gateway.go:267-273`.
 3. Split `/p/<policy>`, defaulting to `default`. An unknown policy is 404: `gateway.go:275-284`, `:403`.
-4. Bearer check, except for WebSockets, which authenticate in their first message (`ws.go:78`): `gateway.go:286-292`, `:413` (exactly one `Authorization` header).
+4. Bearer check, except for WebSockets, which authenticate in their first message (`ws.go:91`): `gateway.go:286-292`, `:413` (exactly one `Authorization` header).
 5. Validate `X-User-Id` and `X-Session-Id`. Each may be sent at most once; a repeated one is 400 (`oneHeader`), so a proxy in front and the gateway cannot read different copies. Spec paths use a shared spec user: `gateway.go:343-380`, `duplicate_headers_test.go`.
 6. `ensure`: name = `naming.Container` or `naming.Ephemeral`, lock per name. A cached instance whose recorded owner is not the requesting user is refused before anything is routed to it (hash collision or corrupted cache), then the fast path returns a ready instance: `internal/gateway/lifecycle.go:212-243`, `:223` (cached owner check).
 7. Inspect. Refuse on an owner label mismatch. Recreate when the config hash differs, the container is on any network besides its policy's one (`networkOK`), an ephemeral sandbox is stopped, or a stopped persistent container's image moved: `lifecycle.go:245-286`, `:186`.
@@ -59,6 +59,12 @@ Native HTTP and Desktop/PTY/events/process sockets preserve user and chat. Optio
 Desktop action coordinate requirements (`native_schema.go`). This adds model
 descriptions only, preserving endpoints, schemas' constraints, auth and request
 validation. Non-schema, compressed and oversized bodies pass through unchanged.
+The Action schema is found through the `$ref` of the `/desktop/action` request
+body (Open Terminal 0.18 names it after its module because the Browser also has
+an `Action`); the old component names are a fallback, and the operation
+descriptions are edited even when no schema is found (`desktopActionSchema`).
+The first WebSocket frame is decoded with `UseNumber`, so numeric fields such
+as `cursor` survive re-encoding (`ws.go:91`, `native_test.go:TestNativeFirstFrameKeepsLargeIntegers`).
 
 Bound (2026-11-10): the body comes from a user-controllable container, so only
 bodies up to `schemaLimit` (512 KiB) are decoded. Each upstream address
