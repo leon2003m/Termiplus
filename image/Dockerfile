@@ -6,7 +6,7 @@
 ARG BASE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 FROM ${BASE}
 
-ARG OPEN_TERMINAL_VERSION=0.17.8
+ARG OPEN_TERMINAL_VERSION=0.18.9
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG DEBIAN_FRONTEND=noninteractive
@@ -78,13 +78,18 @@ WORKDIR /home/user
 # USER names the account in the tool description Open Terminal gives the
 # model. Commands wait up to 60 s so their output comes back with run_command:
 # without it every call returns "running" and models have to poll, which small
-# ones do badly.
+# ones do badly. Coding agents are off: Open WebUI probes /agents on every model
+# list, which would start agent CLIs as the user. Override OPEN_TERMINAL_ENABLE_AGENTS
+# (or set the OPEN_TERMINAL_AGENTS allow-list) in the container environment. Open
+# Terminal 0.18 has no session limit by default, so the old cap of 16 is kept.
 ENV HOME=/home/user \
     USER=user \
     SHELL=/usr/local/libexec/termiplus/bash \
     OPEN_TERMINAL_EXECUTE_TIMEOUT=60 \
     OPEN_TERMINAL_ENABLE_DESKTOP=false \
     OPEN_TERMINAL_ENABLE_BROWSER=false \
+    OPEN_TERMINAL_ENABLE_AGENTS=false \
+    OPEN_TERMINAL_MAX_SESSIONS=16 \
     OPEN_TERMINAL_EXECUTE_DESCRIPTION="Debian container of your own; nothing here affects the host. sudo works without a password (e.g. sudo apt-get update && sudo apt-get install -y PACKAGE). Waits up to 60 s and returns the output; if status is still running, use get_process_status."
 EXPOSE 8000
 
