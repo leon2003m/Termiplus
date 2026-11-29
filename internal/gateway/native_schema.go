@@ -158,7 +158,7 @@ func desktopActionSchema(schemas, operation map[string]any) map[string]any {
 			return action
 		}
 	}
-	if action := object(schemas["open_terminal__desktop__Action"]); action != nil {
+	if action := object(schemas["open_terminal__desktop__router__Action"]); action != nil {
 		return action
 	}
 	return object(schemas["Action"])

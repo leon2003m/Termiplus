@@ -15,7 +15,7 @@ import (
 )
 
 func TestDesktopDescriptionsPreserveNativeContract(t *testing.T) {
-	for _, name := range []string{"Action", "open_terminal__desktop__Action"} {
+	for _, name := range []string{"Action", "open_terminal__desktop__router__Action"} {
 		t.Run(name, func(t *testing.T) {
 			original := `{"components":{"schemas":{"` + name + `":{"properties":{"x":{"type":"integer","minimum":0},"to_x":{"type":"integer"}},"required":["action"],"additionalProperties":false}}},"paths":{"/desktop/action":{"post":{"description":"Native behavior","security":[{"HTTPBearer":[]}]}}}}`
 			r := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Etag": {"old"}}, Body: io.NopCloser(strings.NewReader(original))}
