@@ -616,7 +616,7 @@ def policies(c):
     c.ok("locale de_DE.UTF-8 is applied (LANG)", "LANG=de_DE.UTF-8" in out, out[:300])
     page.close()
     page, txt, _ = chat("alice", '@@call desktop_screenshot {}\n' + run_cmd_script(
-        "sleep 6; p=$(pgrep -f xfce4-session | head -1); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); setxkbmap -query 2>&1 | head -8; ls ~/recordings 2>&1 | head -3; pgrep -a ffmpeg | head -2"),
+        "sleep 6; p=$(pgrep -o -x xfce4-session); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); setxkbmap -query 2>&1 | head -8; ls ~/recordings 2>&1 | head -3; pgrep -a ffmpeg | head -2"),
         terminal="German desktop", tools=False, timeout=200, shot="11_desktop")
     out = term_out(txt)
     c.ok("keyboard layout de is applied to the desktop (setxkbmap -query)", re.search(r"layout:\s+de", out) is not None, out[:400])
@@ -687,7 +687,7 @@ def desktop_tab(c):
     except Exception as e:
         c.ok("Desktop tab shows a live desktop (canvas, non-blank)", False, "%s %s" % (e, L.shot(page, "07_desktop_fail")))
     # Kate launches in the shared desktop.
-    out = L.run_in(alice, "default", "p=$(pgrep -f xfce4-session | head -1); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); (nohup kate >/tmp/kate.log 2>&1 &); sleep 10; pgrep -a kate | head -2; tail -3 /tmp/kate.log")
+    out = L.run_in(alice, "default", "p=$(pgrep -o -x xfce4-session); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); (nohup kate >/tmp/kate.log 2>&1 &); sleep 10; pgrep -a kate | head -2; tail -3 /tmp/kate.log")
     c.ok("Kate launches on the desktop and keeps running", "kate" in out, out[:300])
     page.wait_for_timeout(3000)
     c.ok("screenshot with Kate open", bool(L.shot(page, "07_desktop_kate")), "")

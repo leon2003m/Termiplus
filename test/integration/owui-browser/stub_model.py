@@ -98,14 +98,18 @@ def decide(req):
         if m:
             calls.append((m.group(1), m.group(2) or "{}"))
     # Open WebUI 0.13.5+ appends hidden tool results of its own (the skill list,
-    # memory recall) after the user message. Count only the results of the
-    # calls this script asked for.
-    hidden = {}
+    # memory recall) after the user message, sometimes without a matching
+    # tool call. Count only results of tool calls whose name is one this
+    # script asked for.
+    offered = tool_names(req)
+    wanted = {resolve(n, offered) or n for n, _ in calls}
+    ours = set()
     for m in msgs[last_user + 1:]:
         for tc in m.get("tool_calls") or []:
-            if (tc.get("function") or {}).get("name") in OWUI_HIDDEN:
-                hidden[tc.get("id")] = True
-    tools = [m for m in msgs[last_user + 1:] if m.get("role") == "tool" and not hidden.get(m.get("tool_call_id"))]
+            name = (tc.get("function") or {}).get("name")
+            if name in wanted and name not in OWUI_HIDDEN:
+                ours.add(tc.get("id"))
+    tools = [m for m in msgs[last_user + 1:] if m.get("role") == "tool" and m.get("tool_call_id") in ours]
     step = len(tools)
     if not calls:
         return ("text", "STUB-REPLY")
