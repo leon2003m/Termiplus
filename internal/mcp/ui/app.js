@@ -159,6 +159,11 @@ async function loadSessions() {
     const reset = el("button", { type: "button", text: "Reset" });
     reset.addEventListener("click", () => resetSession(s, reset));
     items.splice(items.length - 1, 0, reset);
+    if (s.persistent && homeRemoveEnabled) {
+      const wipe = el("button", { class: "danger", type: "button", text: "Wipe home" });
+      wipe.addEventListener("click", () => wipeHome(s, wipe));
+      items.splice(items.length - 1, 0, wipe);
+    }
     if (desktop && sharesEnabled) {
       const share = el("button", { type: "button", text: "Share (view only)" });
       share.addEventListener("click", () => shareDesktop(s, share));
@@ -252,6 +257,24 @@ async function resetSession(s, button) {
   try {
     await api("sessions/" + encodeURIComponent(s.session_id) + "/reset", { method: "POST" });
     status("Reset " + s.session_id + ".");
+    await loadSessions();
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+let homeRemoveEnabled = false;
+
+async function wipeHome(s, button) {
+  const what = "Wipe the home of " + s.session_id + "? Everything in /home/user is erased and the workspace starts again on an empty home. A snapshot is taken first, and the wipe is refused if the snapshot fails.";
+  if (!await confirmAction(what)) return;
+  button.disabled = true;
+  status("Wiping home of " + s.session_id + " …");
+  try {
+    await api("sessions/" + encodeURIComponent(s.session_id) + "/wipe-home", { method: "POST" });
+    status("Wiped the home of " + s.session_id + ". A snapshot was saved first.");
     await loadSessions();
   } catch (e) {
     status(e.message, true);
@@ -676,6 +699,7 @@ async function main() {
   initNetpolicy();
   try {
     const me = await api("me");
+    homeRemoveEnabled = me.home_remove === true;
     $("roles").textContent = me.roles.length ? "groups: " + me.roles.join(", ") : "";
     if (me.roles.includes("termiplus-admin")) await loadAdmin().catch((e) => status(e.message, true));
     if (!me.linked) {

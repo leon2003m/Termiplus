@@ -219,3 +219,87 @@ func TestUIOriginRequiresConfiguredSchemeAndHost(t *testing.T) {
 		t.Fatalf("configured public origin should pass: %d", code)
 	}
 }
+
+// seedPersistent returns the id of alice's seeded persistent session.
+func (f uiFixture) seedPersistent(t *testing.T) string {
+	t.Helper()
+	code, body, _ := f.do(t, http.MethodGet, "/ui/api/sessions", "kc-alice", "termiplus-persist", "", nil)
+	var list []Session
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &list) != nil {
+		t.Fatalf("list sessions: %d %s", code, body)
+	}
+	for _, s := range list {
+		if s.Persistent {
+			return s.ID
+		}
+	}
+	t.Fatalf("no persistent session: %s", body)
+	return ""
+}
+
+func TestUIWipeHome(t *testing.T) {
+	ids, err := OpenIdentityStore(filepath.Join(t.TempDir(), "ids.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ids.Record("kc-alice", "owui-alice")
+	srv := NewServer(ProxyHeaderAuthenticator{}, NewStubDevBackend("https://gw.example"), "test").WithIdentities(ids).WithHomeRemove(true)
+	f := uiFixture{ui: NewUI(srv, ids)}
+	id := f.seedPersistent(t)
+	path := "/ui/api/sessions/" + id + "/wipe-home"
+
+	if _, body, _ := f.do(t, http.MethodGet, "/ui/api/me", "kc-alice", "", "", nil); !strings.Contains(body, `"home_remove":true`) {
+		t.Fatalf("me must report home_remove: %s", body)
+	}
+	// Cross-site and unknown-id requests are refused.
+	for name, hdr := range map[string]map[string]string{
+		"no CSRF header": {uiCSRFHeader: ""},
+		"foreign Origin": {"Origin": "https://evil.example"},
+		"no Origin":      {"Origin": ""},
+	} {
+		if code, _, _ := f.do(t, http.MethodPost, path, "kc-alice", "termiplus-persist", "", hdr); code != http.StatusForbidden {
+			t.Errorf("%s: want 403, got %d", name, code)
+		}
+	}
+	for _, bad := range []string{"/ui/api/sessions//wipe-home", "/ui/api/sessions/a/b/wipe-home"} {
+		if code, _, _ := f.do(t, http.MethodPost, bad, "kc-alice", "termiplus-persist", "", nil); code != http.StatusNotFound {
+			t.Errorf("%s: want 404, got %d", bad, code)
+		}
+	}
+	if code, _, _ := f.do(t, http.MethodPost, "/ui/api/sessions/ot-u-nope/wipe-home", "kc-alice", "termiplus-persist", "", nil); code == http.StatusOK {
+		t.Errorf("unknown session was wiped")
+	}
+	if code, _, _ := f.do(t, http.MethodGet, path, "kc-alice", "", "", nil); code == http.StatusOK {
+		t.Errorf("GET must not wipe")
+	}
+	// Allowed: the console confirms the tool call itself.
+	code, body, _ := f.do(t, http.MethodPost, path, "kc-alice", "termiplus-persist", "", nil)
+	if code != http.StatusOK || !strings.Contains(body, "Snapshot") {
+		t.Fatalf("wipe: %d %s", code, body)
+	}
+	// Home removal off: refused.
+	srv.WithHomeRemove(false)
+	if code, _, _ := f.do(t, http.MethodPost, path, "kc-alice", "termiplus-persist", "", nil); code != http.StatusNotFound {
+		t.Fatalf("home removal off: want 404, got %d", code)
+	}
+	if _, body, _ := f.do(t, http.MethodGet, "/ui/api/me", "kc-alice", "", "", nil); !strings.Contains(body, `"home_remove":false`) {
+		t.Fatalf("me must report home_remove false: %s", body)
+	}
+}
+
+// Chat hosts may drop the panel's confirmation. A failed confirmed action then
+// offers the console, and the confirmation is never sent another way.
+func TestPanelConsoleFallback(t *testing.T) {
+	for _, want := range []string{
+		`linkButton("Open console", consoleURL)`,
+		`con.className = "console-fallback"`,
+		`if (destructive && b.parentNode)`,
+	} {
+		if !strings.Contains(appHTML, want) {
+			t.Errorf("panel lacks console fallback: %q", want)
+		}
+	}
+	if strings.Contains(appHTML, "_confirmed") {
+		t.Error("the panel must never put the confirmation in the arguments")
+	}
+}

@@ -42,8 +42,13 @@ MCP App: `internal/mcp/app.go` adds the read-only `open_workspaces` entry
 tool (model + app visible, `structuredContent`) and serves the embedded panel
 `internal/mcp/app/workspaces.html` via `resources/list|read` (authenticated).
 Open WebUI 0.13.5 drops the panel `_meta` and masks the -32010 refusal as
-"MCP app request failed". The confirmed panel actions then fail closed, and
-the panel tells the user to use the management console.
+"MCP app request failed". The confirmed panel actions then fail closed. After
+such a failure the panel shows the error and an "Open console" button
+(`workspaces.html`, `consoleURL` from `console_url`) next to the action. The
+human confirms in the console. Confirmation never goes into the tool arguments.
+The console has the three routes: `sessions/<id>/reset`, `shares` (POST) and
+`sessions/<id>/wipe-home` (`internal/mcp/ui.go`). All three run the tool with
+`_confirmed`. They pass the same-origin and CSRF check of `ui.api`.
 `toolMeta` marks the eight management tools `visibility:["app"]` in
 `tools/list` only; `callTool`/`invoke` gates are unchanged, so app-only is UX,
 not authorization. The overview carries `console_url` (`uiBase + "/ui/"`, absent without a console base) so the panel can open the console for restores. The panel never calls `request_session`. JSON-RPC
@@ -81,7 +86,12 @@ qualify (temporary ones: `errNotPersistent`). `lockHomeTracked`
 (`internal/gateway/homes.go`) stops the home's containers and reports which were
 running; if the snapshot or `removeHome` then fails, `restartPolicies` starts
 them again, so a refused wipe does not leave workspaces stopped. The result carries the snapshot
-id in the panel note and `snapshot` field. Tests:
+id in the panel note and `snapshot` field. The console route
+`POST /ui/api/sessions/<id>/wipe-home` (`internal/mcp/ui.go`) runs `wipe_home`
+as confirmed. It returns 404 when `WithHomeRemove` is off. `GET /ui/api/me`
+reports `home_remove`, and `internal/mcp/ui/app.js` shows "Wipe home" for
+persistent sessions only. Tests:
+`internal/mcp/ui_test.go:TestUIWipeHome`, `TestPanelConsoleFallback`,
 `internal/gateway/mcp_homes_e2e_test.go:TestMCPWipeHome*`,
 `internal/mcp/app_test.go:TestWipeHomeIsAppOnlyAndNeedsConfirmation`.
 
