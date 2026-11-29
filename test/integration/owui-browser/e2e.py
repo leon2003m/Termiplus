@@ -107,7 +107,7 @@ def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_
     """Open a new chat, optionally pick a terminal, send a script, wait for the stub's answer.
 
     The terminal picker is clicked in the UI when ui_select is set; otherwise the
-    selection Open WebUI itself remembers (localStorage selectedTerminalId) is set,
+    selection Open WebUI itself remembers (localStorage, see L.remember_terminal) is set,
     which keeps the many chats of one check short."""
     page, tok = fresh_page(user)
     url_tools = ["server:mcp:termiplus"] if tools else []
@@ -115,16 +115,13 @@ def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_
     url = L.CHAT + "/?models=stub" + ("&tools=" + ",".join(url_tools) if url_tools else "")
     page.goto(url)
     page.wait_for_selector("#chat-input", timeout=60000)
-    page.evaluate("([k, v]) => v ? localStorage.setItem(k, v) : localStorage.removeItem(k)",
-                  ["selectedTerminalId", None if (terminal is None or ui_select) else TERMINAL_IDS[terminal]])
+    L.remember_terminal(page, None if (terminal is None or ui_select) else TERMINAL_IDS[terminal])
     if terminal and not ui_select:
         page.goto(url)
         page.wait_for_selector("#chat-input", timeout=60000)
     page.wait_for_timeout(800)
     if terminal and ui_select:
-        page.get_by_role("button", name="Terminal").click()
-        page.get_by_text(terminal, exact=True).first.click()
-        page.wait_for_timeout(500)
+        L.pick_terminal(page, terminal)
     txt = L.send(page, script, timeout=timeout)
     page.wait_for_timeout(1500)
     img = L.shot(page, shot) if shot else None
@@ -414,9 +411,16 @@ def wipe_home_optin(c):
         L.shot(page, "03b_after_wipe")
         status_txt = f.locator("#status").inner_text()
         out = L.run_in(alice, "default", "ls ~/e2e/keep.txt 2>&1; echo rc=$?")
-        c.ok("with ALLOW_HOME_REMOVE=1 the confirmed wipe removes the data", "No such file" in out, "panel said %r; home: %s" % (status_txt, out[:100]))
         n2 = count_snaps(alice)
-        c.ok("a pre-wipe snapshot was taken first", n2 == n1 + 1, "%s -> %s" % (n1, n2))
+        if "management console" in status_txt:
+            # Open WebUI 0.13.5 drops the panel's _meta confirmation: the server
+            # refuses (fail closed) and the panel points at the console.
+            c.note("host did not pass the confirmation on; panel said %r" % status_txt)
+            c.ok("without the confirmation the server refuses: data intact", "No such file" not in out, out[:100])
+            c.ok("without the confirmation no snapshot is taken", n2 == n1, "%s -> %s" % (n1, n2))
+        else:
+            c.ok("with ALLOW_HOME_REMOVE=1 the confirmed wipe removes the data", "No such file" in out, "panel said %r; home: %s" % (status_txt, out[:100]))
+            c.ok("a pre-wipe snapshot was taken first", n2 == n1 + 1, "%s -> %s" % (n1, n2))
         page.close()
     finally:
         L.op("home-remove", "off")
@@ -726,7 +730,7 @@ def cold_run(c, timeout_s, stress=False):
     page = ctx.new_page()
     page.goto(L.CHAT + "/?models=stub")
     page.wait_for_selector("#chat-input", timeout=60000)
-    page.evaluate("localStorage.setItem('selectedTerminalId','tp-default')")
+    L.remember_terminal(page, "tp-default")
     page.goto(L.CHAT + "/?models=stub")
     page.wait_for_selector("#chat-input", timeout=60000)
     page.wait_for_timeout(800)

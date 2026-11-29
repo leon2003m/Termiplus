@@ -59,6 +59,10 @@ def tool_names(req):
     return out
 
 
+# Tools Open WebUI calls itself to inject context; the stub never asked for them.
+OWUI_HIDDEN = {"list_available_skills", "list_attached_knowledge", "recall_memories", "view_skill"}
+
+
 def resolve(name, offered):
     if name in offered:
         return name
@@ -93,7 +97,15 @@ def decide(req):
         m = CALL.match(line)
         if m:
             calls.append((m.group(1), m.group(2) or "{}"))
-    tools = [m for m in msgs[last_user + 1:] if m.get("role") == "tool"]
+    # Open WebUI 0.13.5+ appends hidden tool results of its own (the skill list,
+    # memory recall) after the user message. Count only the results of the
+    # calls this script asked for.
+    hidden = {}
+    for m in msgs[last_user + 1:]:
+        for tc in m.get("tool_calls") or []:
+            if (tc.get("function") or {}).get("name") in OWUI_HIDDEN:
+                hidden[tc.get("id")] = True
+    tools = [m for m in msgs[last_user + 1:] if m.get("role") == "tool" and not hidden.get(m.get("tool_call_id"))]
     step = len(tools)
     if not calls:
         return ("text", "STUB-REPLY")
