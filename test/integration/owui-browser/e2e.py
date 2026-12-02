@@ -8,6 +8,7 @@ screenshots (shots/) land in $E2E_OUT. A check is BLOCKED only when it cannot
 run (the reason is recorded); it is never turned into a PASS.
 """
 import json
+import os
 import re
 import sys
 import time
@@ -829,10 +830,15 @@ def desktop_tab(c):
 
 def cold_run(c, timeout_s, stress=False):
     """Restart every service as after a host reboot (no workspace containers), then the
-    first chat of a user with a terminal. Returns a dict of what was observed."""
+    first chat of a user with a terminal. Returns a dict of what was observed.
+    timeout_s is AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA, or "stock" to leave it unset
+    as a stock Open WebUI does (10 s tool-server data, 60 s terminal machine calls).
+    A number also sets the machine-call timeout, so "10" would test a setting that
+    neither a stock Open WebUI nor the documented deployment uses."""
     import datetime
     t_start = time.time()
     since = datetime.datetime.fromtimestamp(t_start - 2, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    tag = "%s%s" % (timeout_s if timeout_s == "stock" else "t%d" % timeout_s, "_stress" if stress else "")
     L.op("stack-restart", env={"OWUI_TOOL_TIMEOUT": str(timeout_s), "COLD_STRESS": "1" if stress else "0"})
     t_up = time.time()
     # The first user signs in (Keycloak may still be settling) and starts a chat.
@@ -860,10 +866,10 @@ def cold_run(c, timeout_s, stress=False):
     t_chat0 = time.time()
     txt = L.send(page, run_cmd_script("echo COLD-OK-$((20+22))"), timeout=150)
     t_done = time.time()
-    img = L.shot(page, "04_cold_first_chat_t%d%s" % (timeout_s, "_stress" if stress else ""))
+    img = L.shot(page, "04_cold_first_chat_%s" % tag)
     gw = L.sh("docker logs -t --since %s %s-gateway-1 2>&1 | grep -E 'created|started|ensure|proxy|no longer' | tail -12" % (since, L.PROJECT))[1]
     ow = L.sh("docker logs -t --since %s tp-owui 2>&1 | grep -i -E 'terminal|timed out|Timeout|spec' | grep -v 'version.json' | tail -12" % since)[1]
-    open("%s/cold_t%d%s.log" % (L.OUT, timeout_s, "_stress" if stress else ""), "w").write("gateway:\n%s\n\nopen-webui:\n%s\n" % (gw, ow))
+    open("%s/cold_%s.log" % (L.OUT, tag), "w").write("gateway:\n%s\n\nopen-webui:\n%s\n" % (gw, ow))
     ctx.close()
     ok = "COLD-OK-42" in txt
     bad = re.findall(r"[^\n]*(?:unavailable|no available tools|not found|Failed|failed)[^\n]*", txt)
@@ -874,8 +880,9 @@ def cold_run(c, timeout_s, stress=False):
 @check("04_cold_start", "First chat after a cold stack: no 'Terminal unavailable'; spec-sandbox timing")
 def cold_start(c):
     res = {}
-    for t, stress in ((10, False), (60, False), (10, True), (60, True)):
-        label = "%ds%s" % (t, ", cold cache + busy CPUs" if stress else "")
+    # Stock Open WebUI timeouts and the documented deployment setting (60 s).
+    for t, stress in (("stock", False), (60, False), ("stock", True), (60, True)):
+        label = "%s%s" % ("stock Open WebUI timeouts" if t == "stock" else "%ds" % t, ", cold cache + busy CPUs" if stress else "")
         res[(t, stress)] = cold_run(c, t, stress)
         r = res[(t, stress)]
         c.note("[%s] stack restart %.1fs, SSO login %.1fs (Keycloak ready after %.1fs), first chat with terminal %.1fs, ok=%s, errors=%s" % (
@@ -897,7 +904,9 @@ def mcp_transport(c):
     import http.client as hc
     tok = L.kc_token("alice")
     ids = uid("alice")
-    bad, n, kinds = 0, 3000, {}
+    bad, n, kinds = 0, int(os.environ.get("TRANSPORT_N", "3000")), {}
+    since = L.sh("date -u +%Y-%m-%dT%H:%M:%S")[1].strip()
+    fails = []
     for i in range(n):
         try:
             con = hc.HTTPConnection("mcp-auth", 4180, timeout=30)
@@ -911,8 +920,14 @@ def mcp_transport(c):
         except Exception as e:
             bad += 1
             kinds[type(e).__name__] = kinds.get(type(e).__name__, 0) + 1
+            if len(fails) < 5:
+                fails.append("#%d %s: %s" % (i, type(e).__name__, e))
+    logs = ""
+    if bad:
+        # What the proxy and the MCP server really logged during the loop.
+        logs = L.sh("for s in mcp-auth mcp; do docker logs -t --since %s %s-$s-1 2>&1 | grep -i -E 'error|closed|broken|reset|EOF|panic|timeout' | tail -8 | sed \"s/^/$s: /\"; done" % (since, L.PROJECT))[1].strip()
     c.ok("%d sequential resources/read calls (16 KB) through mcp-auth all arrive complete" % n, bad == 0,
-         "%d of %d truncated %s; the proxy logs 'ReverseProxy read error during body copy: use of closed network connection'" % (bad, n, kinds))
+         "%d of %d truncated %s; %s; logs: %s" % (bad, n, kinds, "; ".join(fails), logs or "(none)"))
 
 
 CONSOLE_URL = "https://desk.test/ui/"
