@@ -8,7 +8,7 @@ description = "Obviously fake values used in tests and docs"
 # Match the regexes against the whole line, not only the extracted value.
 regexTarget = "line"
 paths = [
-  '''internal/.*_test\.go''',
+  '''(cmd|internal)/.*_test\.go''',
   '''integrations/openwebui/test_.*\.py''',
   '''test/integration/oidc/(realm\.json|run\.sh|desktop\.sh)''',
 ]

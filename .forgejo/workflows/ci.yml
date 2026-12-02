@@ -132,3 +132,29 @@ jobs:
         run: |
           go version
           go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
+
+  # Secret scan over the full history of all branches and tags, as in the
+  # gitleaks job of .github/workflows/security.yml. Findings are redacted.
+  gitleaks:
+    runs-on: docker
+    # updatecli.d/go.yaml finds this image by the timeout below; keep both.
+    container:
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+    timeout-minutes: 20
+    steps:
+      - name: Checkout (all branches and tags)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git -c http.extraHeader="Authorization: token $TOKEN" \
+            fetch -q "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+            '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$GITHUB_SHA"
+          git checkout -q "$GITHUB_SHA"
+      - name: Install gitleaks
+        run: .github/scripts/install-tools.sh gitleaks
+      - name: Scan git history for secrets
+        run: |
+          "$HOME/.local/bin/gitleaks" git --redact --no-banner \
+            --config .gitleaks.toml --verbose .
