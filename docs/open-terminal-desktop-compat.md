@@ -5,7 +5,8 @@
 > They do not describe the current implementation. Since 2026-11-05, the working
 > state uses Open WebUI 0.13.0 and Open Terminal 0.16.0 with native
 > Desktop and Browser. The project removed KasmVNC, the own desktop player,
-> port links and the AI admin tools. 
+> port links and the AI admin tools.
+> Screen sharing was removed in v1.2.0. Mentions of shares below are historical.
 > Chromium is the only browser. Both default profiles use Sysbox.
 > Note: The state now uses Open WebUI 0.13.5 and Open Terminal 0.18.9.
 > Open WebUI now calls terminal servers "Machines" (`/api/v1/machines/<id>/`).
@@ -207,7 +208,7 @@ The statements below are architecture proposals. They are not approval to delete
 | Area | Can OT possibly replace it | Stays with termiplus |
 |---|---|---|
 | `feat/desktop-preview` | The own full-screen and desktop interaction. OT could take over the creation of screenshots in the future. | Overview tiles, owner check, offline behavior, 30-s cache, size and format validation. The OT screenshot starts the Desktop. The present preview needs a running Desktop of the owner. TP:internal/gateway/preview.go:28–66,69–112; OT:open_terminal/desktop.py:403–416. |
-| `console-ux` | The separate interactive Desktop and Browser client, when Open WebUI really covers these views. | Workspace and session selection, start and stop, port links, share management and their dialogs. These functions exist in TP:internal/mcp/ui/app.js:95–139,155–184,272–283. An OT browser session is a tab session. It is not a sandbox lifecycle: OT:open_terminal/browser/router.py:173–197,246–250. |
+| `console-ux` | The separate interactive Desktop and Browser client, when Open WebUI really covers these views. | Workspace and session selection, start and stop, port links, share management (since removed) and their dialogs. These functions exist in TP:internal/mcp/ui/app.js:95–139,155–184,272–283. An OT browser session is a tab session. It is not a sandbox lifecycle: OT:open_terminal/browser/router.py:173–197,246–250. |
 | `workspace-tools` | The proposed own tool layer for screenshot, click, type and key. The generic browser accessibility control and image control are already in the OT API. TP:docs/workspace-tools.md:30–55; OT:open_terminal/desktop.py:525–561; browser/router.py:588–620,851–868. | CLI tools and app tools. Firefox-specific tests when necessary. Rules for owner, entitlements, consent and stop, and for untrusted image data and page data. Native APIs do not replace these rules. TP:docs/workspace-tools.md:32–70,243; internal/mcp/entitlements_test.go:61–96. |
 | Platform | No own rebuild of tab rendering or image transport is necessary when the native relay is integrated. | Runtime isolation, tenant assignment, container and home lifecycle, egress, DNS and firewall, entitlements, the MCP control plane and revocable view-only sharing. TP:map/CLAUDE.md:25–29; internal/gateway/stream.go:14–37; internal/mcp/shares.go:138–157,181–204. |
 

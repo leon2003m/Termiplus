@@ -77,7 +77,6 @@ Termiplus tools concern these items:
 - lifecycle
 - homes
 - snapshots
-- expiring view-only screen links
 
 The model can list snapshots and create snapshots. The model cannot delete or prune older snapshots.
 
