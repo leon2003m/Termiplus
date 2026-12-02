@@ -304,6 +304,8 @@ cleanup() {
   cleanup_detect
 }
 trap cleanup EXIT
+# systemd stops the unit with SIGTERM: leave through exit so the EXIT trap stops the VM.
+trap 'log "terminated by signal"; exit 143' TERM INT HUP
 
 finish_red() { # finish_red <text>
   RESULT="$1"
@@ -448,6 +450,11 @@ log "$SUMMARY ($MERGED_SHA)"
 if [ "$AUTO_DEPLOY" != 1 ]; then
   notify "termiplus nightly: $SUMMARY, not deployed (AUTO_DEPLOY=0)"
   exit 0
+fi
+if [ "$(remaining)" -le 0 ]; then
+  # The CI wait ran past the hard stop; a deploy now could overlap the backup window.
+  notify "termiplus nightly: $SUMMARY, deploy skipped: past the hard stop, deploy by hand"
+  exit 1
 fi
 [ -n "$LIVE_UPDATE_CONF" ] || { notify "termiplus nightly: $SUMMARY, deploy skipped: LIVE_UPDATE_CONF is not set"; exit 1; }
 log "deploying $MERGED_SHA"

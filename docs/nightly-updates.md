@@ -51,7 +51,7 @@ Each guard ends the run quietly.
 
 ## Time limits
 
-`HARD_STOP` (03:20) is the end of the VM step. The script computes a timeout from now until `HARD_STOP`. It also applies `MAX_MINUTES`. When the limit is reached, the script stops the VM, marks the run as "timeout", reports it, and does not merge or deploy.
+`HARD_STOP` (03:20) is the end of the VM step. The script computes a timeout from now until `HARD_STOP`. It also applies `MAX_MINUTES`. When the limit is reached, the script stops the VM, marks the run as "timeout", reports it, and does not merge or deploy. If the wait for CI ends after `HARD_STOP`, the script merges but does not deploy. It reports this, and you deploy by hand.
 
 ## Config keys
 
