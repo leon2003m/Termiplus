@@ -26,6 +26,8 @@ env:
   CLONE_DEPTH: "1"
   # Keep in step with .github/workflows/ci.yml (GO_VERSION, LINT_GO_VERSION).
   STATICCHECK_VERSION: "2026.2.1"
+  # Keep in step with .github/workflows/security.yml.
+  GOVULNCHECK_VERSION: "v1.8.0"
 
 jobs:
   lint:
@@ -80,3 +82,30 @@ jobs:
           apt-get install -y -qq --no-install-recommends python3 >/dev/null
       - name: make test test-plugin test-firewall
         run: make test test-plugin test-firewall
+
+  # Known vulnerabilities in the Go dependencies and the toolchain. The GitHub
+  # mirror runs the same scan in security.yml; Forgejo is the primary
+  # repository, so a pull request here must not depend on the mirror.
+  govulncheck:
+    runs-on: docker
+    # updatecli.d/go.yaml finds this image by the timeout below; keep both.
+    container:
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          depth=""
+          if [ "$CLONE_DEPTH" != "0" ]; then depth="--depth=$CLONE_DEPTH"; fi
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          # shellcheck disable=SC2086  # $depth is empty or one flag
+          git -c http.extraHeader="Authorization: token $TOKEN" \
+            fetch -q $depth "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: govulncheck
+        run: |
+          go version
+          go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
