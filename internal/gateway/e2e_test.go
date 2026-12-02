@@ -158,7 +158,10 @@ type fakeDocker struct {
 	ctrs    map[string]*fakeCtr          // by name
 	volumes map[string]map[string]string // name -> labels
 	creates int
-	stops   int // container stop requests received
+	starts  int           // container start requests received
+	gate    chan struct{} // when set, a start request blocks until it is closed
+	inStart chan struct{} // when set, receives one value per blocked start request
+	stops   int           // container stop requests received
 	addrs   map[string]string
 	seen    []string                     // raw create bodies received from the proxy
 	image   string                       // ID testImage currently points to; "" = no such image
@@ -248,6 +251,10 @@ func (c *fakeCtr) networks() map[string]any {
 }
 
 func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if d.gate != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start") {
+		d.inStart <- struct{}{}
+		<-d.gate // read-only after test setup; waits without holding d.mu
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := r.URL.Path
@@ -355,6 +362,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case len(parts) == 2 && parts[1] == "archive":
 			d.archive(w, r, c)
 		case len(parts) == 2 && parts[1] == "start":
+			d.starts++
 			if !c.running {
 				key := strings.TrimPrefix(c.body["Env"].([]any)[0].(string), "OPEN_TERMINAL_API_KEY=")
 				c.srv = fakeTerminal(d.t, key)

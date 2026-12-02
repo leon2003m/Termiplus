@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- A workspace start no longer stops when the client disconnects. After a cold
+  host start, a client with a short timeout could cancel the container start,
+  and the first chat failed. The start now runs to the end, within its time
+  limit, so the next request finds the workspace ready.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added
