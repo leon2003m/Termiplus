@@ -102,3 +102,8 @@ See [tool call](../../processes/mcp-tool-call.md).
 Console modal scroll locking and consistent heading/preview/action card layout
 are in `internal/mcp/ui/app.js:ask` and `loadSessions`; failed desktop previews
 collapse until an image loads, styled by `ui/app.css`.
+
+The gateway, directory, home and preview clients have unit tests. The tests check
+method, path escaping, identity headers, body, and that errors hide backend
+addresses (`internal/mcp/backend_clients_test.go`, `homes_client_test.go`,
+`directory_users_test.go`).
