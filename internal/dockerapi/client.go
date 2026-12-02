@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"time"
 )
 
@@ -74,8 +75,21 @@ type ListItem struct {
 	Labels map[string]string `json:"Labels"`
 }
 
-func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	u := c.Base + path
+// checkPath refuses a request path that is not clean. Names are path
+// escaped, so only an empty name, "." or ".." can still make a "//" or a dot
+// segment that points at another endpoint.
+func checkPath(p string) error {
+	if path.Clean(p) != p {
+		return fmt.Errorf("docker: invalid request path %q", p)
+	}
+	return nil
+}
+
+func (c *Client) do(ctx context.Context, method, p string, q url.Values, in, out any) error {
+	if err := checkPath(p); err != nil {
+		return err
+	}
+	u := c.Base + p
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
@@ -109,7 +123,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 	case resp.StatusCode == http.StatusNotModified: // already started / stopped
 		return nil
 	case resp.StatusCode >= 300:
-		return &statusError{method: method, path: path, status: resp.StatusCode, body: string(bytes.TrimSpace(data))}
+		return &statusError{method: method, path: p, status: resp.StatusCode, body: string(bytes.TrimSpace(data))}
 	}
 	if out != nil && len(data) > 0 {
 		return json.Unmarshal(data, out)
@@ -119,7 +133,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 
 func (c *Client) Inspect(ctx context.Context, name string) (*Container, error) {
 	var ct Container
-	if err := c.do(ctx, http.MethodGet, "/containers/"+name+"/json", nil, nil, &ct); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/json", nil, nil, &ct); err != nil {
 		return nil, err
 	}
 	return &ct, nil
@@ -154,7 +168,7 @@ type Volume struct {
 // InspectVolume returns an existing volume, or ErrNotFound if there is none.
 func (c *Client) InspectVolume(ctx context.Context, name string) (*Volume, error) {
 	var v Volume
-	if err := c.do(ctx, http.MethodGet, "/volumes/"+name, nil, nil, &v); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil, &v); err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -165,15 +179,15 @@ func (c *Client) Create(ctx context.Context, name string, spec any) error {
 }
 
 func (c *Client) Start(ctx context.Context, name string) error {
-	return c.do(ctx, http.MethodPost, "/containers/"+name+"/start", nil, nil, nil)
+	return c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/start", nil, nil, nil)
 }
 
 func (c *Client) Stop(ctx context.Context, name string, timeoutSec int) error {
-	return c.do(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {fmt.Sprint(timeoutSec)}}, nil, nil)
+	return c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/stop", url.Values{"t": {fmt.Sprint(timeoutSec)}}, nil, nil)
 }
 
 func (c *Client) Remove(ctx context.Context, name string) error {
-	err := c.do(ctx, http.MethodDelete, "/containers/"+name, url.Values{"force": {"1"}}, nil, nil)
+	err := c.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(name), url.Values{"force": {"1"}}, nil, nil)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
@@ -184,7 +198,11 @@ func (c *Client) Remove(ctx context.Context, name string) error {
 var archiveHTTP = &http.Client{}
 
 func (c *Client) archiveRequest(ctx context.Context, method, name string, body io.Reader) (*http.Response, error) {
-	u := c.Base + "/containers/" + name + "/archive?" + url.Values{"path": {"/home/user"}}.Encode()
+	p := "/containers/" + url.PathEscape(name) + "/archive"
+	if err := checkPath(p); err != nil {
+		return nil, err
+	}
+	u := c.Base + p + "?" + url.Values{"path": {"/home/user"}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
 		return nil, err
@@ -238,7 +256,7 @@ func (c *Client) PutHomeArchive(ctx context.Context, name string, tar io.Reader)
 
 // RemoveVolume deletes a volume (only when the proxy allows it).
 func (c *Client) RemoveVolume(ctx context.Context, name string) error {
-	err := c.do(ctx, http.MethodDelete, "/volumes/"+name, nil, nil, nil)
+	err := c.do(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(name), nil, nil, nil)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
