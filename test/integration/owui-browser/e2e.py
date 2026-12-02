@@ -686,9 +686,24 @@ def desktop_tab(c):
     page.get_by_role("button", name="New tab").click()
     page.wait_for_timeout(600)
     page.get_by_text("Desktop", exact=True).last.click()
-    canvas = page.locator("canvas").first
+    # The desktop canvas lives in the panel iframe; hidden xterm canvases
+    # from the terminal tab must not match.
+    def desktop_canvas():
+        for fr in page.frames:
+            loc = fr.locator("canvas:not([class*='xterm'])")
+            for i in range(loc.count()):
+                if loc.nth(i).is_visible():
+                    return loc.nth(i)
+        return None
     try:
-        canvas.wait_for(timeout=60000)
+        canvas = None
+        for _ in range(60):
+            canvas = desktop_canvas()
+            if canvas is not None:
+                break
+            page.wait_for_timeout(1000)
+        if canvas is None:
+            raise RuntimeError("no visible non-xterm canvas in page or frames")
         page.wait_for_timeout(8000)
         png = canvas.screenshot()
         import zlib
