@@ -4,14 +4,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
-### Fixed
-
-- A workspace start no longer stops when the client disconnects. After a cold
-  host start, a client with a short timeout could cancel the container start,
-  and the first chat failed. The start now runs to the end, within its time
-  limit, so the next request finds the workspace ready.
-
-## [1.2.0] - 2026-12-02
+## [1.2.0] - 2026-12-03
 
 ### Added
 
@@ -63,6 +56,17 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- MCP responses are no longer cut off now and then. Open WebUI sends a POST
+  with a Content-Length body. oauth2-proxy copies that body and then reads the
+  inbound body once more. When the MCP answer came first, that read failed,
+  oauth2-proxy dropped the upstream connection, and the client got a body that
+  stopped at about 4 KB. A new small front, `mcpfront` (service `mcp-auth`),
+  reads the request body and forwards it chunked, so the race cannot happen.
+  Open WebUI still calls `http://mcp-auth:4180/`.
+- A workspace start no longer stops when the client disconnects. After a cold
+  host start, a client with a short timeout could cancel the container start,
+  and the first chat failed. The start now runs to the end, within its time
+  limit, so the next request finds the workspace ready.
 - Console and chat panel UI review. A restarted Desktop showed a mostly
   black preview. The console now shows "Starting…" for the first 25 seconds of
   a Desktop and loads a fresh image until it is two minutes old. A stopped
@@ -117,6 +121,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The new container `mcp-auth` joins the `owui` network. It does no
+  authentication, it passes all request headers through unchanged, and it
+  buffers at most 1 MiB per request (larger requests get 413). It has no
+  secrets and the same hardening as the other services.
+- oauth2-proxy (`mcp-oidc`) is still the only authentication point and still
+  strips `X-Forwarded-User` and `X-Forwarded-Groups`. `mcp` is still reachable
+  only from `mcp-oidc` (network `ot-mcp-auth`) and the gateway. The new
+  internal network `ot-mcp-front` connects only the front and `mcp-oidc`.
 - `GET /openapi.json` is now always served by the spec container, also when
   the request names a user. Before, the tool schema came from that user's own
   container. The user controls the processes there, and Open WebUI can cache
@@ -178,6 +190,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Upgrade notes
 
+- In `docker-compose.mcp.yml` the oauth2-proxy service is now called
+  `mcp-oidc`. The name `mcp-auth` now belongs to the new front. If you have a
+  local compose override that targets `mcp-auth` for the oauth2-proxy (for
+  example a CA bundle with `SSL_CERT_FILE`, or `OAUTH2_PROXY_*` settings), move
+  it to `mcp-oidc`. The Open WebUI URL does not change.
 - If `HOME_VOLUME_SIZE` is set now but was not when some homes were created,
   those homes have no quota and their terminals no longer start ("does not
   carry the configured quota"). Export such a home (the archive helper is

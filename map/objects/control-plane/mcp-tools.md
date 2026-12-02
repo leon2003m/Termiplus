@@ -24,6 +24,8 @@ not model tools. `internal/mcp/ui.go` checks OIDC, roles and CSRF before `invoke
 The provider console handles user/group membership. `invoke` retains ownership,
 RBAC, confirmation and audit behavior for all authorized paths.
 
+Request chain: Open WebUI -> `mcp-auth` (`cmd/mcpfront`, buffers the body and forwards it chunked; no auth) -> `mcp-oidc` (oauth2-proxy) -> `mcp`. The front removes a Content-Length race in oauth2-proxy that truncated responses (`writeBody` comment in `internal/mcp/server.go`).
+
 `GatewayBackend` calls `/control/v1/` using the control key and the linked
 Open WebUI id. Plugin confirmation is normal UX, not cryptographic authorization
 against a client that already holds credentials. Native desktop/browser/files/

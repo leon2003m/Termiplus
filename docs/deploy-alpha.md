@@ -41,7 +41,7 @@ Follow the security guidance in the repository README.
 
 | Overlay | Adds |
 |---|---|
-| `docker-compose.mcp.yml` | MCP server and `mcp-auth` (oauth2-proxy, bearer tokens from Open WebUI) |
+| `docker-compose.mcp.yml` | MCP server, `mcp-auth` (small request-buffering front that Open WebUI calls) and `mcp-oidc` (oauth2-proxy, bearer tokens from Open WebUI) |
 | `docker-compose.desktop.yml` | `desk-auth` (oauth2-proxy, browser sign-in) for `/ui/` (console) |
 | `docker-compose.keycloak.yml` | Keycloak and Postgres, if you do not already run an OIDC provider |
 
@@ -157,7 +157,7 @@ sudo deploy/firewall.sh   # as for the base stack
 
 The last command applies the host firewall in the same way as for the base stack. See the egress rules step in the repository README.
 
-`mcp-auth` or `desk-auth` can start before Keycloak has finished its first boot. Their OIDC discovery then fails ("Bootstrap in progress"). The failed container restarts until Keycloak answers. To skip the back-off, run `docker restart` on the failed container.
+`mcp-oidc` or `desk-auth` can start before Keycloak has finished its first boot. Their OIDC discovery then fails ("Bootstrap in progress"). The failed container restarts until Keycloak answers. To skip the back-off, run `docker restart` on the failed container.
 
 `desk-auth` runs with `--reverse-proxy`. It therefore trusts `X-Forwarded-*` from any client that can reach it. Keep it reachable only from your TLS proxy. It listens on 127.0.0.1 and the Open WebUI network.
 
