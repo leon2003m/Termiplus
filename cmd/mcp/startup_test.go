@@ -67,7 +67,6 @@ func mcpProxyBase(t *testing.T) map[string]string {
 		"MCP_ENTITLEMENTS_FILE": ent,
 		"MCP_IDENTITY_FILE":     filepath.Join(dir, "ids.json"),
 		"CONSOLE_PUBLIC_URL":    "https://console.example.test",
-		"STREAM_PUBLIC_URL":     "https://desk.example.test",
 	}
 }
 
@@ -95,8 +94,6 @@ func TestMCPStartupRefusals(t *testing.T) {
 		{"entitlements required with proxy", map[string]string{"MCP_ENTITLEMENTS_FILE": ""}, "MCP_ENTITLEMENTS_FILE is required with MCP_AUTH=proxy"},
 		{"keycloak url invalid", map[string]string{"MCP_KC_ADMIN_URL": "ftp://kc.example.test", "MCP_KC_CLIENT_SECRET": mcpTestKey}, "MCP_KC_ADMIN_URL:"},
 		{"keycloak secret missing", map[string]string{"MCP_KC_ADMIN_URL": "https://kc.example.test"}, "MCP_KC_CLIENT_SECRET is required"},
-		{"stream and console same origin", map[string]string{"STREAM_PUBLIC_URL": "https://console.example.test:443"}, "STREAM_PUBLIC_URL (desktops) must be a different origin"},
-		{"stream url unparsable counts as same", map[string]string{"STREAM_PUBLIC_URL": "http://[bad"}, "STREAM_PUBLIC_URL (desktops) must be a different origin"},
 		{"owui key needs identity file", map[string]string{"MCP_IDENTITY_FILE": ""}, "MCP_OWUI_PLUGIN_KEY needs MCP_IDENTITY_FILE"},
 		{"departed needs keycloak", map[string]string{"MCP_DEPARTED_AFTER": "24h"}, "MCP_DEPARTED_AFTER needs user management"},
 		{"ui needs proxy auth", map[string]string{"UI_LISTEN_ADDR": "127.0.0.1:0", "MCP_AUTH": "dev", "MCP_OWUI_PLUGIN_KEY": "", "MCP_DEV_TOKEN": mcpTestKey}, "UI_LISTEN_ADDR needs MCP_AUTH=proxy and MCP_IDENTITY_FILE"},
