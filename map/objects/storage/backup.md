@@ -37,6 +37,7 @@ Citations: `internal/gateway/backups.go:20-27` (doc), `:36` (id regexp), `:46` (
 ## If you change this
 
 - **Hits:** the tar format of `exportHome`/`importHome`, `manage_snapshots`, departed archiving, the console's snapshot list, `internal/gateway/backups_test.go`
+- **Refusal tests:** `internal/gateway/refusals_test.go` shows that hostile snapshot IDs, foreign homes and wrong methods are refused and keep the backup files unchanged
 - **Does not hit:** the sockproxy rules (backups are files in the gateway container, not Docker objects)
 
 ## Surfaces
