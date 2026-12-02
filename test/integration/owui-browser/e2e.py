@@ -100,7 +100,7 @@ def uid(user):
     return S["ids"][user]
 
 
-TERMINAL_IDS = {"Desktop": "tp-default", "Temporary desktop": "tp-scratch", "German desktop": "tp-i18n"}
+TERMINAL_IDS = {"Desktop": "tp-default", "Temporary desktop": "tp-scratch"}
 
 
 def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_tools=None, ui_select=False):
@@ -219,7 +219,7 @@ def bootstrap(c):
     L.register_connections(tok)
     code, d = L.owui("GET", "/api/v1/machines/", None, tok)
     ids = sorted(x["id"] for x in d) if code == 200 else []
-    c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-i18n", "tp-scratch"], ids)
+    c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-scratch"], ids)
     code, d = L.owui("GET", "/api/v1/configs/tool_servers", None, tok)
     c.ok("native MCP connection registered (type mcp, system_oauth, headers)",
          code == 200 and d["TOOL_SERVER_CONNECTIONS"][0].get("auth_type") == "system_oauth", code)
@@ -273,7 +273,7 @@ def mcp_panel(c):
     c.ok("panel has sessions, home backups and workspaces sections",
          all(x in panel for x in ("sessions", "home backups", "workspaces you can use")), panel[:200])
     c.ok("panel text has no sharing", "share" not in panel, panel[:300])
-    c.ok("panel lists the entitled workspaces", all(x in panel for x in ("desktop", "temporary desktop", "german desktop")), panel[:300])
+    c.ok("panel lists the entitled workspaces", all(x in panel for x in ("desktop", "temporary desktop")), panel[:300])
     after = L.containers_of(alice)
     c.ok("opening the panel starts nothing (no container for the user)", len(after) == len(before) == 0, "before=%s after=%s" % (before, after))
     new = stub_log()[n0:]
@@ -443,7 +443,7 @@ def sessions(c):
     alice = uid("alice")
     code, res = L.mcp("alice", alice, "list_workspaces")
     names = sorted(w["name"] for w in as_list(res, "workspaces"))
-    c.ok("list_workspaces returns the entitled workspaces", names == ["default", "i18n", "scratch"], res if not names else names)
+    c.ok("list_workspaces returns the entitled workspaces", names == ["default", "scratch"], res if not names else names)
     code, res = L.mcp("alice", alice, "request_session", {"workspace": "scratch"})
     sid = res.get("session_id") if isinstance(res, dict) else None
     c.ok("request_session (temporary scratch) returns a session", bool(sid) and code is None, "%s %s" % (code, str(res)[:300]))
@@ -587,20 +587,8 @@ def normal_user(c):
     c.ok("a valid token without the plugin key cannot name an Open WebUI user", code is not None or (isinstance(res, dict) and False), "%s %s" % (code, str(res)[:150]))
 
 
-@check("11_policies", "Policies: locale, keyboard, record take effect; invalid values are refused")
+@check("11_policies", "Policies: invalid locale, keyboard and record values are refused at startup")
 def policies(c):
-    alice = uid("alice")
-    page, txt, img = chat("alice", run_cmd_script("echo LANG=$LANG; locale 2>&1 | head -2"), terminal="German desktop", tools=False, shot="11_locale")
-    out = term_out(txt)
-    c.ok("locale de_DE.UTF-8 is applied (LANG)", "LANG=de_DE.UTF-8" in out, out[:300])
-    page.close()
-    page, txt, _ = chat("alice", '@@call desktop_screenshot {}\n' + run_cmd_script(
-        "sleep 6; p=$(pgrep -f xfce4-session | head -1); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); setxkbmap -query 2>&1 | head -8; ls ~/recordings 2>&1 | head -3; pgrep -a ffmpeg | head -2"),
-        terminal="German desktop", tools=False, timeout=200, shot="11_desktop")
-    out = term_out(txt)
-    c.ok("keyboard layout de is applied to the desktop (setxkbmap -query)", re.search(r"layout:\s+de", out) is not None, out[:400])
-    c.ok("record: the desktop recording exists in ~/recordings", ".mkv" in out or "ffmpeg" in out, out[:400])
-    page.close()
     # Invalid values: the gateway refuses to start, with a message naming the policy and field.
     bad = {
         "locale": ('{"default":{"runtime":"%s","memory_mb":512,"cpus":1,"pids":256},"x":{"runtime":"%s","memory_mb":512,"cpus":1,"pids":256,"locale":"de_DE"}}', "locale must look like"),

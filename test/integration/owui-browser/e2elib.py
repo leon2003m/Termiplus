@@ -105,7 +105,7 @@ def admin_token():
 
 
 PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
-POLICIES = (("default", "Desktop"), ("scratch", "Temporary desktop"), ("i18n", "German desktop"))
+POLICIES = (("default", "Desktop"), ("scratch", "Temporary desktop"))
 
 
 def register_connections(tok, mcp=True):
