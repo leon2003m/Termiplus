@@ -212,7 +212,7 @@ port proxy, `fwd-auth`, port-link UI and AI admin tools. Remove old
 Existing forward OIDC clients/secrets can be retired manually; setup never
 deletes deployed credentials. Old `/stream/`, `/control/v1/stream/` and
 `/control/v1/forward/` links return 404. Screen sharing is removed. Delete the old
-`DESKTOP_STREAM_URL`, `STREAM_*` and `MCP_SHARES*` settings and the
+`DESKTOP_STREAM_URL` and `STREAM_*` settings, the old sharing settings and the
 `desk-stream-auth` service. Old `/share/` links return 404.
 
 Native Chromium uses its sandbox. The migration adds no Docker capability,

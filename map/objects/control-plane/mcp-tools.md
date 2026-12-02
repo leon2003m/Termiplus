@@ -11,8 +11,7 @@ entity: internal/mcp/server.go
 
 The model-facing JSON-RPC surface is an explicit allowlist in
 `internal/mcp/server.go:modelTool`. It permits workspace/session listing,
-request/destroy/reset lifecycle, snapshot list/create, and expiring desktop
-shares. `listTools` filters discovery; `callTool` independently rejects direct
+request/destroy/reset lifecycle, and snapshot list/create. `listTools` filters discovery; `callTool` independently rejects direct
 calls to every excluded tool, including admin callers with a real wire confirmation.
 
 Snapshot delete/restore are refused at this transport. Model confirmation is
@@ -46,26 +45,22 @@ Open WebUI 0.13.5 drops the panel `_meta` and masks the -32010 refusal as
 such a failure the panel shows the error and an "Open console" button
 (`workspaces.html`, `consoleURL` from `console_url`) next to the action. The
 human confirms in the console. Confirmation never goes into the tool arguments.
-The console has the three routes: `sessions/<id>/reset`, `shares` (POST) and
-`sessions/<id>/wipe-home` (`internal/mcp/ui.go`). All three run the tool with
-`_confirmed`. They pass the same-origin and CSRF check of `ui.api`.
-`toolMeta` marks the eight management tools `visibility:["app"]` in
+The console routes `sessions/<id>/reset` and `sessions/<id>/wipe-home`
+(`internal/mcp/ui.go`) run the tool with `_confirmed`. They pass the same-origin and CSRF check of `ui.api`.
+`toolMeta` marks the seven management tools `visibility:["app"]` in
 `tools/list` only; `callTool`/`invoke` gates are unchanged, so app-only is UX,
 not authorization. The overview carries `console_url` (`uiBase + "/ui/"`, absent without a console base) so the panel can open the console for restores. The panel never calls `request_session`. JSON-RPC
 notifications get HTTP 202 with no body.
 
-The four panel action tools (`destroy_session`, `reset_workspace`,
-`share_desktop` create/revoke, `manage_snapshots` create) return the freshly
+The panel action tools (`destroy_session`, `reset_workspace`,
+`manage_snapshots` create) return the freshly
 rebuilt panel state plus a human `note` via `app.go:panelResult` (built on
 `app.go:overview`), so the panel re-renders from the action's own response in
 one `tools/call` — no second `open_workspaces` refresh, which halves a host's
 per-call approval prompts. The merge keeps each tool's original result fields
-(e.g. share `url`) for model-only hosts, so the change is additive and the
-gates and confirmation rule are untouched. The panel shows a just-created share
-`url` once (`showNewShare` in `app/workspaces.html`: read-only input set as
-text, Copy and Dismiss buttons, cleared on the next action), because the share
-store keeps only the token hash and the URL cannot be recovered later. `cmd/mcp` under `MCP_STUB_BACKEND=1`
-uses `NewStubDevBackend`+`ConfigureStubServer` (in-memory shares/snapshots) so
+for model-only hosts, so the change is additive and the
+gates and confirmation rule are untouched. `cmd/mcp` under `MCP_STUB_BACKEND=1`
+uses `NewStubDevBackend`+`ConfigureStubServer` (in-memory snapshots) so
 every panel control works in the dev preview; the gateway path is unchanged.
 Browser-level validation: `test/mcp-app/` drives the panel in headless chromium
 through a host harness mirroring Open WebUI's AppBridge.
@@ -101,10 +96,7 @@ Source: `internal/mcp/server.go:callTool`, `internal/mcp/server.go:invoke`,
 `internal/mcp/server_test.go:TestModelCannotInvokeConsoleToolsEvenAsAdmin`,
 `internal/mcp/app_test.go`.
 
-With `MCP_SHARES=off` (or `-tags noshare`) `share_desktop` is not registered at
-all (`Server.assembleTools`); `modelTool`/`appOnly` keep it only as a static
-upper bound. See [Share](share.md#kill-switch-mcp_sharesoff--tags-noshare).
-See [tool call](../../processes/mcp-tool-call.md) and [Share](share.md).
+See [tool call](../../processes/mcp-tool-call.md).
 
 Console modal scroll locking and consistent heading/preview/action card layout
 are in `internal/mcp/ui/app.js:ask` and `loadSessions`; failed desktop previews

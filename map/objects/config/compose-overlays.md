@@ -15,7 +15,7 @@ provided by the default image and policy flags without an overlay.
 ## Why this shape
 
 The core gateway and sockproxy work without MCP or OIDC. The control plane,
-console/share sign-in, Keycloak and network policy arrive as separate files
+console sign-in, Keycloak and network policy arrive as separate files
 that join existing services through `!override`/merge. For example, without the MCP overlay `/control/v1` returns 404.
 
 ## Shape
@@ -26,14 +26,14 @@ that join existing services through `!override`/merge. For example, without the 
 | `docker-compose.separate-vm.yml` | gateway without `owui`, published on `GATEWAY_BIND` (default `127.0.0.1:8080`) | base |
 | `docker-compose.netpolicy.yml` | `dns-forwarder`, admin netpolicy API | base; host `firewall.sh` |
 | `docker-compose.mcp.yml` | `mcp`, `mcp-auth` (oauth2-proxy), gateway control key, `BACKUP_DIR` | base, an OIDC IdP |
-| `docker-compose.desktop.yml` | `desk-auth`, `desk-stream-auth`; console and image-only share listener | mcp |
+| `docker-compose.desktop.yml` | `desk-auth`; console listener | mcp |
 | `docker-compose.keycloak.yml` | `keycloak`, `keycloak-db` | `setup-alpha.sh` once |
 | `docker-compose.mcp-users.yml` | mcp ↔ Keycloak directory (role checks, recipient lookup, departed watcher) | mcp, keycloak |
 | `docker-compose.mcp-netpolicy.yml` | mcp ↔ admin netpolicy API | netpolicy, mcp |
 | `docker-compose.mqtt.yml` | gateway metrics to an MQTT broker | base |
 | `docker-compose.offline.yml` | network `ot-offline` (internal, icc off), gateway at 172.30.1.2, `OFFLINE_NETWORK` for gateway and sockproxy | base; host `firewall.sh`; after separate-vm |
 
-The browser sign-in proxies `desk-auth` and `desk-stream-auth` set `--cookie-refresh=5m` and `--cookie-expire=8h`: each refresh re-reads the Keycloak groups claim and fails for a disabled user, so a removed or disabled user loses console and share access within minutes instead of the oauth2-proxy default of 168h. A refresh renews the cookie, so the absolute limit is the realm's `ssoSessionMaxLifespan` (8h, `deploy/keycloak/realm-termiplus.json.tmpl`; imported on first start only) (`test/firewall/test_oidc_cookies.py`). `mcp-auth` takes bearer tokens only and has no cookie session.
+The browser sign-in proxy `desk-auth` sets `--cookie-refresh=5m` and `--cookie-expire=8h`: each refresh re-reads the Keycloak groups claim and fails for a disabled user, so a removed or disabled user loses console access within minutes instead of the oauth2-proxy default of 168h. A refresh renews the cookie, so the absolute limit is the realm's `ssoSessionMaxLifespan` (8h, `deploy/keycloak/realm-termiplus.json.tmpl`; imported on first start only) (`test/firewall/test_oidc_cookies.py`). `mcp-auth` takes bearer tokens only and has no cookie session.
 
 Policy data lives in `deploy/policies.json` ([Policy](../workspaces/policy.md)). Secrets live in `deploy/secrets/` (gitignored). Host pieces (`firewall.sh`, systemd units, `daemon.json`, `sysctl.d/`) are installed outside compose.
 
@@ -68,8 +68,7 @@ Citations: `deploy/docker-compose.yml:1-20`, `:26`, `:55`, `:77`, `:87-102`, `de
 
 ## Native integration update (2026-11-04)
 
-The desktop overlay now exposes only the human console and image-only share viewer. fwd-auth, the forwarding network/secrets/listener and owner /stream upstream are removed. STREAM_* and DESKTOP_STREAM_URL names remain for share configuration compatibility. Source: deploy/docker-compose.desktop.yml and cmd/mcp/main.go.
+The desktop overlay exposes only the human console. fwd-auth, the forwarding network/secrets/listener, the owner /stream upstream and the sharing proxy (`desk-stream-auth`, `STREAM_*`, `DESKTOP_STREAM_URL`) are removed. Source: deploy/docker-compose.desktop.yml and cmd/mcp/main.go.
 
 The shipped `default`/`scratch` policies both require the complete desktop image
-and Sysbox. The optional desktop overlay adds the human console and screen
-shares; native Desktop/Browser support does not depend on that overlay.
+and Sysbox. The optional desktop overlay adds the human console; native Desktop/Browser support does not depend on that overlay.

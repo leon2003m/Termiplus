@@ -24,7 +24,7 @@ func TestOpenWorkspacesPayloadHasNoShareKeys(t *testing.T) {
 	}
 }
 
-func TestNoShareToolIsListed(t *testing.T) {
+func TestToolListHasNoSharingTool(t *testing.T) {
 	s := newTestServer()
 	resp := call(t, s, "user-tok", "tools/list", nil)
 	if resp.Error != nil {

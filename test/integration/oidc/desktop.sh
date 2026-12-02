@@ -7,7 +7,7 @@
 #
 # Starts isolated Keycloak, the real console oauth2-proxy and MCP, plus a
 # gateway image fixture. Tests browser sign-in, CSRF, identity binding and that
-# the former screen-share routes are gone. Native interactive Desktop/Browser
+# the former sharing routes are gone. Native interactive Desktop/Browser
 # protocols are covered by the separate image smoke test.
 set -euo pipefail
 
