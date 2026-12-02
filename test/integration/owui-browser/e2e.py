@@ -666,6 +666,16 @@ def desktop_tab(c):
     page, txt, img = chat("alice", run_cmd_script("echo seed > ~/e2e-seed.txt; echo ok"), terminal="Desktop", tools=False)
     if not page.get_by_role("button", name="New tab").count():
         page.get_by_role("button", name="Tabs").first.click()
+    # OWUI 0.13.5 no longer opens the file browser by itself: open it from New tab -> Files.
+    browser = page.locator('[aria-label="File browser"]')
+    if not browser.count():
+        page.get_by_role("button", name="New tab").click()
+        page.wait_for_timeout(600)
+        page.get_by_text("Files", exact=True).last.click()
+        try:
+            browser.first.wait_for(timeout=20000)
+        except Exception:
+            pass
     try:
         page.get_by_text("AGENTS.md").first.wait_for(timeout=20000)
     except Exception:
@@ -676,9 +686,24 @@ def desktop_tab(c):
     page.get_by_role("button", name="New tab").click()
     page.wait_for_timeout(600)
     page.get_by_text("Desktop", exact=True).last.click()
-    canvas = page.locator("canvas").first
+    # The desktop canvas lives in the panel iframe; hidden xterm canvases
+    # from the terminal tab must not match.
+    def desktop_canvas():
+        for fr in page.frames:
+            loc = fr.locator("canvas:not([class*='xterm'])")
+            for i in range(loc.count()):
+                if loc.nth(i).is_visible():
+                    return loc.nth(i)
+        return None
     try:
-        canvas.wait_for(timeout=60000)
+        canvas = None
+        for _ in range(60):
+            canvas = desktop_canvas()
+            if canvas is not None:
+                break
+            page.wait_for_timeout(1000)
+        if canvas is None:
+            raise RuntimeError("no visible non-xterm canvas in page or frames")
         page.wait_for_timeout(8000)
         png = canvas.screenshot()
         import zlib
@@ -790,6 +815,189 @@ def mcp_transport(c):
             kinds[type(e).__name__] = kinds.get(type(e).__name__, 0) + 1
     c.ok("%d sequential resources/read calls (16 KB) through mcp-auth all arrive complete" % n, bad == 0,
          "%d of %d truncated %s; the proxy logs 'ReverseProxy read error during body copy: use of closed network connection'" % (bad, n, kinds))
+
+
+CONSOLE_URL = "https://desk.test/ui/"
+
+
+def default_cid(alice):
+    """Docker id of alice's persistent default container ('' when none)."""
+    pc = [x for x in L.containers_of(alice) if x["policy"] == "default"]
+    return L.sh("docker inspect -f '{{.Id}}' %s" % pc[0]["name"])[1].strip() if pc else ""
+
+
+def console_default_session():
+    """Session id of alice's persistent default workspace as the console lists it."""
+    code, text = console_api("alice", "GET", "sessions")
+    try:
+        rows = as_list(json.loads(text), "sessions")
+    except ValueError:
+        return None
+    return next((x.get("session_id") for x in rows if x.get("workspace") == "default" and x.get("persistent")), None)
+
+
+def console_reload(sid):
+    """Reload the console; returns (page, alice's session card for sid)."""
+    page = console_page("alice")
+    page.goto(CONSOLE_URL)
+    card = page.locator('li.session-card[data-session="%s"]' % sid)
+    card.wait_for(timeout=30000)
+    page.wait_for_timeout(1000)
+    return page, card
+
+
+def console_dialog(page, accept=True):
+    """Answer the console's own dialog (ui/app.js ask(): a Cancel button and a submit button)."""
+    dlg = page.locator("dialog[open]")
+    dlg.wait_for(timeout=10000)
+    dlg.locator("button[type=submit]" if accept else "button:has-text('Cancel')").first.click()
+
+
+def is_home_remove(text, want):
+    return ('"home_remove":%s' % ("true" if want else "false")) in text.replace(" ", "")
+
+
+@check("14_console_actions", "Console Reset/Share/Wipe-home buttons and the panel's console fallback after a failed Restart")
+def console_actions(c):
+    alice = uid("alice")
+    marker = "~/e2e-14-marker.txt"
+    L.mcp("alice", alice, "open_workspaces")  # links alice's sign-in to her Open WebUI id (the console needs it)
+    out = L.run_in(alice, "default", "echo keep-14 > %s && cat %s" % (marker, marker))
+    c.ok("a persistent default workspace is running with a marker file in the home", "keep-14" in out, out[:200])
+    sid = console_default_session()
+    c.ok("the console lists alice's persistent default session", bool(sid), sid)
+    if not sid:
+        return
+    try:
+        # 1. Console Reset (the console's restart: fresh container, home kept)
+        cid0 = default_cid(alice)
+        page, card = console_reload(sid)
+        reset = card.get_by_role("button", name="Reset", exact=True)
+        c.ok("the console offers Reset for the session", reset.count() == 1)
+        reset.click()
+        console_dialog(page)
+        try:
+            page.get_by_text("Reset %s." % sid).wait_for(timeout=120000)
+        except Exception:
+            pass
+        L.shot(page, "14_console_reset")
+        out = L.run_in(alice, "default", "cat %s" % marker)
+        cid1 = default_cid(alice)
+        c.ok("console Reset: new container, home marker survives", bool(cid0) and bool(cid1) and cid1 != cid0 and "keep-14" in out,
+             "%s -> %s; %s" % (cid0[:12], cid1[:12], out[:100]))
+
+        # 2. Console Share desktop: create through the dialog, revoke from the list
+        page, card = console_reload(sid)
+        share = card.get_by_role("button", name=re.compile("^Share"))
+        c.ok("the console offers Share for the desktop session", share.count() == 1)
+        share.click()
+        console_dialog(page)
+        link = page.locator("#share-link input")
+        try:
+            link.wait_for(timeout=30000)
+            url = link.input_value()
+        except Exception:
+            url = ""
+        L.shot(page, "14_console_share")
+        code, text = console_api("alice", "GET", "shares")
+        c.ok("console Share shows a link and the server lists the share", url.startswith("http") and sid in text, "%s %s" % (url[:80], text[:200]))
+        page.locator("#shares").get_by_role("button", name="Revoke").first.click()
+        try:
+            page.get_by_text("Revoked the share link.").wait_for(timeout=20000)
+        except Exception:
+            pass
+        code, text = console_api("alice", "GET", "shares")
+        c.ok("console Revoke removes the share on the server", code == 200 and sid not in text, text[:200])
+
+        # 3. Wipe home: absent by default, offered with ALLOW_HOME_REMOVE=1 (never confirmed here; 03b wipes)
+        code, text = console_api("alice", "GET", "me")
+        page, card = console_reload(sid)
+        c.ok("default: /me says home_remove=false and the console has no Wipe home button",
+             is_home_remove(text, False) and card.get_by_role("button", name="Wipe home").count() == 0, text[:200])
+        code, text = console_api("alice", "POST", "sessions/%s/wipe-home" % sid)
+        c.ok("default: the wipe-home route is not there (404)", code == 404, "%s %s" % (code, text[:200]))
+        L.op("home-remove", "on")
+        try:
+            L.run_in(alice, "default", "echo keep-14 > %s; cat %s" % (marker, marker))
+            sid = console_default_session() or sid
+            code, text = console_api("alice", "GET", "me")
+            page, card = console_reload(sid)
+            wipe = card.get_by_role("button", name="Wipe home")
+            c.ok("opt-in: /me says home_remove=true and the console offers Wipe home", is_home_remove(text, True) and wipe.count() == 1, text[:200])
+            L.shot(page, "14_console_wipe_offered")
+            snaps0 = count_snaps(alice)
+            wipe.click()
+            console_dialog(page, accept=False)
+            page.wait_for_timeout(1500)
+            out = L.run_in(alice, "default", "cat %s" % marker)
+            snaps1 = count_snaps(alice)
+            c.ok("opt-in: cancelling the Wipe home dialog changes nothing (home intact, no snapshot)",
+                 "keep-14" in out and snaps1 == snaps0, "%s snapshots %s -> %s" % (out[:100], snaps0, snaps1))
+        finally:
+            L.op("home-remove", "off")
+        code, text = console_api("alice", "GET", "me")
+        c.ok("the stack is back to the default (home_remove=false)", is_home_remove(text, False), text[:200])
+
+        # 4. Panel: Restart fails in a host that masks the confirmation, and the panel points at the console
+        sid = console_default_session() or sid
+        L.run_in(alice, "default", "echo keep-14 > %s; cat %s" % (marker, marker))
+        cid2 = default_cid(alice)
+        page, txt, _ = chat("alice", "@@call open_workspaces {}")
+        f = panel_frame(page)
+        row = f.locator("div.row").filter(has=f.get_by_text("Desktop", exact=True))
+        # The label changes to "Confirm restart" once armed, so match both states.
+        restart = row.get_by_role("button", name=re.compile(r"^(confirm )?restart$", re.I)).first
+        restart.wait_for(timeout=20000)
+        restart.click()  # arm
+        page.wait_for_timeout(500)
+        armed = restart.inner_text()
+        c.ok("the panel's Restart arms first (label reads Confirm restart)", "confirm" in armed.lower(), armed)
+        restart.click()  # confirm in the panel
+        dlg = host_dialog(page)
+        c.ok("the host asks before the panel's Restart (Tool call dialog naming reset_workspace)", "reset_workspace" in dlg, dlg[-200:])
+        fallback = row.locator(".console-fallback")
+        try:
+            fallback.wait_for(timeout=30000)
+        except Exception:
+            page.wait_for_timeout(15000)  # the action may have succeeded instead; give it time to finish
+        page.wait_for_timeout(2000)
+        L.shot(page, "14_panel_restart")
+        cid3 = default_cid(alice)
+        if fallback.count():
+            c.ok("host masked the confirmation: the panel shows an 'Open console' fallback next to Restart",
+                 "open console" in fallback.inner_text().lower(), f.locator("#status").inner_text())
+            c.ok("nothing was restarted without a confirmation the server accepts", cid3 == cid2, "%s -> %s" % (cid2[:12], cid3[:12]))
+            try:
+                with page.expect_popup(timeout=10000) as pop:
+                    fallback.click()
+                tab = pop.value
+                tab.wait_for_url(re.compile(r"desk\.test|/realms/termiplus"), timeout=20000)
+                c.ok("'Open console' opens the console (desk.test, possibly through the sign-in)", True, tab.url)
+                tab.close()
+            except Exception as e:
+                c.note("the host opened no new tab for 'Open console' (%s); checking the URL the server gives the panel" % str(e)[:100])
+                code, res = L.mcp("alice", alice, "open_workspaces")
+                c.ok("the panel's console_url points at the console", isinstance(res, dict) and res.get("console_url") == CONSOLE_URL, str(res)[:200])
+            # following the link: the person confirms there and the action works
+            code, text = console_api("alice", "POST", "sessions/%s/reset" % sid)
+            out = L.run_in(alice, "default", "cat %s" % marker)
+            cid4 = default_cid(alice)
+            c.ok("the same action in the console works (new container, home kept)",
+                 code == 200 and cid4 != cid2 and "keep-14" in out, "%s %s -> %s %s" % (code, cid2[:12], cid4[:12], out[:80]))
+        else:
+            c.note("Open WebUI did not mask the panel's confirmation: Restart ran in the panel (the host passes _meta now)")
+            out = L.run_in(alice, "default", "cat %s" % marker)
+            c.ok("panel Restart succeeded: new container, home kept", cid3 != cid2 and "keep-14" in out,
+                 "%s -> %s %s %s" % (cid2[:12], cid3[:12], out[:80], f.locator("#status").inner_text()))
+        page.close()
+    finally:
+        L.run_in(alice, "default", "rm -f %s" % marker)
+        try:
+            code, text = console_api("alice", "GET", "shares")
+            for sh in json.loads(text).get("shares", []):
+                console_api("alice", "DELETE", "shares/" + sh.get("share_id", ""))
+        except Exception:
+            pass
 
 
 def main():

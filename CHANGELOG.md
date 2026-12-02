@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format is based on 
   the chat panel, so Restart, Reset (wipe home) and Share screen fail there.
   The panel now shows an "Open console" button next to a failed action. The
   person confirms the action in the console.
+- Browser E2E check `14_console_actions` covers the console's Reset, Share and
+  Wipe home buttons and the panel's "Open console" fallback. Not yet run in a
+  VM.
 
 ### Changed
 
