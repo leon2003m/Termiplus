@@ -9,7 +9,7 @@ Termiplus uses the standard terminal-server connection and optional Workspace
 Tools extension without a core Open WebUI fork. It is not a byte-for-byte
 transparent proxy: the gateway annotates Desktop OpenAPI descriptions and the
 image supplies narrow command/startup wrappers. See the [supported tool inventory
-and maintained adaptations](tool-support.md) for all 23 native tools, eight
+and maintained adaptations](tool-support.md) for all 23 native tools, seven
 optional plugin methods and the precise compatibility boundary.
 
 ## Upgrade to Open WebUI 0.13.5 and Open Terminal 0.18.9
@@ -41,7 +41,6 @@ optional plugin methods and the precise compatibility boundary.
 | Snapshots and home archives | Keep; AI may list/create snapshots, never delete or prune them |
 | Network policy, entitlements, identity groups and departed users | Human administration only; remove these from the model-facing tool surface |
 | Console link | Keep as a link to human administration |
-| View-only expiring desktop shares | Termiplus image-only viewer, refreshed every five seconds; ordinary chat sharing is not equivalent |
 
 Only released features or an explicit upstream implementation/commit establish
 a replacement. A guessed roadmap is not a basis for deleting working behavior.

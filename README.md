@@ -18,13 +18,12 @@ backups and access management. **KasmVNC and our separate interactive desktop
 player and port-forwarding UI have been removed.**
 
 Choose **Desktop** or **Temporary desktop** in Open WebUI; both include the same
-native desktop support. The human management console and expiring view-only
-screen shares remain. See [native integration](docs/native-integration.md) and
+native desktop support. The human management console remains. See [native integration](docs/native-integration.md) and
 [tool validation](docs/native-tool-validation.md).
 
 Termiplus plugs into a normal terminal-server connection without an Open WebUI
-core fork. It supports **23 native model tools**, plus **8 optional Workspaces
-plugin methods** (seven backed by MCP, one console link). The gateway does
+core fork. It supports **23 native model tools**, plus **7 optional Workspaces
+plugin methods** (six backed by MCP, one console link). The gateway does
 annotate Desktop descriptions in `/openapi.json`, and the workspace image has
 desktop/input wrappers. See [supported tools and maintained adaptations](docs/tool-support.md)
 for the exact names, prerequisites and integration boundaries.
@@ -46,7 +45,7 @@ Open WebUI backend ────────────────────�
 | `cmd/sockproxy` | Deny-by-default filter in front of the Docker socket. Only lets the gateway create and manage terminal containers, nothing else |
 | `image/` | Base image: Debian, common dev tools, passwordless sudo, Open Terminal server |
 | `image/desktop/` | Complete default workspace: XFCE, Chromium, Dolphin, office tools, Python/notebooks and Docker inside Sysbox |
-| `cmd/mcp` | Workspace lifecycle/storage tools, human management console and view-only screen shares |
+| `cmd/mcp` | Workspace lifecycle/storage tools and human management console |
 | `deploy/` | Compose file, policies, Docker runtime config, firewall script |
 
 Go standard library only, no third-party modules.
@@ -74,7 +73,7 @@ plus `X-User-Id`.
 | Ports | Terminals stay on the internal `ot-sandbox` network | Without a network setting, container ports are published on the host (`PublishAllPorts`) |
 | Homes | Backup, restore and delete through the admin API | Persistent storage, no backup or restore |
 | Access | Keycloak/OIDC groups and per-workspace entitlements | Access to the terminal connection in Open WebUI |
-| Outside Open WebUI | MCP server, management console, view-only screen shares | None |
+| Outside Open WebUI | MCP server, management console | None |
 | Kubernetes | No | Yes |
 | Setup | Compose files and `deploy/.env` | Configured in the Open WebUI admin UI |
 
@@ -90,7 +89,7 @@ cmd/sockproxy/main.go       socket proxy entrypoint (env config)
 internal/gateway/           routing, lifecycle, idle reaper, WebSocket proxy, e2e tests
 internal/sockproxy/         request filter and body validation, escape-attempt tests
 cmd/mcp/main.go            MCP control plane entrypoint
-internal/mcp/              tools, identity, entitlements, console and screen shares
+internal/mcp/              tools, identity, entitlements and console
 internal/dockerapi/         minimal Docker API client used by the gateway
 internal/naming/            container/volume naming shared by gateway and proxy
 internal/config/            env and *_FILE secret helpers
@@ -239,8 +238,7 @@ and key are unchanged. Open Terminal 0.18 settings in the image:
 Both shipped policies include desktop and browser support. Select the workspace's connection in the chat; human and assistant then use
 the same native display and tools. MCP provisioning does not switch connections.
 
-The human console retains backups, lifecycle, access and expiring image-only
-screen shares. AI tools cannot administer network policy/users/groups or delete,
+The human console retains backups, lifecycle and access. AI tools cannot administer network policy/users/groups or delete,
 restore or prune snapshots. The legacy Kasm player and separate port-forwarding
 service are removed. See [native integration](docs/native-integration.md),
 [deployment](docs/deploy-alpha.md) and [MCP](docs/mcp.md).

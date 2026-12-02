@@ -9,7 +9,7 @@ release. Follow the security guidance in the repository README.
 | Overlay | Adds |
 |---|---|
 | `docker-compose.mcp.yml` | MCP server + `mcp-auth` (oauth2-proxy, bearer tokens from Open WebUI) |
-| `docker-compose.desktop.yml` | `desk-auth` (oauth2-proxy, browser sign-in) for `/ui/` (console); `desk-stream-auth` for `/share/` (image-only screen shares) on a separate origin |
+| `docker-compose.desktop.yml` | `desk-auth` (oauth2-proxy, browser sign-in) for `/ui/` (console) |
 | `docker-compose.keycloak.yml` | Keycloak + Postgres, if you do not already run an OIDC provider |
 
 ## 1. Prepare (once)
@@ -26,7 +26,6 @@ TERMIPLUS_SECRETS_DIR=/opt/docker/termiplus/secrets \
 WEBUI_URL=https://chat.example.com \
 KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 DESKTOP_PUBLIC_URL=https://desk.example.com \
-DESKTOP_STREAM_URL=https://desktops.example.com \
 deploy/setup-alpha.sh
 sudo chown -R 65534:65534 deploy/mcp-data deploy/backups
 ```
@@ -57,13 +56,8 @@ Put your TLS reverse proxy in front of:
 
 - `KEYCLOAK_PUBLIC_URL` → `127.0.0.1:8180`
 - `DESKTOP_PUBLIC_URL` → `127.0.0.1:4181` (console)
-- `DESKTOP_STREAM_URL` → `127.0.0.1:4183` (screen shares; must be
-  a different origin from the console, preferably another host name: whoever
-  runs code in a desktop controls what it serves, and that must never run on
-  the console's origin. The MCP server refuses to start if the two match.)
 
-
-Open WebUI and both oauth2-proxies must reach the issuer
+Open WebUI and the oauth2-proxies must reach the issuer
 (`KEYCLOAK_PUBLIC_URL/realms/termiplus`) under that same URL, because token
 issuers are compared literally.
 
@@ -231,10 +225,9 @@ or `termiplus-admin` (console administration). Workspace entitlements are
 edited in the console. Each user has to use the Open WebUI tool once before the
 console can show their sessions (see `docs/mcp.md`, §8).
 
-Removing a user from a group or disabling them takes effect in the console and
-screen shares within about 5 minutes: `desk-auth` and `desk-stream-auth`
-refresh their session with Keycloak every 5 minutes, and that refresh fails for
-a disabled user. A signed-in session lasts at most 8 hours (realm
+Removing a user from a group or disabling them takes effect in the console
+within about 5 minutes: `desk-auth` refreshes its session with Keycloak every
+5 minutes, and that refresh fails for a disabled user. A signed-in session lasts at most 8 hours (realm
 `ssoSessionMaxLifespan`). The realm file is imported only on Keycloak's first
 start; on an existing deployment set **Realm settings → Sessions → SSO Session
 Max** to 8 hours by hand.
@@ -248,23 +241,19 @@ desktop. The assistant uses the same
 connection's native tools. For ephemeral profiles use a saved chat and let native
 requests create that chat's workspace; MCP-created ephemeral sessions are separate.
 
-The console manages lifecycle, backups, access and screen shares. It no longer
-opens its own interactive desktop or forwards arbitrary app ports. The retained
-`DESKTOP_STREAM_URL` setting now means the **screen-share origin**. Remove old
-forward-service settings and routes when upgrading. See [migration](mcp.md#migration-from-the-alpha-checkpoint).
+The console manages lifecycle, backups and access. It no longer opens its own
+interactive desktop, forwards arbitrary app ports or offers screen sharing.
+Remove the old `DESKTOP_STREAM_URL` and forward-service settings and routes when
+upgrading. See [migration](mcp.md#migration-from-the-alpha-checkpoint).
 
-Screen-share requests have a 15-second deadline and console thumbnails five
-seconds. Workspace fetches have a separate three-second deadline, including
-headers and body, returning 504 on timeout. After normalization, writes have two
-seconds plus one second per 4 MiB
-(at most four seconds), capped by the request/share deadline. Revoking or
-expiring a share interrupts a blocked write. MCP accepts four image responses,
-one per viewer and at most two per owner; gateway accepts eight, at most four
-per user. Only decoding and
-encoding are serialized; slow workspace fetches and cache hits do not hold that
-slot. Excess responses return 429 with `Retry-After: 1`; the share viewer retries
-at its normal five-second interval. Decoder timeout/write-start errors select
-504/503 respectively; an already closed socket may prevent error delivery.
+Console thumbnail requests have a five-second deadline. Workspace fetches have a
+separate three-second deadline, including headers and body, returning 504 on
+timeout. After normalization, writes have two seconds plus one second per 4 MiB
+(at most four seconds), capped by the request deadline. The gateway accepts
+eight image responses, at most four per user. Only decoding and encoding are
+serialized; slow workspace fetches and cache hits do not hold that slot. Excess
+responses return 429 with `Retry-After: 1`. Decoder timeout and write-start
+errors select 504 and 503. An already closed socket may prevent error delivery.
 These bounds also apply behind a proxy.
 
 ## Verification

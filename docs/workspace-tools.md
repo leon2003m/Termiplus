@@ -31,7 +31,7 @@ Termiplus; native UI features do not replace them.
 Regression coverage belongs at protocol and trust boundaries: HTTP and
 WebSocket tenant/context routing, derived-key substitution, browser header auth
 versus desktop first-frame auth, role/entitlement denial, archive limits,
-read-only share transport, expiry and revocation. The native image smoke test
+read-only preview transport. The native image smoke test
 checks the real upstream endpoints; it must not disable Chromium's sandbox to
 make a test pass.
 
