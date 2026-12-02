@@ -9,10 +9,11 @@
 #               first health check fails, so the rollback path is printed too.
 #   --config    shell KEY=value file (default: $LIVE_UPDATE_CONF)
 #
-# Steps: tag the current images :pre-<stamp>, back up config files, check out
+# Steps: tag the current images :pre-<stamp> (a missing image stops the run before
+# anything changes), back up config files, check out
 # <commit> in LIVE_DIR (detached), build images, compose up, firewall
 # --if-needed, health checks. On any failure: retag the pre images, check out
-# the previous commit, compose up, firewall, health checks again.
+# the previous commit, restore BACKUP_FILES from the backup, compose up, firewall, health checks again.
 #
 # Open WebUI itself (the chat service) is not touched. The script prints
 # OWUI_TARGET_VERSION=<ver> (from the test pin in the deployed commit) so the
@@ -111,13 +112,17 @@ step_backup() {
 }
 
 step_tag_pre() {
+  # Fail closed: every image that is rebuilt needs a current image to tag as :pre,
+  # or the rollback could not restore it. Nothing has changed yet at this point.
   local i src
   for i in "${IMAGES[@]}"; do
+    if [ "$i" = dns-forwarder ] && ! dns_changed; then continue; fi
     src="$REGISTRY/termiplus-$i:$TAG"
     if [ "$DRY" = 1 ] || image_exists "$src"; then
       run docker tag "$src" "$REGISTRY/termiplus-$i:pre-$STAMP" || return 1
     else
-      log "image $src not present, not tagged"
+      log "ERROR: image $src is not present, so no :pre image can be made and a rollback is impossible. Nothing was changed. Build or pull that image first."
+      return 1
     fi
   done
 }
@@ -223,6 +228,19 @@ deploy() {
   done
 }
 
+# Copy the files saved by step_backup back to their places (mode and owner kept
+# as far as the user running the script can).
+restore_backup() {
+  local f src rc=0
+  for f in $BACKUP_FILES; do
+    src="$BACKUP_DIR/$STAMP/$(basename "$f")"
+    if [ "$DRY" = 1 ] || [ -e "$src" ]; then
+      run cp -a "$src" "$f" || { log "restore of $f failed"; rc=1; }
+    fi
+  done
+  return "$rc"
+}
+
 rollback() {
   local i pre rc=0
   log "ROLLBACK to ${PREV_COMMIT:-unknown} (images :pre-$STAMP)"
@@ -237,6 +255,7 @@ rollback() {
   else
     log "previous commit unknown, checkout not reverted"; rc=1
   fi
+  restore_backup || rc=1
   step_up || rc=1
   step_firewall || rc=1
   SIMULATE_FAIL=0
