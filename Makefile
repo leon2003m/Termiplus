@@ -77,11 +77,11 @@ test-deploy: ## setup-alpha.sh keeps TERMIPLUS_VERSION (no docker needed)
 	test/deploy/test_setup_alpha.sh
 
 lint: fmt-check vet staticcheck ## Go linters
-	shellcheck deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
+	shellcheck deploy/firewall.sh deploy/live-update.sh deploy/setup-alpha.sh scripts/*.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
 	hadolint Dockerfile image/Dockerfile deploy/dns-forwarder/Dockerfile image/desktop/Dockerfile docs/examples/workspace-derived.Dockerfile
 	actionlint .github/workflows/*.yml .forgejo/workflows/*.yml
 	@# Scripts that hosts and tests run directly must stay executable in git.
-	@for f in deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh .github/scripts/*.sh image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh; do \
+	@for f in deploy/firewall.sh deploy/live-update.sh scripts/*.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh .github/scripts/*.sh image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh; do \
 	  git ls-files -s "$$f" | grep -q '^100755' || { echo "$$f is not executable in git (git update-index --chmod=+x $$f)"; exit 1; }; \
 	done
 	@# The Open Terminal lock must hold the version named in image/Dockerfile.
