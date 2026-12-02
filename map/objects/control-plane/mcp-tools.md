@@ -95,6 +95,7 @@ Source: `internal/mcp/server.go:callTool`, `internal/mcp/server.go:invoke`,
 `integrations/openwebui/termiplus_workspaces.py`,
 `internal/mcp/server_test.go:TestModelCannotInvokeConsoleToolsEvenAsAdmin`,
 `internal/mcp/app_test.go`.
+Destructive home and departed-user tools: `internal/mcp/homes_test.go`, `internal/mcp/departed_test.go`.
 
 See [tool call](../../processes/mcp-tool-call.md).
 
