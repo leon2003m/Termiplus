@@ -25,6 +25,7 @@ button:disabled{opacity:.5;cursor:default}
 .empty,.note{color:var(--muted);font-size:13px;padding:4px 0}
 #status{min-height:1.4em;font-size:13px;margin-top:6px}
 #status.err{color:var(--danger)}
+#status.hint{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -56,7 +57,7 @@ button:disabled{opacity:.5;cursor:default}
     if (m.id != null && pending[m.id] && (("result" in m) || ("error" in m))) {
       var p = pending[m.id]; delete pending[m.id];
       // -32010: the host dropped the confirmation in _meta; the console still works.
-      if (m.error) p.reject(new Error(m.error.code === -32010 ? "This chat app did not pass the confirmation on. Use the management console for this action." : (m.error.message || "request failed")));
+      if (m.error) p.reject(new Error(m.error.code === -32010 ? "The chat cannot confirm this action. Use the management console for this action." : (m.error.message || "request failed")));
       else p.resolve(m.result);
       return;
     }
@@ -78,11 +79,17 @@ button:disabled{opacity:.5;cursor:default}
   }
 
   var statusEl = document.getElementById("status");
-  function status(text, err) { statusEl.textContent = text || ""; statusEl.className = err ? "err" : ""; resize(); }
+  // err: true marks a failure, "hint" a plain pointer (no error colour).
+  function status(text, err) { statusEl.textContent = text || ""; statusEl.className = err === "hint" ? "hint" : err ? "err" : ""; resize(); }
   function resize() { notify("ui/notifications/size-changed", { height: document.documentElement.scrollHeight }); }
 
   function el(tag, text, cls) { var n = document.createElement(tag); if (text != null) n.textContent = String(text); if (cls) n.className = cls; return n; }
   function chip(text) { return el("span", text, "chip"); }
+  function sizeText(n) {
+    if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + " GiB";
+    if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MiB";
+    return Math.max(1, Math.round(n / 1024)) + " KiB";
+  }
   function safeURL(u) { try { var x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : null; } catch (_) { return null; } }
   function linkButton(label, url) {
     var href = safeURL(url); if (!href) return null;
@@ -110,7 +117,8 @@ button:disabled{opacity:.5;cursor:default}
     return p.then(parseResult, function (e) {
       var msg = (e && e.message) || "request failed";
       if (msg.indexOf("management console") >= 0 || msg.indexOf("No answer from the host") === 0) throw e;
-      throw new Error(msg + ". This chat app may not pass the confirmation on. Use the management console for this action.");
+      // The host's own message ("MCP app request failed") means nothing to a user.
+      throw new Error("The chat cannot confirm this action. Use the management console for this action.");
     });
   }
   function isState(r) { return !!r && typeof r === "object" && (Array.isArray(r.sessions) || Array.isArray(r.workspaces)); }
@@ -133,7 +141,8 @@ button:disabled{opacity:.5;cursor:default}
         status(note); return refresh(true);
       })
         .catch(function (e) {
-          status(e.message, true);
+          // "Use the management console" is a pointer, not a failure.
+          status(e.message, e.message.indexOf("management console") >= 0 ? "hint" : true);
           // A confirmed action that failed can be finished in the console,
           // where the person confirms. The confirmation is never sent any
           // other way.
@@ -201,7 +210,7 @@ button:disabled{opacity:.5;cursor:default}
         var cur = linkButton("Download home", x.b.current_home_download_url); if (cur) r.appendChild(cur);
       } else {
         r.appendChild(el("span", x.snap.created ? new Date(x.snap.created).toLocaleString() : x.snap.id, "name"));
-        if (x.snap.size) r.appendChild(chip(Math.max(1, Math.round(x.snap.size / 1048576)) + " MiB"));
+        if (x.snap.size) r.appendChild(chip(sizeText(x.snap.size)));
         var dl = linkButton("Download", x.snap.download_url); if (dl) r.appendChild(dl);
       }
       return r;
