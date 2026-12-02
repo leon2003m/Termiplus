@@ -56,6 +56,30 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- Console and chat panel UI review. A restarted Desktop showed a mostly
+  black preview. The console now shows "Starting…" for the first 25 seconds of
+  a Desktop and loads a fresh image until it is two minutes old. A stopped
+  Desktop has the same box size as a preview.
+- The console shows a clear message after every action (restore, delete,
+  backup, reset, wipe, remove) and after an error. The message stays at the
+  top of the page and is announced by screen readers.
+- Confirmation dialogs have a title for the action ("Restore backup?",
+  "Delete backup?", "Wipe home?"). The confirm button is red when the action
+  overwrites or deletes data. The restore text is shorter.
+- Buttons follow one scheme in the console and the panel: one green or blue
+  main action, neutral buttons for the rest, red only for data loss. "Wipe
+  home" is in its own red box with a short explanation.
+- The panel shows "Open console" once, in the header. The hint for actions
+  that the chat cannot confirm is one sentence. The backup count reads "0 of
+  5 backups". Sessions show their start time, so equal names can be told apart.
+  The panel ends with space above the input bar.
+- Dates read "2026-12-02 21:47" in local time in the console and the panel.
+  The console says "backup" everywhere and no longer uses "snapshot" or "tar
+  archive". It shows each session with its preview next to the details, uses
+  the page width, and works at phone width.
+- The browser E2E takes full-page console screenshots and checks the success
+  messages, the danger style of destructive dialogs, the date format and the
+  single "Open console" button.
 - The Desktop schema annotation found the Action schema by a fixed component
   name. Open Terminal 0.18 defines an Action for the Desktop and one for the
   Browser, so the name changes and models lost the pixel guidance. The gateway

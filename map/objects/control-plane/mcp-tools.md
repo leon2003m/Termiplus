@@ -42,8 +42,8 @@ tool (model + app visible, `structuredContent`) and serves the embedded panel
 `internal/mcp/app/workspaces.html` via `resources/list|read` (authenticated).
 Open WebUI 0.13.5 drops the panel `_meta` and masks the -32010 refusal as
 "MCP app request failed". The confirmed panel actions then fail closed. After
-such a failure the panel shows the error and an "Open console" button
-(`workspaces.html`, `consoleURL` from `console_url`) next to the action. The
+such a failure the panel shows the error and marks its one "Open console"
+button in the header (`workspaces.html`, `consoleURL` from `console_url`). The
 human confirms in the console. Confirmation never goes into the tool arguments.
 The console routes `sessions/<id>/reset` and `sessions/<id>/wipe-home`
 (`internal/mcp/ui.go`) run the tool with `_confirmed`. They pass the same-origin and CSRF check of `ui.api`.
@@ -104,7 +104,11 @@ tests in `internal/mcp/ui_admin_test.go:TestUIAdmin*` and `TestUIDownload*`.
 
 Console modal scroll locking and consistent heading/preview/action card layout
 are in `internal/mcp/ui/app.js:ask` and `loadSessions`; failed desktop previews
-collapse until an image loads, styled by `ui/app.css`.
+keep the size of an image preview. A desktop younger than 25 s shows "Starting…"
+(`refreshPreviews`, `PREVIEW_READY_MS`), because its taskbar is not painted yet.
+Action results show in the sticky `#status` line (`done`, `status`), and
+confirmation titles and danger styling come from `confirmAction` options.
+Both UIs format dates as `YYYY-MM-DD HH:MM` (`fmtDate`). Styles are in `ui/app.css`.
 
 The gateway, directory, home and preview clients have unit tests. The tests check
 method, path escaping, identity headers, body, and that errors hide backend
