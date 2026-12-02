@@ -25,7 +25,7 @@ env:
   # lint and test jobs need no history, so a shallow clone is enough here.
   CLONE_DEPTH: "1"
   # Keep in step with .github/workflows/ci.yml (GO_VERSION, LINT_GO_VERSION).
-  STATICCHECK_VERSION: "2026.2.1"
+  STATICCHECK_VERSION: "2026.2.2"
   # Keep in step with .github/workflows/security.yml.
   GOVULNCHECK_VERSION: "v1.8.0"
 
