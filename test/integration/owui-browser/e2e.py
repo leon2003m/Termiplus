@@ -205,7 +205,11 @@ def run_cmd_script(cmd, wait=120):
 
 
 def term_out(txt):
-    """Command output out of a STUB-DONE answer: the tool result is JSON text."""
+    """Command output out of a STUB-DONE answer.
+
+    The stub shows the output of run_command in a code block (the page text has the
+    output lines, without the backticks); any other result is indented JSON, where
+    line breaks and "<" can still be escaped, so those escapes are undone."""
     d = done_text(txt)
     return d.replace("\\n", "\n").replace("\\u003c", "<")
 
@@ -529,6 +533,114 @@ def snapshots(c):
          code is None and cid1 != cid0 and "snapdata" in out, "%s %s -> %s data=%s" % (code, cid0[:12], cid1[:12], out[:50]))
 
 
+def snapshot_rows(alice, ws="default"):
+    code, sn = L.mcp("alice", alice, "manage_snapshots", {"action": "list", "workspace": ws})
+    return sn.get("snapshots", []) if isinstance(sn, dict) else []
+
+
+@check("08b_backup_restore", "Backup and restore through the UI: panel Back up now, console Restore, Delete, Download")
+def backup_restore(c):
+    alice = uid("alice")
+    marker, newer = "~/backup-demo.txt", "~/backup-demo-newer.txt"
+    L.mcp("alice", alice, "open_workspaces")  # links alice's sign-in to her Open WebUI id (the console needs it)
+    try:
+        freed = clear_snapshots("alice")
+        c.note("freed %d earlier snapshot(s) through the console" % freed)
+        # a. the home before the backup
+        out = L.run_in(alice, "default", "rm -f %s; echo 'version 1' > %s && cat %s" % (newer, marker, marker))
+        c.ok("a marker file with 'version 1' is written in alice's persistent home", "version 1" in out, out[:200])
+        ids0 = {x.get("id") for x in snapshot_rows(alice)}
+        # b. backup through the chat panel
+        page, txt, _ = chat("alice", "@@call open_workspaces {}")
+        f = panel_frame(page)
+        f.get_by_role("button", name=re.compile("Back up now")).click()
+        dlg = host_dialog(page)
+        c.ok("the host asks before the panel's Back up now (Tool call dialog naming manage_snapshots)", "manage_snapshots" in dlg, dlg[-200:])
+        new = []
+        for _ in range(30):
+            page.wait_for_timeout(1000)
+            new = [x for x in snapshot_rows(alice) if x.get("id") not in ids0]
+            if new:
+                break
+        page.wait_for_timeout(3000)  # the panel refreshes its list
+        img = L.shot(page, "08b_panel_backup")
+        c.ok("the panel's Back up now created exactly one snapshot", len(new) == 1, "%s %s" % ([x.get("id") for x in new], img))
+        page.close()
+        if len(new) != 1:
+            return
+        snap = new[0]["id"]
+        # c. change the home after the backup
+        out = L.run_in(alice, "default", "echo 'version 2' > %s; echo 'created after the backup' > %s; cat %s %s" % (marker, newer, marker, newer))
+        c.ok("after the backup the file says 'version 2' and a new file exists", "version 2" in out and "created after" in out, out[:200])
+        # d. restore through the console
+        sid = console_default_session()
+        c.ok("the console lists alice's persistent default session", bool(sid), sid)
+        if not sid:
+            return
+        page, card = console_reload(sid)
+        item = page.locator("#backups li").filter(has=page.locator('a[href*="%s"]' % snap))
+        if not item.count():
+            item = page.locator("#backups li").first
+            c.note("no row with a download link for %s; using the first backup row" % snap)
+        c.ok("the console lists the backup with Restore, Delete and Download", item.get_by_role("button", name="Restore", exact=True).count() == 1
+             and item.get_by_role("button", name="Delete", exact=True).count() == 1 and item.get_by_role("link", name="Download", exact=True).count() == 1,
+             page.locator("#backups").inner_text()[:300])
+        item.scroll_into_view_if_needed()
+        L.shot(page, "08b_console_backups")
+        item.get_by_role("button", name="Restore", exact=True).click()
+        dlg = page.locator("dialog[open]")
+        dlg.wait_for(timeout=10000)
+        dtxt = dlg.inner_text()
+        c.ok("the Restore dialog warns that newer versions are overwritten and later files stay",
+             "overwriting newer versions" in dtxt and "files created since then stay" in dtxt, dtxt[:300])
+        L.shot(page, "08b_console_restore_dialog")
+        console_dialog(page)
+        try:
+            page.get_by_text("Restored.", exact=False).first.wait_for(timeout=180000)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+        status_txt = page.locator("#status").inner_text()
+        L.shot(page, "08b_console_restored")
+        c.ok("the console reports the restore as done", "Restored" in status_txt, status_txt)
+        # e. the home is back to version 1, the workspace starts again
+        out = L.run_in(alice, "default", "cat %s; echo ---; cat %s 2>&1" % (marker, newer))
+        c.ok("after the restore the file says 'version 1' again", out.split("---")[0].strip() == "version 1", out[:200])
+        c.ok("the file created after the backup is still there", "created after the backup" in out.split("---")[-1], out[:200])
+        sid2, ident = default_workspace(alice)
+        c.ok("the workspace comes back up after the restore", bool(sid2) and ident.endswith("true"), "%s %s" % (sid2, ident))
+        # g. download link (before the delete): the archive is not empty
+        code, text = console_api("alice", "GET", "snapshots/default")
+        try:
+            rows = json.loads(text).get("snapshots", [])
+        except ValueError:
+            rows = []
+        row = next((x for x in rows if x.get("id") == snap), None)
+        url = row.get("download_url") if row else None
+        if url:
+            res = page.evaluate("""async (u) => { const r = await fetch(u, {credentials: 'same-origin'});
+                return [r.status, (await r.arrayBuffer()).byteLength]; }""", url)
+            c.ok("the snapshot's Download link answers 200 with a non-empty archive", res[0] == 200 and res[1] > 0, "%s bytes=%s" % (res[0], res[1]))
+        else:
+            c.note("the snapshot row has no download_url (%s); download not checked" % text[:200])
+        # f. delete through the console
+        page, card = console_reload(sid2 or sid)
+        n_before = page.locator("#backups li:has(button)").count()
+        item = page.locator("#backups li").filter(has=page.locator('a[href*="%s"]' % snap))
+        if not item.count():
+            item = page.locator("#backups li:has(button)").first
+        item.get_by_role("button", name="Delete", exact=True).click()
+        console_dialog(page)
+        page.wait_for_timeout(3000)
+        L.shot(page, "08b_console_deleted")
+        left = {x.get("id") for x in snapshot_rows(alice)}
+        c.ok("Delete removes the snapshot: it is gone from the list and the console shows one row less",
+             snap not in left and page.locator("#backups li:has(button)").count() == n_before - 1,
+             "rows %s -> %s, left=%s" % (n_before, page.locator("#backups li:has(button)").count(), sorted(left)))
+    finally:
+        L.run_in(alice, "default", "rm -f %s %s" % (marker, newer))
+
+
 @check("09_console", "Human console at open_console")
 def console(c):
     page, txt, img = chat("alice", "@@call open_console {}", tools=False, extra_tools=["termiplus_workspaces"], shot="09_open_console")
@@ -844,7 +956,7 @@ def console_actions(c):
         reset.click()
         console_dialog(page)
         try:
-            page.get_by_text("Reset %s." % sid).wait_for(timeout=120000)
+            page.get_by_text("Reset Desktop.", exact=True).wait_for(timeout=120000)
         except Exception:
             pass
         L.shot(page, "14_console_reset")

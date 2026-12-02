@@ -109,13 +109,22 @@ async function startWorkspace(ws, button) {
   }
 }
 
+// Workspace labels by workspace name, filled by loadWorkspaces. The console shows
+// these names, never the container name (session_id).
+const workspaceLabels = new Map();
+const workspaceConnections = new Map();
+
+function sessionName(s) {
+  return s.label || workspaceLabels.get(s.workspace) || s.workspace || "Session";
+}
+
 async function removeSession(s, button) {
   const keep = s.persistent ? " Your home volume is kept." : "";
-  if (!await confirmAction("Remove session " + s.session_id + "?" + keep)) return;
+  if (!await confirmAction("Remove " + sessionName(s) + "?" + keep)) return;
   button.disabled = true;
   try {
     await api("sessions/" + encodeURIComponent(s.session_id), { method: "DELETE" });
-    status("Removed " + s.session_id + ".");
+    status("Removed " + sessionName(s) + ".");
     await loadSessions();
   } catch (e) {
     status(e.message, true);
@@ -125,6 +134,10 @@ async function removeSession(s, button) {
 
 async function loadWorkspaces() {
   const list = await api("workspaces");
+  for (const ws of list) {
+    workspaceLabels.set(ws.name, ws.label || ws.name);
+    workspaceConnections.set(ws.name, ws.connection_name || ws.label || ws.name);
+  }
   loadBackups(list).catch((e) => status(e.message, true));
   const ul = $("workspaces");
   ul.replaceChildren();
@@ -155,7 +168,7 @@ async function loadSessions() {
     remove.addEventListener("click", () => removeSession(s, remove));
     const items = [remove];
     const desktop = s.desktop === true;
-    items.push(el("span", { class: "help", text: "Use the " + s.workspace + " connection in Open WebUI. Desktop, browser, files and app previews are available there." }));
+    items.push(el("span", { class: "help", text: "Use the " + (workspaceConnections.get(s.workspace) || sessionName(s)) + " connection in Open WebUI. Desktop, browser, files and app previews are available there." }));
     const reset = el("button", { type: "button", text: "Reset" });
     reset.addEventListener("click", () => resetSession(s, reset));
     items.splice(items.length - 1, 0, reset);
@@ -164,9 +177,9 @@ async function loadSessions() {
       wipe.addEventListener("click", () => wipeHome(s, wipe));
       items.splice(items.length - 1, 0, wipe);
     }
-    const meta = [s.workspace, s.persistent ? "persistent" : "temporary", s.running ? "running" : "stopped"].join(" · ");
+    const meta = [s.persistent ? "persistent home" : "temporary", s.running ? "running" : "stopped"].join(" · ");
     const heading = el("div", { class: "session-heading" }, [
-      el("span", { class: "name", text: s.label || s.session_id }),
+      el("span", { class: "name", text: sessionName(s), title: s.session_id }),
       el("span", { class: "meta", text: meta }),
     ]);
     const card = el("li", { class: "session-card", "data-session": s.session_id }, [
@@ -181,7 +194,7 @@ async function loadSessions() {
 
 function terminalPreview(session) {
   const box = el("div", { class: "terminal-preview" });
-  box.append(el("strong", { text: session.running ? "Terminal running" : "Offline" }));
+  box.append(el("strong", { text: session.running ? "Terminal running" : "Stopped" }));
   const date = (value) => value ? new Date(value).toLocaleString() : "not recorded";
   box.append(el("span", { text: "Running since: " + (session.running ? date(session.started_at) : "—") }));
   box.append(el("span", { text: "Last activity observed by gateway: " + date(session.last_activity) }));
@@ -196,7 +209,7 @@ function terminalPreview(session) {
 // A failed/stopped preview loses its src so an old screen is never shown offline.
 function desktopPreview(session) {
   const box = el("div", { class: "desktop-preview" });
-  const label = el("span", { text: session.running ? "Loading preview…" : "Offline" });
+  const label = el("span", { text: session.running ? "Loading preview…" : "Stopped: no preview" });
   box.append(label);
   if (session.running) {
     const image = el("img", { alt: "Current desktop screen", hidden: "hidden", "data-preview": encodeURIComponent(session.session_id) });
@@ -244,14 +257,14 @@ document.addEventListener("visibilitychange", refreshVisibleSessions);
 
 async function resetSession(s, button) {
   const what = s.persistent
-    ? "Start " + s.session_id + " over from a fresh container? Everything in /home/user is kept; programs installed elsewhere are lost."
-    : "Remove the temporary sandbox " + s.session_id + "? The next use starts a fresh one.";
+    ? "Start " + sessionName(s) + " over from a fresh container? Everything in /home/user is kept; programs installed elsewhere are lost."
+    : "Remove this " + sessionName(s) + "? The next use starts a fresh one.";
   if (!await confirmAction(what)) return;
   button.disabled = true;
-  status("Resetting " + s.session_id + " …");
+  status("Resetting " + sessionName(s) + " …");
   try {
     await api("sessions/" + encodeURIComponent(s.session_id) + "/reset", { method: "POST" });
-    status("Reset " + s.session_id + ".");
+    status("Reset " + sessionName(s) + ".");
     await loadSessions();
   } catch (e) {
     status(e.message, true);
@@ -263,13 +276,13 @@ async function resetSession(s, button) {
 let homeRemoveEnabled = false;
 
 async function wipeHome(s, button) {
-  const what = "Wipe the home of " + s.session_id + "? Everything in /home/user is erased and the workspace starts again on an empty home. A snapshot is taken first, and the wipe is refused if the snapshot fails.";
+  const what = "Wipe the home of " + sessionName(s) + "? Everything in /home/user is erased and the workspace starts again on an empty home. A snapshot is taken first, and the wipe is refused if the snapshot fails.";
   if (!await confirmAction(what)) return;
   button.disabled = true;
-  status("Wiping home of " + s.session_id + " …");
+  status("Wiping the home of " + sessionName(s) + " …");
   try {
     await api("sessions/" + encodeURIComponent(s.session_id) + "/wipe-home", { method: "POST" });
-    status("Wiped the home of " + s.session_id + ". A snapshot was saved first.");
+    status("Wiped the home of " + sessionName(s) + ". A snapshot was saved first.");
     await loadSessions();
   } catch (e) {
     status(e.message, true);
@@ -314,7 +327,7 @@ async function loadBackups(workspaces) {
         take.disabled = false;
       }
     });
-    const head = [el("span", { class: "name", text: "Home of " + ws.name }), take];
+    const head = [el("span", { class: "name", text: "Home of " + (ws.label || ws.name) }), take];
     const now = res.current_home_download_url && safeURL(res.current_home_download_url);
     if (now) head.splice(1, 0, el("a", { class: "button", href: now, text: "Download home" }));
     head.push(el("span", { class: "meta", text: "keeps the newest " + res.keep + " snapshots" }));
@@ -574,13 +587,15 @@ async function main() {
   try {
     const me = await api("me");
     homeRemoveEnabled = me.home_remove === true;
-    $("roles").textContent = me.roles.length ? "groups: " + me.roles.join(", ") : "";
+    $("roles").textContent = me.roles.includes("termiplus-admin") ? "Administrator" : "";
     if (me.roles.includes("termiplus-admin")) await loadAdmin().catch((e) => status(e.message, true));
     if (!me.linked) {
       status("Your sign-in is not linked to an Open WebUI user yet. Use the termiplus tool in Open WebUI once, then reload.", true);
       return;
     }
-    await Promise.all([loadWorkspaces(), loadSessions()]);
+    // Workspaces first: session cards use their labels.
+    await loadWorkspaces().catch((e) => status(e.message, true));
+    await loadSessions();
   } catch (e) {
     status(e.message, true);
   }

@@ -146,11 +146,24 @@ func (s *Server) sessionName(ctx context.Context, p Principal, id string) string
 				if sess.Label != "" {
 					return sess.Label
 				}
-				return sess.Workspace
+				return s.workspaceName(ctx, p, sess.Workspace)
 			}
 		}
 	}
 	return id
+}
+
+// workspaceName is the label of a workspace (as the panel shows it), for
+// notes. Best effort: it falls back to the workspace's own name.
+func (s *Server) workspaceName(ctx context.Context, p Principal, name string) string {
+	if all, err := s.backend.ListWorkspaces(ctx, p); err == nil {
+		for _, w := range all {
+			if w.Name == name && w.Label != "" {
+				return w.Label
+			}
+		}
+	}
+	return name
 }
 
 func (s *Server) overview(ctx context.Context, p Principal) map[string]any {

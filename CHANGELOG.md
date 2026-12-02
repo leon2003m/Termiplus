@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format is based on 
   person confirms the action in the console.
 - Browser E2E check `14_console_actions` covers the console's Reset and
   Wipe home buttons and the panel's "Open console" fallback.
+- Browser E2E check `08b_backup_restore` creates a home backup in the chat
+  panel, then restores, deletes and downloads backups in the console.
 - Forgejo CI runs three more jobs on the primary repository: govulncheck
   (Go vulnerabilities), gitleaks (secret scan of all branches, tags and the full
   history) and trivy (Go dependencies, Dockerfiles, compose files and secrets).
@@ -67,6 +69,12 @@ All notable changes to this project are documented here. The format is based on 
 - An incomplete network policy rollback no longer starts its error with
   `<nil>`.
 - A flaky gateway test (recreate of a removed container) is now deterministic.
+- The chat panel shows backup sizes again, and its notes name a workspace by
+  its label (for example "Backup created for Desktop.") instead of its internal
+  name.
+- The chat panel shows "Use the management console" as a grey hint, not as a
+  red error. The console shows "Stopped" for a stopped terminal and "Stopped:
+  no preview" for a stopped desktop.
 
 ### Notes
 

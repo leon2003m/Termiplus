@@ -231,3 +231,25 @@ func TestWipeHomeIsAppOnlyAndNeedsConfirmation(t *testing.T) {
 		}
 	}
 }
+
+// Panel notes name a workspace by its label, never by its internal name.
+func TestActionNoteUsesWorkspaceLabel(t *testing.T) {
+	auth := NewStaticAuthenticator(map[string]Principal{"tok": {UserID: "alice", Roles: []string{RolePersist}}})
+	b := NewStubDevBackend("https://gw.example")
+	for i := range b.workspaces {
+		if b.workspaces[i].Name == "desk" {
+			b.workspaces[i].Label = "Desktop"
+		}
+	}
+	s := NewServer(auth, b, "test")
+	if err := ConfigureStubServer(s); err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Note string `json:"note"`
+	}
+	result(t, toolCall(t, s, "tok", "manage_snapshots", map[string]any{"action": "create", "workspace": "desk"}), &p)
+	if p.Note != "Backup created for Desktop." {
+		t.Fatalf("note = %q, want the label", p.Note)
+	}
+}

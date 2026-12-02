@@ -348,7 +348,7 @@ func (s *Server) homeTools() []tool {
 				if err != nil || argString(args, "action") != "create" {
 					return out, err
 				}
-				return s.panelResult(ctx, p, "Backup created for "+argString(args, "workspace")+".", out)
+				return s.panelResult(ctx, p, "Backup created for "+s.workspaceName(ctx, p, argString(args, "workspace"))+".", out)
 			},
 		},
 	}

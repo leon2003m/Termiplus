@@ -109,11 +109,16 @@ do_up() {
   # Test-only: every workspace open; the entitlement scenarios narrow it.
   printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
   chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
-  # Same workspaces as the live deploy/policies.json: screenshots show only what is live.
+  # Same workspaces, labels and descriptions as the live deploy/policies.json (only the
+  # runtime and the limits differ for the VM): screenshots show only what is live.
   cat >"$WORK/deploy/policies.json" <<JSON
 {
-  "default": { "label": "Desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true },
-  "scratch": { "label": "Temporary desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
+  "default": { "label": "Desktop",
+               "description": "Your Linux workspace with desktop, browser, files and terminal. Files in your home folder are kept between sessions.",
+               "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true },
+  "scratch": { "label": "Temporary desktop",
+               "description": "A fresh desktop workspace for one chat. Everything is deleted after 15 minutes without use.",
+               "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
                "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true }
 }
 JSON

@@ -7,9 +7,19 @@ script, one directive per line:
 
     @@call <tool name> <json arguments>
 
+The script may sit inside a fenced code block (three backticks). The tests send
+it that way: Open WebUI then shows the prompt as a code block and does not read
+"$...$" in a shell command as math. Backticks and backslashes around a
+directive are ignored.
+
 Step N of the script is issued as a tool call once N tool results followed the
 user message; after the last step the stub answers with a text that starts with
-STUB-DONE and quotes the final tool result, so a test can wait for it. A user
+STUB-DONE, names itself as a test stub and shows the final tool result (the
+command output of run_command in a code block, other JSON as indented JSON in
+a code block, only the markdown links of a text that has links, other text as
+written; after open_workspaces only one line, because the MCP App panel shows
+the result), so a test can wait for it.
+A user
 message without directives gets "STUB-REPLY". Tool names are resolved against
 the tools the request offers (exact, then a suffix match, so Open WebUI's
 prefixing does not matter). If the model was never offered the tool, the stub
@@ -29,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG = os.environ.get("STUB_LOG", "/logs/stub.jsonl")
 MODEL = "stub"
 CALL = re.compile(r"^\s*@@call\s+(\S+)\s*(\{.*\})?\s*$")
+MDLINK = re.compile(r"\[[^\]\n]+\]\(https?://[^)\s]+\)")
 _lock = threading.Lock()
 _counter = [0]
 
@@ -94,7 +105,7 @@ def decide(req):
         return ("text", "{}")
     calls = []
     for line in prompt.splitlines():
-        m = CALL.match(line)
+        m = CALL.match(line.strip().strip("`\\").strip())
         if m:
             calls.append((m.group(1), m.group(2) or "{}"))
     # Open WebUI 0.13.5+ appends hidden tool results of its own (the skill list,
@@ -117,10 +128,76 @@ def decide(req):
         name, args = calls[step]
         real = resolve(name, tool_names(req))
         if real is None:
-            return ("text", "STUB-NOTOOL %s offered=%s" % (name, ",".join(tool_names(req))))
+            return ("text", "STUB-NOTOOL Test stub: the model was not offered the tool %s.\n\nOffered tools:\n\n%s"
+                    % (name, fence("\n".join(tool_names(req)) or "(none)")))
         return ("tool", real, args)
     last = text_of(tools[-1].get("content")) if tools else ""
-    return ("text", "STUB-DONE " + last[-1500:].replace("\n", " "))
+    return ("text", answer(calls[-1][0], last))
+
+
+def fence(text):
+    """A fenced code block that the text cannot close early."""
+    ticks = "```"
+    while ticks in text:
+        ticks += "`"
+    return "%s\n%s\n%s" % (ticks, text.rstrip("\n"), ticks)
+
+
+def parse_result(raw):
+    """The tool result as a value: JSON (also JSON inside a JSON string), else the text."""
+    value = raw
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        try:
+            value = json.loads(value)
+        except ValueError:
+            break
+    return value
+
+
+def command_output(value):
+    """(output text, exit code) of a run_command result, or None for any other result."""
+    if not isinstance(value, dict) or not isinstance(value.get("output"), list):
+        return None
+    parts = value["output"]
+    if not all(isinstance(p, dict) and "data" in p for p in parts):
+        return None
+    code = next((value[k] for k in ("exit_code", "exitCode", "returncode") if k in value), None)
+    return "".join(str(p["data"]) for p in parts), code
+
+
+def answer(tool, raw):
+    """The final answer: marker, a line that names the stub, then the result."""
+    limit = 3000
+    value = parse_result(raw)
+    cmd = command_output(value)
+    if cmd is not None:
+        out, code = cmd
+        head = "STUB-DONE Test stub: tool result of %s" % tool
+        if len(out) > limit:
+            out = out[:limit] + "\n... (cut)"
+        return "%s\n\nCommand output:\n\n%s\n\nExit code: %s" % (head, fence(out or "(no output)"), "unknown" if code is None else code)
+    head = "STUB-DONE Test stub: tool result of %s" % tool
+    if tool.endswith("open_workspaces"):
+        # An MCP App tool: the panel above the answer shows the result, as with a
+        # real model. The raw JSON would only repeat it.
+        return "%s. The panel above shows it." % head
+    if isinstance(value, (dict, list)):
+        body = json.dumps(value, indent=2, ensure_ascii=False)
+        if len(body) > limit:
+            body = body[:limit] + "\n... (cut)"
+        return "%s\n\n%s" % (head, fence(body))
+    # Plain text or markdown (for example the console link): show it as written,
+    # so that links render as links.
+    body = str(value)
+    links = MDLINK.findall(body)
+    if links:
+        # A real model passes a link on and drops the instruction around it.
+        return "%s\n\n%s" % (head, "\n\n".join(links))
+    if len(body) > limit:
+        body = body[:limit] + "\n... (cut)"
+    return "%s\n\n%s" % (head, body)
 
 
 def chunk(delta, finish=None):
