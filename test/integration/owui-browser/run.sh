@@ -132,7 +132,7 @@ services:
   sockproxy:
     environment:
       ALLOWED_RUNTIMES: "$RUNTIME"
-  mcp-auth:
+  mcp-oidc:
     environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
   desk-auth:

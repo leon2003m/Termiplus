@@ -120,7 +120,7 @@ services:
   sockproxy:
     environment:
       ALLOWED_RUNTIMES: "$RUNTIME"
-  mcp-auth:
+  mcp-oidc:
     environment: { SSL_CERT_FILE: /etc/a2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/a2e/root.crt:ro"]
   desk-auth:
@@ -201,7 +201,7 @@ WATCH_PID=$!
 # V30 (VALIDATION.md): the control-plane services and their sign-in proxies are
 # hardened like gateway/sockproxy in run.sh. None of them may hold the socket.
 log "service hardening (mcp and the sign-in proxies)"
-for svc in mcp mcp-auth desk-auth; do
+for svc in mcp mcp-auth mcp-oidc desk-auth; do
   id="$(compose ps -q "$svc")"
   [ -n "$id" ] || { fail "$svc is not running"; continue; }
   user="$(docker inspect -f '{{.Config.User}}' "$id")"
@@ -246,7 +246,7 @@ if d.get("error"): print("ERROR", d["error"]["code"])
 else: print(d.get("result", {}).get("content", [{}])[0].get("text", ""))'
 }
 
-log "Open WebUI plugin path (mcp-auth with a real token)"
+log "Open WebUI plugin path (mcp-auth front and mcp-oidc with a real token)"
 TA="$(token alice)"
 TB="$(token bob)"
 out="$(mcp "$TA" owui-alice list_workspaces '{}')"

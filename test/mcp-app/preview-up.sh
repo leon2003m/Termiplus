@@ -146,7 +146,7 @@ services:
     volumes: !override [ "mcp-data:/data" ]
   keycloak:
     volumes: !override [ "kc-import:/opt/keycloak/data/import:ro" ]
-  mcp-auth:
+  mcp-oidc:
     read_only: false
     # Session and reset starts take longer than oauth2-proxy's 30 s default
     # under nested runc.

@@ -172,7 +172,7 @@ CAP_ADD = {
     "dns-forwarder": ["NET_BIND_SERVICE"],
     "keycloak-db": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
 }
-INTERNAL = ["ot-control", "ot-mcp", "ot-mcp-auth", "ot-mcp-ui",
+INTERNAL = ["ot-control", "ot-mcp", "ot-mcp-auth", "ot-mcp-front", "ot-mcp-ui",
             "ot-mcp-kc", "kc-db", "ot-offline"]
 # the only places a tag may replace or drop what the base file sets
 TAGS = {("docker-compose.separate-vm.yml", "networks: !override"),
@@ -212,7 +212,7 @@ def failed_checks(svc, only_present=False):
 class ComposeHardening(unittest.TestCase):
     def test_parser_sees_every_file(self):
         self.assertGreaterEqual(len(FILES), 10)
-        for name in ("sockproxy", "gateway", "mcp", "mcp-auth", "desk-auth",
+        for name in ("sockproxy", "gateway", "mcp", "mcp-auth", "mcp-oidc", "desk-auth",
                      "dns-forwarder", "keycloak", "keycloak-db"):
             self.assertIn(name, OWN)
         # the anchor merge must reach the services that use it

@@ -924,8 +924,8 @@ def mcp_transport(c):
                 fails.append("#%d %s: %s" % (i, type(e).__name__, e))
     logs = ""
     if bad:
-        # What the proxy and the MCP server really logged during the loop.
-        logs = L.sh("for s in mcp-auth mcp; do docker logs -t --since %s %s-$s-1 2>&1 | grep -i -E 'error|closed|broken|reset|EOF|panic|timeout' | tail -8 | sed \"s/^/$s: /\"; done" % (since, L.PROJECT))[1].strip()
+        # What the front, the proxy and the MCP server really logged during the loop.
+        logs = L.sh("for s in mcp-auth mcp-oidc mcp; do docker logs -t --since %s %s-$s-1 2>&1 | grep -i -E 'error|closed|broken|reset|EOF|panic|timeout' | tail -8 | sed \"s/^/$s: /\"; done" % (since, L.PROJECT))[1].strip()
     c.ok("%d sequential resources/read calls (16 KB) through mcp-auth all arrive complete" % n, bad == 0,
          "%d of %d truncated %s; %s; logs: %s" % (bad, n, kinds, "; ".join(fails), logs or "(none)"))
 
