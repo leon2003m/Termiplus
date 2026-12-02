@@ -135,7 +135,7 @@ internal/netpolicy/         admin network policy: validation, persistence, confi
 
 ## Release images
 
-The current stable release is **1.1.2** on `main`. It is a bugfix release for Open WebUI 0.13.3 and Open Terminal 0.17.8. See [the changelog](CHANGELOG.md#112---2026-11-16) and the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
+The current stable release is **1.2.0** on `main`. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9, adds the workspace panel in the chat and removes screen sharing. See [the changelog](CHANGELOG.md#120---2026-12-02) and the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
 
 To use the published images, set these values in `deploy/.env`:
 
