@@ -666,6 +666,16 @@ def desktop_tab(c):
     page, txt, img = chat("alice", run_cmd_script("echo seed > ~/e2e-seed.txt; echo ok"), terminal="Desktop", tools=False)
     if not page.get_by_role("button", name="New tab").count():
         page.get_by_role("button", name="Tabs").first.click()
+    # OWUI 0.13.5 no longer opens the file browser by itself: open it from New tab -> Files.
+    browser = page.locator('[aria-label="File browser"]')
+    if not browser.count():
+        page.get_by_role("button", name="New tab").click()
+        page.wait_for_timeout(600)
+        page.get_by_text("Files", exact=True).last.click()
+        try:
+            browser.first.wait_for(timeout=20000)
+        except Exception:
+            pass
     try:
         page.get_by_text("AGENTS.md").first.wait_for(timeout=20000)
     except Exception:
@@ -920,9 +930,14 @@ def console_actions(c):
         page, txt, _ = chat("alice", "@@call open_workspaces {}")
         f = panel_frame(page)
         row = f.locator("div.row").filter(has=f.get_by_text("Desktop", exact=True))
-        restart = row.get_by_role("button", name=re.compile(r"^restart$", re.I)).first
+        # The label changes to "Confirm restart" once armed, so match both states.
+        restart = row.get_by_role("button", name=re.compile(r"^(confirm )?restart$", re.I)).first
         restart.wait_for(timeout=20000)
-        restart.click(); restart.click()  # arm, then confirm in the panel
+        restart.click()  # arm
+        page.wait_for_timeout(500)
+        armed = restart.inner_text()
+        c.ok("the panel's Restart arms first (label reads Confirm restart)", "confirm" in armed.lower(), armed)
+        restart.click()  # confirm in the panel
         dlg = host_dialog(page)
         c.ok("the host asks before the panel's Restart (Tool call dialog naming reset_workspace)", "reset_workspace" in dlg, dlg[-200:])
         fallback = row.locator(".console-fallback")
