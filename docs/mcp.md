@@ -8,7 +8,7 @@ Browser automation and local app previews. See [native integration](native-integ
 The MCP server has no Docker socket. Its `GatewayBackend` calls the gateway's
 `/control/v1/` API with a separate control key and the authenticated user's Open
 WebUI id. The gateway alone provisions containers through the restricted socket
-proxy. Neither model arguments nor share tokens choose another user's container.
+proxy. Model arguments never choose another user's container.
 
 ## Model tools
 
@@ -19,13 +19,12 @@ proxy. Neither model arguments nor share tokens choose another user's container.
 | `destroy_session` | Remove the caller's container with confirmation; keep a persistent home |
 | `reset_workspace` | Recreate a persistent container while keeping `/home/user`, or remove a temporary sandbox; confirmation required |
 | `manage_snapshots` | **List/create only.** At capacity creation fails; it cannot delete/prune/restore an older backup |
-| `share_desktop` | List, create or revoke the caller's expiring view-only screen links; creation needs confirmation |
 | `open_workspaces` | Read-only overview that opens the workspace panel in MCP Apps hosts (see below) |
 
 The Open WebUI plugin also offers `open_console`, which returns a human console
 link. It does not run an administrative operation.
 The [complete supported tool inventory](tool-support.md) distinguishes these
-seven plugin MCP tools, the `open_workspaces` panel entry and one plugin-only link from the 23 native Open Terminal tools.
+six plugin MCP tools, the `open_workspaces` panel entry and one plugin-only link from the 23 native Open Terminal tools.
 
 **Network policy, entitlements, users, groups, audit queries and departed-user
 management are not model tools.** The MCP transport rejects direct calls even
@@ -60,14 +59,14 @@ administration and snapshot restrictions above.
 Hosts that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps)
 (`io.modelcontextprotocol/ui`, Open WebUI 0.13+) get one model-visible entry
 tool, `open_workspaces`. It is read-only and returns the caller's entitled
-workspaces, sessions, home backups (list) and active screen links, rendered as
+workspaces, sessions and home backups (list), rendered as
 an inline panel from the `ui://termiplus/workspaces` resource. The panel is a
 single embedded HTML file with no remote scripts, styles, frames or network
 access (empty CSP domain lists); it renders data as text only and opens backup
 downloads only as `http(s)` links through the host.
 
 The panel's buttons call the existing tools (`reset_workspace`,
-`destroy_session`, `manage_snapshots` create, `share_desktop`) through the host.
+`destroy_session`, `manage_snapshots` create) through the host.
 Those tools are listed with `_meta.ui.visibility: ["app"]`, so an MCP Apps host
 hides them from the model. The panel never calls `request_session`; opening it
 starts nothing. Destructive buttons need a second click in the panel, which
@@ -140,25 +139,12 @@ reset removes it only after confirmation. Snapshots and departed-user archives
 live under gateway `BACKUP_DIR`, not in MCP data. `make check` covers lifecycle,
 archives, ownership, role checks and the human/model boundary.
 
-The human console supports session lifecycle, home downloads, snapshots and
-screen-share management. Admins manage entitlements and network policy there.
+The human console supports session lifecycle, home downloads and snapshots.
+Admins manage entitlements and network policy there.
 User/group membership is managed in the identity provider's console; internal
 directory support remains for the departure watcher and role checks.
 
-## Expiring view-only screen shares
-
-Open WebUI has no verified replacement for Termiplus' owner-issued, expiring,
-revocable screen links. Termiplus retains those links using authenticated native
-`/desktop/screenshot` images, **refreshed every five seconds**. This replaces the
-old interactive VNC share transport: no input, clipboard, audio, arbitrary
-container HTML or WebSocket is exposed to recipients. This is periodic viewing,
-not full-motion screen streaming.
-
-Recipients sign in on the separate share origin; links can be limited to a named
-OIDC subject. Tokens are random and stored hashed. Expiry/revocation cancels
-in-flight reads. The gateway checks the owner, desktop policy and running state
-without starting a stopped container. Images have byte/dimension limits and are
-re-encoded; the viewer serves its own restrictive HTML/CSP only.
+## Console thumbnails
 
 Console thumbnails use the same native display, normalized to at most 320 pixels,
 with the existing 30-second cache. They do not capture a parallel legacy display.
@@ -168,25 +154,11 @@ with the existing 30-second cache. They do not capture a parallel legacy display
 Use the overlays and secret files in [deployment](deploy-alpha.md). The MCP
 process accepts `GATEWAY_URL`, `CONTROL_API_KEY[_FILE]`, `MCP_AUTH=proxy`,
 `MCP_OWUI_PLUGIN_KEY[_FILE]`, `MCP_IDENTITY_FILE`, `MCP_ENTITLEMENTS_FILE`,
-`MCP_AUDIT_FILE`, `UI_LISTEN_ADDR`, `CONSOLE_PUBLIC_URL`, `STREAM_LISTEN_ADDR`
-and `STREAM_PUBLIC_URL`. The last two names are retained for configuration
-compatibility but now serve **only `/share/`**. The console and share origin
-must differ. The console listener answers only connections from the address of
-`UI_TRUSTED_PEER` (default `desk-auth`), the share listener only from
-`STREAM_TRUSTED_PEER` (default `desk-stream-auth`); every other peer gets 401,
-because only the own sign-in proxy may set the identity headers these listeners
-trust. The optional `docker-compose.mcp-netpolicy.yml` grants the human
+`MCP_AUDIT_FILE`, `UI_LISTEN_ADDR` and `CONSOLE_PUBLIC_URL`. The console
+listener answers only connections from the address of `UI_TRUSTED_PEER`
+(default `desk-auth`). Every other peer gets 401, because only the sign-in
+proxy may set the identity headers this listener trusts. The optional `docker-compose.mcp-netpolicy.yml` grants the human
 console its network-policy backend; it does not expose a model tool.
-
-**Screen-sharing kill-switch.** `MCP_SHARES=off` (case-insensitive; default and
-any other value: enabled) removes all desktop screen sharing from the MCP
-process. `share_desktop` is not registered (tools/list omits it, a call is an
-unknown tool), no `ShareStore` is opened, the `/ui/api/shares` console routes
-return 404, the panel hides "Share screen", and the `STREAM_LISTEN_ADDR` handler
-and listener are never constructed (a set `STREAM_LISTEN_ADDR` is ignored with a
-warning). A latent bug in share code is then unreachable. For a binary without
-the `/share` handler, build with `go build -tags noshare ./cmd/mcp`; sharing is
-then permanently off.
 
 **Factory reset opt-in.** `wipe_home` (and the panel's "Reset (wipe home)")
 deletes the home volume, which the socket proxy allows only with
@@ -239,8 +211,9 @@ port proxy, `fwd-auth`, port-link UI and AI admin tools. Remove old
 `FWD_LISTEN_ADDR`, `FORWARD_PUBLIC_URL` and `FORWARD_OIDC_CLIENT_ID` settings.
 Existing forward OIDC clients/secrets can be retired manually; setup never
 deletes deployed credentials. Old `/stream/`, `/control/v1/stream/` and
-`/control/v1/forward/` links return 404. Existing screen-share links keep their
-stored token/expiry semantics and use the new image-only viewer.
+`/control/v1/forward/` links return 404. Screen sharing is removed. Delete the old
+`DESKTOP_STREAM_URL` and `STREAM_*` settings, the old sharing settings and the
+`desk-stream-auth` service. Old `/share/` links return 404.
 
 Native Chromium uses its sandbox. The migration adds no Docker capability,
 mount, host port, runtime exception or firewall allowance. If a runtime cannot

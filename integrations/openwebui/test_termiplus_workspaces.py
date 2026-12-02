@@ -262,20 +262,10 @@ class HomeTools(unittest.TestCase):
             self.assertIn("console", out)
         self.assertEqual(rec.calls, [])
 
-    def test_share_create_asks_first_list_does_not(self):
-        rec = Recorder(False)
-        out = asyncio.run(self.tools().share_desktop("create", "ot-u-x", __oauth_token__=TOKEN, __event_call__=rec))
-        self.assertEqual(len(rec.calls), 1)
-        self.assertIn("cancelled", out)
-        rec = Recorder(True)
-        out = asyncio.run(self.tools().share_desktop("list", __oauth_token__=TOKEN, __event_call__=rec))
-        self.assertEqual(rec.calls, [])
-        self.assertIn("shares", out)
+    def test_share_tool_is_gone(self):
+        self.assertFalse(hasattr(self.tools(), "share_desktop"))
 
     def test_result_links(self):
-        share = json.dumps({"share_id": "abc", "url": "https://desk.example/share/" + "a" * 64 + "/"})
-        out = plugin._with_result_links("share_desktop", share)
-        self.assertIn("[Shared desktop (view only)](https://desk.example/share/", out)
         snaps = json.dumps({"current_home_download_url": "https://desk.example/ui/api/workspaces/default/home/archive",
                             "snapshots": [{"id": "20261016T221500Z", "download_url": "https://desk.example/x"},
                                           {"id": "bad", "download_url": "javascript:alert(1)"}]})

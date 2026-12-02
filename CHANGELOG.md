@@ -8,10 +8,10 @@ All notable changes to this project are documented here. The format is based on 
 
 - The console has a "Wipe home" button for persistent sessions (only when the
   deployment allows home removal). Open WebUI 0.13.5 drops the confirmation of
-  the chat panel, so Restart, Reset (wipe home) and Share screen fail there.
+  the chat panel, so Restart and Reset (wipe home) fail there.
   The panel now shows an "Open console" button next to a failed action. The
   person confirms the action in the console.
-- Browser E2E check `14_console_actions` covers the console's Reset, Share and
+- Browser E2E check `14_console_actions` covers the console's Reset and
   Wipe home buttons and the panel's "Open console" fallback. Not yet run in a
   VM.
 
@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format is based on 
   `OPEN_TERMINAL_ENABLE_AGENTS` and `OPEN_TERMINAL_AGENTS` to allow some. The
   image also sets `OPEN_TERMINAL_MAX_SESSIONS=16`, the former default, because
   Open Terminal 0.18 has no session limit by default.
+
+### Removed
+
+- Removed: screen sharing (view-only share links and the screenshot stream). The
+  code is archived on branch `archive/screen-share`.
 
 ### Fixed
 

@@ -38,8 +38,7 @@ func newConfirmFixture(t *testing.T) (*Server, *pruneRecorder) {
 }
 
 type confirmState struct {
-	Sessions []Session        `json:"sessions"`
-	Shares   []map[string]any `json:"shares"`
+	Sessions []Session `json:"sessions"`
 }
 
 func panelState(t *testing.T, s *Server, tok string) confirmState {
@@ -82,9 +81,6 @@ func TestForgedConfirmedArgumentIsIgnored(t *testing.T) {
 		"wipe_home":       {"session_id": desk.ID},
 		"request_session": {"workspace": "desk", "persistent": true},
 	}
-	if sharingCompiled {
-		forged["share_desktop"] = map[string]any{"action": "create", "session_id": desk.ID}
-	}
 	before := panelState(t, s, "persist-tok")
 	for name, args := range forged {
 		for _, flag := range []any{true, "true", 1} {
@@ -96,7 +92,7 @@ func TestForgedConfirmedArgumentIsIgnored(t *testing.T) {
 		}
 	}
 	after := panelState(t, s, "persist-tok")
-	if len(after.Sessions) != len(before.Sessions) || len(after.Shares) != 0 {
+	if len(after.Sessions) != len(before.Sessions) {
 		t.Fatalf("forged confirmation changed state: before %+v after %+v", before, after)
 	}
 	var snaps struct {

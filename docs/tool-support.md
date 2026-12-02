@@ -91,9 +91,9 @@ programs are available through native UI/API features or `run_command`; they
 are **not additional tool names** in this 23-tool inventory. See the
 [behavioral contract and parameter coverage](native-tool-validation.md).
 
-## Optional Termiplus Workspaces plugin: 8
+## Optional Termiplus Workspaces plugin: 7
 
-These are our own model-visible extension methods. Seven call the same-named
+These are our own model-visible extension methods. Six call the same-named
 MCP tools; `open_console` only returns a link and has no MCP counterpart.
 They supplement the selected native connection and do not attach or switch it.
 
@@ -105,13 +105,12 @@ They supplement the selected native connection and do not attach or switch it.
 | `destroy_session` | Remove the caller's container with confirmation; keep a persistent home |
 | `reset_workspace` | Recreate a persistent container while retaining `/home/user`; remove a temporary sandbox; confirmation required |
 | `manage_snapshots` | `list`, `create` only; no implicit pruning, restore or delete |
-| `share_desktop` | `create`, `list`, `revoke`; expiring image-only view links, creation requires confirmation |
 | `open_console` | Return the human console link; execute no administration |
 
 A native MCP Apps connection instead shows the model only the read-only
-`open_workspaces` panel entry; the seven management tools are app-only there
+`open_workspaces` panel entry; the six management tools are app-only there
 (see [Workspace panel](mcp.md#workspace-panel-mcp-app)). MCP discovery and
-direct calls enforce the eight-tool allowlist even for admin accounts. Network policy, entitlements, user/group administration, audit queries,
+direct calls enforce the seven-tool allowlist even for admin accounts. Network policy, entitlements, user/group administration, audit queries,
 departed-user actions and snapshot restore/delete/pruning are outside the model
 surface. Human console/provider administration has its own authentication and
 permission checks. See [MCP contract](mcp.md) and
@@ -128,12 +127,12 @@ permission checks. See [MCP contract](mcp.md) and
 | Desktop defaults and applications | Chromium only, Dolphin, Kate, LibreOffice, XFCE Terminal, btop; wallpaper, Qt/GTK theme and dock; hide logout/switch-user/lock and unsupported menu entries. Retain valid personal settings, override inherited session/mail shortcuts, preserve malformed settings as `.invalid-*` before recovery. | [defaults.py](../image/desktop/defaults.py), [theme.py](../image/desktop/theme.py), [desktop startup](../image/desktop/files/usr/local/bin/startxfce4), [launcher compatibility](../image/desktop/files/usr/local/bin/thunar) |
 | Chromium startup recovery | Release stale singleton links only for native-managed profiles whose lease can be acquired. | [prepare.py](../image/desktop/prepare.py) |
 | Workspace runtime and packages | Sysbox desktop policies, private inner Docker with Compose/Buildx, developer/document tools, scientific Python and notebooks in a user venv separate from the API venv; Tini process reaping, PTY controlling-terminal and resolver startup helpers. | [image comparison](open-terminal-image-review.md), [base image](../image/Dockerfile), [desktop image](../image/desktop/Dockerfile), [bash helper](../image/bash-ctty) |
-| Lifecycle, storage and sharing | Homes, snapshots/archives, entitlements and human administration; optional Workspaces/MCP extension and expiring image-only shares. | [MCP](mcp.md), [plugin](../integrations/openwebui/termiplus_workspaces.py) |
+| Lifecycle and storage | Homes, snapshots/archives, entitlements and human administration; optional Workspaces/MCP extension. | [MCP](mcp.md), [plugin](../integrations/openwebui/termiplus_workspaces.py) |
 
 KasmVNC, our separate interactive desktop player, custom port-link tool
 `open_port` and its forwarding service were removed. Human/AI interaction uses
-the same native Desktop/Browser connection. View-only Termiplus shares remain
-an additional service, not a replacement for that native UI.
+the same native Desktop/Browser connection. Termiplus no longer offers
+view-only desktop sharing.
 
 ## Verification and upgrade boundary
 

@@ -28,7 +28,6 @@ NODE_IMAGE="node:22-alpine"
 EDGE_PORT=8443
 SSO="https://sso.test:$EDGE_PORT"
 DESK="https://desk.test:$EDGE_PORT"
-STREAM="https://stream.test:$EDGE_PORT"
 CHAT="https://chat.test:$EDGE_PORT"
 PANEL_HOST="panel.test"
 LAN_IP="${PREVIEW_LAN_IP:-192.168.178.190}"
@@ -93,7 +92,7 @@ for s in proxy_token gateway_api_key key_secret; do
   [ -s "$WORK/deploy/secrets/$s" ] || openssl rand -hex 32 | tr -d '\n' >"$WORK/deploy/secrets/$s"
 done
 chmod 0644 "$WORK"/deploy/secrets/*
-WEBUI_URL="$CHAT" KEYCLOAK_PUBLIC_URL="$SSO" DESKTOP_PUBLIC_URL="$DESK" DESKTOP_STREAM_URL="$STREAM" \
+WEBUI_URL="$CHAT" KEYCLOAK_PUBLIC_URL="$SSO" DESKTOP_PUBLIC_URL="$DESK" \
   "$WORK/deploy/setup-alpha.sh" >/dev/null
 DOCKER_GID="$(docker run --rm -v /var/run/docker.sock:/s alpine:3.20 stat -c %g /s)"
 cat >>"$WORK/deploy/.env" <<ENV
@@ -157,10 +156,6 @@ services:
     read_only: false
     environment: { SSL_CERT_FILE: /etc/edge/root.crt }
     volumes: [ "edge-ca:/etc/edge:ro" ]
-  desk-stream-auth:
-    read_only: false
-    environment: { SSL_CERT_FILE: /etc/edge/root.crt }
-    volumes: [ "edge-ca:/etc/edge:ro" ]
 networks:
   # No firewall.sh here, which is what re-permits gateway->terminal traffic on
   # the otherwise ICC-disabled sandbox bridge. Preview only.
@@ -177,7 +172,7 @@ volumes:
 secrets:
 YAML
   for s in proxy_token gateway_api_key key_secret control_api_key mcp_oidc_client_secret mcp_oidc_cookie_secret \
-    mcp_owui_plugin_key desk_oidc_client_secret desk_oidc_cookie_secret dstream_oidc_cookie_secret keycloak_db_password; do
+    mcp_owui_plugin_key desk_oidc_client_secret desk_oidc_cookie_secret keycloak_db_password; do
     secret_decl "$s"
   done
 } >"$WORK/deploy/preview.override.yml"
@@ -203,10 +198,6 @@ desk.test:$EDGE_PORT {
   tls internal
   reverse_proxy desk-auth:4180
 }
-stream.test:$EDGE_PORT {
-  tls internal
-  reverse_proxy desk-stream-auth:4180
-}
 $PANEL_HOST:$EDGE_PORT {
   tls internal
   reverse_proxy tp-preview-harness:8080
@@ -214,7 +205,7 @@ $PANEL_HOST:$EDGE_PORT {
 CADDY
 docker rm -f tp-preview-edge >/dev/null 2>&1 || true
 docker create --name tp-preview-edge --restart unless-stopped --network owui \
-  --network-alias sso.test --network-alias desk.test --network-alias stream.test --network-alias "$PANEL_HOST" \
+  --network-alias sso.test --network-alias desk.test --network-alias "$PANEL_HOST" \
   -p "0.0.0.0:$EDGE_PORT:$EDGE_PORT" -v termiplus-preview-edge-data:/data "$CADDY_IMAGE" >/dev/null
 docker cp "$WORK/Caddyfile" tp-preview-edge:/etc/caddy/Caddyfile
 docker start tp-preview-edge >/dev/null
@@ -312,7 +303,7 @@ cat <<EOF
 preview is up (nested daemon $DOCKER_HOST, project $PROJECT)
 
   panel URL   https://$PANEL_HOST:$EDGE_PORT/?k=$(cat "$WORK/panel-key")
-  hosts file  $LAN_IP sso.test desk.test stream.test $PANEL_HOST
+  hosts file  $LAN_IP sso.test desk.test $PANEL_HOST
   CA to trust $here/preview-ca.crt
   users       alice / alice-pw-a2e (persist), bob / bob-pw-a2e, root / root-pw-a2e (admin)
   console     $DESK/ui/

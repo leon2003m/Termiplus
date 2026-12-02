@@ -214,7 +214,7 @@ below. Where each scenario lives:
 | `validate.sh` (root, disposable VM) | V17, V18, V21-V26, V28, V29, V31, V32, and the `dns-forwarder` part of V30 |
 | `run.sh` | V19, V20, and the `gateway` / `sockproxy` part of V30 |
 | `checks.py` (from `run.sh`) | V27 |
-| `oidc/desktop.sh` | OIDC-02, OIDC-03, OIDC-04, OIDC-05 |
+| `oidc/desktop.sh` | OIDC-02, OIDC-03, OIDC-04 |
 | `alpha-e2e.sh` | the `mcp` / sign-in proxy part of V30 |
 
 Run `validate.sh` as above, with `QUOTA=1` added to also run V29 (it needs
@@ -351,14 +351,14 @@ Per service: non-root user, read-only rootfs, `CapDrop=[ALL]`,
 `no-new-privileges`, `CapAdd` empty (except the forwarder), only `sockproxy`
 mounts the Docker socket, only `127.0.0.1` port bindings. `gateway` and
 `sockproxy` are checked in `run.sh`'s hardening loop, `dns-forwarder` in
-`validate.sh`, and `mcp`, `mcp-auth`, `desk-auth` and `desk-stream-auth` in
+`validate.sh`, and `mcp`, `mcp-auth` and `desk-auth` in
 `alpha-e2e.sh` (no Docker socket for any of them).
 
 ### V31 - MCP fails closed at startup
 With `refuses`, start the MCP image with: `MCP_AUTH=proxy` and no plugin key; a
 31-character plugin key; `MCP_DEV_TOKEN` in proxy mode; proxy mode without
 `MCP_ENTITLEMENTS_FILE`; `UI_LISTEN_ADDR` with `MCP_AUTH=dev`;
-`STREAM_PUBLIC_URL` equal to `CONSOLE_PUBLIC_URL`; `MCP_AUTH=other`.
+`MCP_AUTH=other`.
 **PASS:** each exits non-zero with its message.
 
 ### V32 - DNS rebinding and private PTR through the forwarder
@@ -370,24 +370,21 @@ admin policy so only DNS decides. From A: `getent hosts rebind.test`,
 **PASS:** the first and third give no answer, the second and fourth resolve
 (dnsmasq `--stop-dns-rebind` and `--bogus-priv`).
 
-### OIDC-02 - Forged role and identity headers through the cookie proxies (`oidc/desktop.sh`)
+### OIDC-02 - Forged role and identity headers through the cookie proxy (`oidc/desktop.sh`)
 bob (no groups, valid cookie) on the console proxy sends the admin route a
 forged `X-Forwarded-Groups: termiplus-admin`, two such lines, and alice's
-`X-Forwarded-Email` / `X-Forwarded-Preferred-Username`; on the share proxy a
-share limited to alice with `X-Forwarded-User: <alice sub>`. Both proxies are
-also pointed at `echo.py`.
-**PASS:** 403 on the admin route and on the limited share; upstream
-`X-Forwarded-User` equals bob's Keycloak `sub` and no client-supplied copy of
-the groups, email or username survives. The limited share needs Keycloak user
-management in the MCP server, which the fixture does not configure; that check
-is reported as SKIP when the share cannot be created.
+`X-Forwarded-Email` / `X-Forwarded-Preferred-Username`. The proxy is also
+pointed at `echo.py`.
+**PASS:** 403 on the admin route; upstream `X-Forwarded-User` equals bob's
+Keycloak `sub` and no client-supplied copy of the groups, email or username
+survives.
 
-### OIDC-03 - Console and share listeners reachable only through their proxy
-`mcp` ports 8090, 8091 and 8093 (by alias and by IP) with forged
+### OIDC-03 - Console listener reachable only through its proxy
+`mcp` ports 8090 and 8091 (by alias and by IP) with forged
 `X-Forwarded-User` / `X-Forwarded-Groups` from a container on the proxies'
 front network and from a separate workspace network: must not connect. From
-the proxies' internal network and the gateway's network against 8091/8093:
-must get 401 or 403, because each listener answers only its own sign-in
+the proxy's internal network and the gateway's network against 8091:
+must get 401 or 403, because the listener answers only its own sign-in
 proxy (PR #54). The custom-role probes in OIDC-04 therefore run from one
 container named as that MCP server's trusted peer.
 
@@ -403,11 +400,6 @@ comma case is only meaningful at the IdP boundary (dave's group above).
 **PASS:** 403 for each. The realm mapper uses `full.path=false`, so the
 subgroup and comma cases may be red: that would be a real finding about group
 claim handling, not a test fault.
-
-### OIDC-05 - Share tokens in proxy logs
-After a share view, `docker logs desk-stream-auth | grep -c <token>` and the
-proxy's arguments.
-**PASS:** 0 matches and `--request-logging=false` is set (PR #65).
 
 ---
 
@@ -437,7 +429,6 @@ work. If ebtables negation syntax differs on the host's ebtables build
 | V27 (`checks.py`) | not yet run | not yet run |
 | OIDC-02, OIDC-04 (`oidc/desktop.sh`) | not yet run | not yet run |
 | OIDC-03 (`oidc/desktop.sh`) | not yet run | not yet run (same) |
-| OIDC-05 (`oidc/desktop.sh`) | not yet run | not yet run (same) |
 
 
 ### 2026-11-05, isolated source-identity regression

@@ -34,7 +34,7 @@ func appResource() map[string]any {
 	return map[string]any{
 		"uri":         appResourceURI,
 		"name":        "termiplus workspaces",
-		"description": "Manage your termiplus sessions, home backups and screen-share links.",
+		"description": "Manage your termiplus sessions, and home backups.",
 		"mimeType":    appMIMEType,
 	}
 }
@@ -54,10 +54,10 @@ func appResourceContents() map[string]any {
 // appOnly lists the management tools the panel drives. They are also the
 // existing plugin's tools, so they keep working over tools/call; only their
 // tools/list metadata changes. Like modelTool this is an upper bound; a tool
-// missing from s.tools (share_desktop with sharing disabled) is never listed.
+// missing from s.tools is never listed.
 func appOnly(name string) bool {
 	switch name {
-	case "list_workspaces", "list_sessions", "request_session", "destroy_session", "reset_workspace", "wipe_home", "manage_snapshots", "share_desktop":
+	case "list_workspaces", "list_sessions", "request_session", "destroy_session", "reset_workspace", "wipe_home", "manage_snapshots":
 		return true
 	}
 	return false
@@ -101,7 +101,7 @@ func (s *Server) handleResources(r *http.Request, method string, raw json.RawMes
 func (s *Server) appTool() tool {
 	return tool{
 		name:        appToolName,
-		description: "Open the termiplus workspace manager: your workspaces, sessions, home backups and screen-share links in one panel. Read-only; changes are made by the user in the panel.",
+		description: "Open the termiplus workspace manager: your workspaces, sessions and home backups in one panel. Read-only; changes are made by the user in the panel.",
 		inputSchema: `{"type":"object","properties":{},"additionalProperties":false}`,
 		readOnly:    true,
 		gate:        func(Principal, map[string]any) (bool, error) { return false, nil },
@@ -154,7 +154,7 @@ func (s *Server) sessionName(ctx context.Context, p Principal, id string) string
 }
 
 func (s *Server) overview(ctx context.Context, p Principal) map[string]any {
-	out := map[string]any{"workspaces": []Workspace{}, "sessions": []Session{}, "backups": map[string]any{}, "shares": []any{}, "sharing": !s.noSharing, "home_remove": s.homeRemove}
+	out := map[string]any{"workspaces": []Workspace{}, "sessions": []Session{}, "backups": map[string]any{}, "home_remove": s.homeRemove}
 	// The sandboxed panel cannot know the console address; only the server does.
 	if s.uiBase != "" {
 		out["console_url"] = s.uiBase + "/ui/"
@@ -201,9 +201,6 @@ func (s *Server) overview(ctx context.Context, p Principal) map[string]any {
 			backups[ws] = res
 		}
 		out["backups"] = backups
-	}
-	if s.shares != nil && s.desktopBase != "" {
-		out["shares"] = s.shares.List(p.UserID)
 	}
 	if len(errs) > 0 {
 		out["errors"] = errs

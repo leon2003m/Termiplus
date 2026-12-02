@@ -40,37 +40,4 @@ func TestToolErrorsHideInternalAddresses(t *testing.T) {
 		t.Fatalf("list_sessions against a closed gateway should fail, got %q", text)
 	}
 	assertNoInternalAddress(t, "list_sessions", text, gw)
-
-	if !sharingCompiled {
-		return
-	}
-	kc := closedAddr(t)
-	dir, err := NewKeycloakDirectory("http://"+kc, "termiplus", "c", "s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s2 := NewServer(auth, NewStubDevBackend("https://gw.example"), "test")
-	if err := ConfigureStubServer(s2); err != nil {
-		t.Fatal(err)
-	}
-	s2.WithDirectory(dir, "")
-	var state struct {
-		Sessions []Session `json:"sessions"`
-	}
-	result(t, toolCall(t, s2, "tok", appToolName, nil), &state)
-	desk := ""
-	for _, x := range state.Sessions {
-		if x.Desktop {
-			desk = x.ID
-		}
-	}
-	if desk == "" {
-		t.Fatal("stub should seed a desktop session")
-	}
-	text, isErr = toolText(t, confirmedToolCall(t, s2, "tok", "share_desktop",
-		map[string]any{"action": "create", "session_id": desk, "for_user": "bob"}))
-	if !isErr {
-		t.Fatalf("share with a closed directory should fail, got %q", text)
-	}
-	assertNoInternalAddress(t, "share_desktop", text, kc)
 }

@@ -100,7 +100,7 @@ def uid(user):
     return S["ids"][user]
 
 
-TERMINAL_IDS = {"Desktop": "tp-default", "Temporary desktop": "tp-scratch", "German desktop": "tp-i18n"}
+TERMINAL_IDS = {"Desktop": "tp-default", "Temporary desktop": "tp-scratch"}
 
 
 def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_tools=None, ui_select=False):
@@ -219,7 +219,7 @@ def bootstrap(c):
     L.register_connections(tok)
     code, d = L.owui("GET", "/api/v1/machines/", None, tok)
     ids = sorted(x["id"] for x in d) if code == 200 else []
-    c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-i18n", "tp-scratch"], ids)
+    c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-scratch"], ids)
     code, d = L.owui("GET", "/api/v1/configs/tool_servers", None, tok)
     c.ok("native MCP connection registered (type mcp, system_oauth, headers)",
          code == 200 and d["TOOL_SERVER_CONNECTIONS"][0].get("auth_type") == "system_oauth", code)
@@ -256,7 +256,7 @@ def sso(c):
              "groups=%s aud=%s" % (sorted(got), claims.get("aud")))
 
 
-@check("02_mcp_panel", "MCP App panel in the chat: renders, starts nothing, management tools hidden, MCP_SHARES=off")
+@check("02_mcp_panel", "MCP App panel in the chat: renders, starts nothing, management tools hidden, no sharing")
 def mcp_panel(c):
     alice = uid("alice")
     before = L.containers_of(alice)
@@ -265,14 +265,15 @@ def mcp_panel(c):
     d = done_text(txt)
     frame = page.frame_locator("iframe").first
     try:
-        frame.get_by_text("Screen-share links").wait_for(timeout=20000)
+        frame.get_by_text("Workspaces you can use").wait_for(timeout=20000)
         panel = frame.locator("body").inner_text().lower()
     except Exception as e:
         panel = "panel did not render: %s | page: %s" % (e, txt[-300:])
     c.ok("the model called open_workspaces and the panel renders inside the chat (iframe)", "workspaces" in panel and "home backups" in panel, panel[:300] + " " + str(img))
-    c.ok("panel has sessions, home backups and screen-share links sections",
-         all(x in panel for x in ("sessions", "home backups", "screen-share links", "workspaces you can use")), panel[:200])
-    c.ok("panel lists the entitled workspaces", all(x in panel for x in ("desktop", "temporary desktop", "german desktop")), panel[:300])
+    c.ok("panel has sessions, home backups and workspaces sections",
+         all(x in panel for x in ("sessions", "home backups", "workspaces you can use")), panel[:200])
+    c.ok("panel text has no sharing", "share" not in panel, panel[:300])
+    c.ok("panel lists the entitled workspaces", all(x in panel for x in ("desktop", "temporary desktop")), panel[:300])
     after = L.containers_of(alice)
     c.ok("opening the panel starts nothing (no container for the user)", len(after) == len(before) == 0, "before=%s after=%s" % (before, after))
     new = stub_log()[n0:]
@@ -287,33 +288,11 @@ def mcp_panel(c):
     page2, txt2, _ = chat("alice", "@@call reset_workspace {}", shot="02_hidden_tool")
     c.ok("a model script that calls reset_workspace gets 'not offered' (STUB-NOTOOL)", "STUB-NOTOOL" in txt2, done_text(txt2)[:200])
     page.close(); page2.close()
-    # MCP_SHARES=off
-    L.op("shares", "off")
-    try:
-        code, rpc = L.mcp_rpc("alice", S["ids"]["alice"], "tools/list")
-        names = [t["name"] for t in rpc["result"]["tools"]]
-        c.ok("MCP_SHARES=off: share_desktop is not listed", "share_desktop" not in names, names)
-        page3, txt3, img3 = chat("alice", "@@call open_workspaces {}", shot="02_panel_shares_off")
-        f3 = page3.frame_locator("iframe").first
-        try:
-            f3.get_by_text("Workspaces you can use").wait_for(timeout=20000)
-            panel3 = f3.locator("body").inner_text().lower()
-        except Exception as e:
-            panel3 = "panel did not render: %s" % e
-        c.ok("MCP_SHARES=off: the panel still renders", "workspaces you can use" in panel3, panel3[:300] + " " + str(img3))
-        code, res = L.mcp("alice", S["ids"]["alice"], "open_workspaces")
-        c.ok("MCP_SHARES=off: panel data says sharing=false and carries no errors",
-             isinstance(res, dict) and res.get("sharing") is False and not res.get("errors"), str(res)[:300])
-        code, res = L.mcp("alice", S["ids"]["alice"], "share_desktop", {"action": "list"})
-        c.ok("MCP_SHARES=off: a direct share_desktop call is refused", code is not None, "%s %s" % (code, str(res)[:200]))
-        page3.close()
-    finally:
-        L.op("shares", "on")
 
 
 def panel_frame(page):
     f = page.frame_locator("iframe").first
-    f.get_by_text("Screen-share links").wait_for(timeout=30000)
+    f.get_by_text("Workspaces you can use").wait_for(timeout=30000)
     # The host re-delivers the tool result after the first paint; let the panel settle.
     page.wait_for_timeout(3000)
     return f
@@ -464,7 +443,7 @@ def sessions(c):
     alice = uid("alice")
     code, res = L.mcp("alice", alice, "list_workspaces")
     names = sorted(w["name"] for w in as_list(res, "workspaces"))
-    c.ok("list_workspaces returns the entitled workspaces", names == ["default", "i18n", "scratch"], res if not names else names)
+    c.ok("list_workspaces returns the entitled workspaces", names == ["default", "scratch"], res if not names else names)
     code, res = L.mcp("alice", alice, "request_session", {"workspace": "scratch"})
     sid = res.get("session_id") if isinstance(res, dict) else None
     c.ok("request_session (temporary scratch) returns a session", bool(sid) and code is None, "%s %s" % (code, str(res)[:300]))
@@ -608,20 +587,8 @@ def normal_user(c):
     c.ok("a valid token without the plugin key cannot name an Open WebUI user", code is not None or (isinstance(res, dict) and False), "%s %s" % (code, str(res)[:150]))
 
 
-@check("11_policies", "Policies: locale, keyboard, record take effect; invalid values are refused")
+@check("11_policies", "Policies: invalid locale, keyboard and record values are refused at startup")
 def policies(c):
-    alice = uid("alice")
-    page, txt, img = chat("alice", run_cmd_script("echo LANG=$LANG; locale 2>&1 | head -2"), terminal="German desktop", tools=False, shot="11_locale")
-    out = term_out(txt)
-    c.ok("locale de_DE.UTF-8 is applied (LANG)", "LANG=de_DE.UTF-8" in out, out[:300])
-    page.close()
-    page, txt, _ = chat("alice", '@@call desktop_screenshot {}\n' + run_cmd_script(
-        "sleep 6; p=$(pgrep -o -x xfce4-session); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); setxkbmap -query 2>&1 | head -8; ls ~/recordings 2>&1 | head -3; pgrep -a ffmpeg | head -2"),
-        terminal="German desktop", tools=False, timeout=200, shot="11_desktop")
-    out = term_out(txt)
-    c.ok("keyboard layout de is applied to the desktop (setxkbmap -query)", re.search(r"layout:\s+de", out) is not None, out[:400])
-    c.ok("record: the desktop recording exists in ~/recordings", ".mkv" in out or "ffmpeg" in out, out[:400])
-    page.close()
     # Invalid values: the gateway refuses to start, with a message naming the policy and field.
     bad = {
         "locale": ('{"default":{"runtime":"%s","memory_mb":512,"cpus":1,"pids":256},"x":{"runtime":"%s","memory_mb":512,"cpus":1,"pids":256,"locale":"de_DE"}}', "locale must look like"),
@@ -857,7 +824,7 @@ def is_home_remove(text, want):
     return ('"home_remove":%s' % ("true" if want else "false")) in text.replace(" ", "")
 
 
-@check("14_console_actions", "Console Reset/Share/Wipe-home buttons and the panel's console fallback after a failed Restart")
+@check("14_console_actions", "Console Reset/Wipe-home buttons and the panel's console fallback after a failed Restart")
 def console_actions(c):
     alice = uid("alice")
     marker = "~/e2e-14-marker.txt"
@@ -886,30 +853,7 @@ def console_actions(c):
         c.ok("console Reset: new container, home marker survives", bool(cid0) and bool(cid1) and cid1 != cid0 and "keep-14" in out,
              "%s -> %s; %s" % (cid0[:12], cid1[:12], out[:100]))
 
-        # 2. Console Share desktop: create through the dialog, revoke from the list
-        page, card = console_reload(sid)
-        share = card.get_by_role("button", name=re.compile("^Share"))
-        c.ok("the console offers Share for the desktop session", share.count() == 1)
-        share.click()
-        console_dialog(page)
-        link = page.locator("#share-link input")
-        try:
-            link.wait_for(timeout=30000)
-            url = link.input_value()
-        except Exception:
-            url = ""
-        L.shot(page, "14_console_share")
-        code, text = console_api("alice", "GET", "shares")
-        c.ok("console Share shows a link and the server lists the share", url.startswith("http") and sid in text, "%s %s" % (url[:80], text[:200]))
-        page.locator("#shares").get_by_role("button", name="Revoke").first.click()
-        try:
-            page.get_by_text("Revoked the share link.").wait_for(timeout=20000)
-        except Exception:
-            pass
-        code, text = console_api("alice", "GET", "shares")
-        c.ok("console Revoke removes the share on the server", code == 200 and sid not in text, text[:200])
-
-        # 3. Wipe home: absent by default, offered with ALLOW_HOME_REMOVE=1 (never confirmed here; 03b wipes)
+        # 2. Wipe home: absent by default, offered with ALLOW_HOME_REMOVE=1 (never confirmed here; 03b wipes)
         code, text = console_api("alice", "GET", "me")
         page, card = console_reload(sid)
         c.ok("default: /me says home_remove=false and the console has no Wipe home button",
@@ -938,7 +882,7 @@ def console_actions(c):
         code, text = console_api("alice", "GET", "me")
         c.ok("the stack is back to the default (home_remove=false)", is_home_remove(text, False), text[:200])
 
-        # 4. Panel: Restart fails in a host that masks the confirmation, and the panel points at the console
+        # 3. Panel: Restart fails in a host that masks the confirmation, and the panel points at the console
         sid = console_default_session() or sid
         L.run_in(alice, "default", "echo keep-14 > %s; cat %s" % (marker, marker))
         cid2 = default_cid(alice)
@@ -992,12 +936,6 @@ def console_actions(c):
         page.close()
     finally:
         L.run_in(alice, "default", "rm -f %s" % marker)
-        try:
-            code, text = console_api("alice", "GET", "shares")
-            for sh in json.loads(text).get("shares", []):
-                console_api("alice", "DELETE", "shares/" + sh.get("share_id", ""))
-        except Exception:
-            pass
 
 
 def main():

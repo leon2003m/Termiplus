@@ -164,11 +164,6 @@ async function loadSessions() {
       wipe.addEventListener("click", () => wipeHome(s, wipe));
       items.splice(items.length - 1, 0, wipe);
     }
-    if (desktop && sharesEnabled) {
-      const share = el("button", { type: "button", text: "Share (view only)" });
-      share.addEventListener("click", () => shareDesktop(s, share));
-      items.splice(items.length - 1, 0, share);
-    }
     const meta = [s.workspace, s.persistent ? "persistent" : "temporary", s.running ? "running" : "stopped"].join(" · ");
     const heading = el("div", { class: "session-heading" }, [
       el("span", { class: "name", text: s.label || s.session_id }),
@@ -281,127 +276,6 @@ async function wipeHome(s, button) {
   } finally {
     button.disabled = false;
   }
-}
-
-// --- shared desktops ------------------------------------------------------
-
-let sharesEnabled = false;
-
-async function shareDesktop(s, button) {
-  const duration = el("select", { id: "share-duration" }, [
-    ...[[15, "15 minutes"], [60, "1 hour"], [480, "8 hours"], [1440, "24 hours"], ["custom", "Custom"]].map(
-      ([value, text]) => el("option", { value, text })),
-  ]);
-  duration.value = "60";
-  const custom = el("input", { id: "share-custom", type: "number", min: "5", max: "1440", value: "60" });
-  const customLabel = el("label", { for: "share-custom", text: "Custom duration (minutes)", hidden: "hidden" });
-  customLabel.append(custom);
-  custom.disabled = true;
-  duration.addEventListener("change", () => { customLabel.hidden = duration.value !== "custom"; custom.disabled = customLabel.hidden; });
-  const audience = el("select", { id: "share-audience" }, [
-    el("option", { value: "anyone", text: "Anyone signed in with the link" }),
-    el("option", { value: "person", text: "One person" }),
-  ]);
-  const query = el("input", { id: "share-person", type: "search", autocomplete: "off", maxlength: "255", placeholder: "Exact user name" });
-  const find = el("button", { type: "button", text: "Find person" });
-  const results = el("div", { class: "person-results", role: "status" });
-  const picker = el("div", { hidden: "hidden" }, [el("label", { for: "share-person", text: "Find a person by user name" }), query, find, results]);
-  let selected = "";
-  query.addEventListener("input", () => { selected = ""; results.replaceChildren(); });
-  audience.addEventListener("change", () => { picker.hidden = audience.value !== "person"; });
-  find.addEventListener("click", async () => {
-    selected = "";
-    const searched = query.value.trim();
-    find.disabled = true;
-    results.textContent = "Searching…";
-    try {
-      const response = await api("desktops/" + encodeURIComponent(s.session_id) + "/people?q=" + encodeURIComponent(searched));
-      if (query.value.trim() !== searched) return;
-      results.replaceChildren();
-      if (!response.people.length) results.textContent = "No matching person.";
-      for (const person of response.people) {
-        const choose = el("button", { type: "button", text: person.username, "aria-pressed": "false" });
-        choose.addEventListener("click", () => {
-          selected = person.username;
-          choose.setAttribute("aria-pressed", "true");
-          choose.textContent = person.username + " — selected";
-        });
-        results.append(choose);
-      }
-    } catch (e) { results.textContent = e.message; }
-    finally { find.disabled = false; }
-  });
-  const choice = await ask("Share desktop", [
-    el("p", { text: "Viewers see a screen image updated every five seconds. Keyboard, mouse, clipboard and audio are not shared." }),
-    el("label", { for: "share-duration", text: "Expires after" }), duration, customLabel,
-    el("label", { for: "share-audience", text: "Who can watch" }), audience, picker,
-  ], "Create link", () => {
-    const minutes = Number(duration.value === "custom" ? custom.value : duration.value);
-    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440) throw new Error("Choose 5–1440 minutes.");
-    if (audience.value === "person" && !selected) throw new Error("Find and select a person first.");
-    return { minutes, for_user: audience.value === "person" ? selected : "" };
-  });
-  if (!choice) return;
-  button.disabled = true;
-  try {
-    const res = await api("shares", { method: "POST", body: JSON.stringify({ session_id: s.session_id, minutes: choice.minutes, for_user: choice.for_user }) });
-    const link = safeURL(res.url);
-    $("share-link").replaceChildren(
-      el("span", { text: "Share link (" + res.who + ", until " + new Date(res.expires).toLocaleString() + "): " }),
-      el("input", { class: "secret", type: "text", readonly: "readonly", value: link || "", "aria-label": "Share link" }),
-    );
-    const copy = el("button", { type: "button", text: "Copy link" });
-    copy.addEventListener("click", async () => {
-      const input = $("share-link").querySelector("input");
-      try { await navigator.clipboard.writeText(input.value); copy.textContent = "Copied"; }
-      catch (e) { input.focus(); input.select(); status("Select and copy the link from the field."); }
-    });
-    $("share-link").append(copy);
-    $("share-link").hidden = false;
-    status("Shared " + s.session_id + ". Copy the link below.");
-    await loadShares();
-  } catch (e) {
-    status(e.message, true);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function loadShares() {
-  let res;
-  try {
-    res = await api("shares");
-  } catch (e) {
-    sharesEnabled = false;
-    $("shares-section").hidden = true;
-    return;
-  }
-  sharesEnabled = true;
-  const ul = $("shares");
-  ul.replaceChildren();
-  if (res.shares.length === 0) ul.append(el("li", { class: "meta", text: "No active share links." }));
-  for (const sh of res.shares) {
-    const revoke = el("button", { class: "danger", type: "button", text: "Revoke" });
-    revoke.addEventListener("click", async () => {
-      revoke.disabled = true;
-      try {
-        await api("shares/" + encodeURIComponent(sh.share_id), { method: "DELETE" });
-        status("Revoked the share link.");
-        $("share-link").hidden = true;
-        await loadShares();
-      } catch (e) {
-        status(e.message, true);
-        revoke.disabled = false;
-      }
-    });
-    const who = sh.for_user ? "only " + sh.for_user : "anyone signed in with the link";
-    ul.append(el("li", {}, [
-      el("span", { class: "name", text: sh.session_id }),
-      revoke,
-      el("span", { class: "meta", text: who + " · until " + new Date(sh.expires).toLocaleString() }),
-    ]));
-  }
-  $("shares-section").hidden = false;
 }
 
 // --- backups (snapshots and downloads of homes) ------------------------------
@@ -706,7 +580,6 @@ async function main() {
       status("Your sign-in is not linked to an Open WebUI user yet. Use the termiplus tool in Open WebUI once, then reload.", true);
       return;
     }
-    await loadShares();
     await Promise.all([loadWorkspaces(), loadSessions()]);
   } catch (e) {
     status(e.message, true);

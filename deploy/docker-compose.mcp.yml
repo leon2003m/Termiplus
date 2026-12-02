@@ -102,10 +102,6 @@ services:
       MCP_OWUI_PLUGIN_KEY_FILE: /run/secrets/mcp_owui_plugin_key
       MCP_IDENTITY_FILE: /data/identities.json
       MCP_AUDIT_FILE: /data/audit.log
-      MCP_SHARES_FILE: /data/shares.json
-      # Screen-share kill-switch: set MCP_SHARES=off in .env to fully disable
-      # desktop sharing (no tool, listener, store or console route is wired up).
-      MCP_SHARES: ${MCP_SHARES:-}
       # Factory reset (wipe_home): same opt-in as the sockproxy and the gateway
       # (docker-compose.yml). Off by default; the panel then hides the action.
       ALLOW_HOME_REMOVE: ${ALLOW_HOME_REMOVE:-}

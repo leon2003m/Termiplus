@@ -88,7 +88,7 @@ func TestDesktopPreview(t *testing.T) {
 // A workspace controls both response headers and body timing. Neither wait may
 // reserve the gateway-wide decoder or make its owner's other requests exclusive.
 func TestSlowWorkspaceDoesNotBlockOtherPreviews(t *testing.T) {
-	for _, route := range []string{"screen", "preview"} {
+	for _, route := range []string{"preview"} {
 		for _, phase := range []string{"headers", "body"} {
 			t.Run(route+"/"+phase, func(t *testing.T) {
 				var h *harness
@@ -144,11 +144,6 @@ func TestSlowWorkspaceDoesNotBlockOtherPreviews(t *testing.T) {
 					_, err = io.Copy(io.Discard, resp.Body)
 					return result{resp.StatusCode, err}
 				}
-				if route == "screen" {
-					if r := get("preview", "alice", time.Second); r.err != nil || r.code != 200 {
-						t.Fatalf("prime: %+v", r)
-					}
-				}
 				slow.Store(true)
 				done := make(chan result, 1)
 				go func() { done <- get(route, "alice", 5*time.Second) }()
@@ -160,11 +155,6 @@ func TestSlowWorkspaceDoesNotBlockOtherPreviews(t *testing.T) {
 				for i := 0; i < 2; i++ { // uncached and then cached for the other user
 					if r := get("preview", "bob", time.Second); r.err != nil || r.code != 200 {
 						t.Fatalf("slow %s blocked bob: %+v", phase, r)
-					}
-				}
-				if route == "screen" {
-					if r := get("preview", "alice", time.Second); r.err != nil || r.code != 200 {
-						t.Fatalf("own share blocked cached thumbnail: %+v", r)
 					}
 				}
 				select {
@@ -181,7 +171,7 @@ func TestSlowWorkspaceDoesNotBlockOtherPreviews(t *testing.T) {
 }
 
 func TestWorkspaceFetchDeadlineCoversHeadersAndBody(t *testing.T) {
-	for _, route := range []string{"screen", "preview"} {
+	for _, route := range []string{"preview"} {
 		for _, phase := range []string{"headers", "body"} {
 			t.Run(route+"/"+phase, func(t *testing.T) {
 				var h *harness
@@ -244,15 +234,11 @@ func TestImageWriteStartFailureIsNotSuccess(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(imageData.Bytes()) }))
 	defer upstream.Close()
 	h.g.mgr.addrFor = func(string, int) string { return strings.TrimPrefix(upstream.URL, "http://") }
-	for _, route := range []string{"screen", "preview"} {
+	for _, route := range []string{"preview"} {
 		t.Run(route, func(t *testing.T) {
 			w := &previewDeadlineFailure{ResponseRecorder: httptest.NewRecorder()}
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
-			if route == "screen" {
-				h.g.serveScreen(w, r, "alice", session.ID)
-			} else {
-				h.g.servePreview(w, r, "alice", session.ID)
-			}
+			h.g.servePreview(w, r, "alice", session.ID)
 			if w.Code != http.StatusServiceUnavailable {
 				t.Fatalf("write-start failure became an empty success: %d", w.Code)
 			}

@@ -1,6 +1,6 @@
 // Drives the panel of the running preview (preview-up.sh) in headless chromium
 // against the REAL backend, through the Caddy edge. Env: PANEL_URL (with ?k=),
-// optional SHOT (screenshot path). Restart/Share/Back-up act for real.
+// optional SHOT (screenshot path). Restart and Back-up act for real.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
@@ -44,7 +44,6 @@ async function test(name, fn) {
 await until("panel data", async () => (await panel.locator("#sessions .row").count()) > 0);
 if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 
-let shareUrl = "";
 await test("panel shows the real sessions, workspaces and homes", async () => {
   assert.match(await panel.locator("#sessions").innerText(), /Persistent desktop/);
   assert.match(await panel.locator("#workspaces").innerText(), /Temporary terminal/);
@@ -67,50 +66,9 @@ await test("Back up now creates a snapshot in one call", async () => {
   assert.ok((await panel.locator("#backups .row").count()) > rows, "snapshot row missing: " + await status());
   assert.match(await status(), /Backup created/);
 });
-await test("Share screen returns a stream.test link", async () => {
-  const row = panel.locator("#sessions .row", { hasText: "Persistent desktop" }).first();
-  const made = await act(row, "Share screen (1 h)", true);
-  assert.deepEqual(made.map((c) => c.name), ["share_desktop"]);
-  assert.equal(await isErr(), false, await status());
-  assert.equal(await panel.locator("#shares .row").count(), 1);
-  assert.match(await status(), /^Shared /);
-  // the URL is in the tool result, not on screen: read it back through the host
-  shareUrl = await page.evaluate(async () => {
-    const r = await fetch("/mcp", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "share_desktop", arguments: { action: "list" } } }) });
-    return (await r.json()).result.content[0].text;
-  });
-  assert.match(shareUrl, /share_id/);
-});
-await test("a signed-in viewer gets screen pixels from the share", async () => {
-  // create a fresh share to learn its URL (the list never returns tokens)
-  const url = await page.evaluate(async () => {
-    const r = await fetch("/mcp", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "share_desktop", arguments: { action: "create", session_id: (JSON.parse((await (await fetch("/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "list_sessions", arguments: {} } }) })).json()).result.content[0].text).find((s) => s.desktop).session_id), minutes: 10 }, _meta: { "io.termiplus/confirmed": true } } }) });
-    return JSON.parse((await r.json()).result.content[0].text).url;
-  });
-  assert.match(url, /^https:\/\/stream\.test:8443\/share\/[0-9a-f]{64}\/$/);
-  const viewer = await ctx.newPage();
-  await viewer.goto(url);
-  await viewer.waitForSelector("#username", { timeout: 30000 });
-  await viewer.fill("#username", "bob");
-  await viewer.fill("#password", "bob-pw-a2e");
-  await viewer.click("#kc-login");
-  await viewer.waitForURL(/stream\.test/, { timeout: 30000 });
-  const resp = await viewer.goto(url + "screen.png");
-  assert.equal(resp.status(), 200);
-  assert.match(resp.headers()["content-type"] || "", /image\/png/);
-  const body = await resp.body();
-  assert.ok(body.length > 2000, "tiny screenshot: " + body.length);
-  console.log("       share screen.png: " + body.length + " bytes");
-});
-await test("Revoke removes the share links", async () => {
-  while ((await panel.locator("#shares .row").count()) > 0) {
-    await panel.locator("#shares .row").first().getByRole("button", { name: "Revoke", exact: true }).click();
-    await panel.locator("#shares .row").first().getByRole("button", { name: "Confirm revoke", exact: true }).click();
-    await sleep(1500);
-  }
-  assert.equal(await isErr(), false, await status());
+await test("panel has no sharing controls", async () => {
+  assert.equal(await panel.locator("#shares").count(), 0);
+  assert.doesNotMatch(await panel.locator("body").innerText(), /share/i);
 });
 await test("Restart recreates the desktop container, session stays", async () => {
   const row = panel.locator("#sessions .row", { hasText: "Persistent desktop" }).first();

@@ -772,7 +772,6 @@ expect "proxy mode without a plugin key" 0 refuses "MCP_OWUI_PLUGIN_KEY is requi
 expect "proxy mode with a 31-character plugin key" 0 refuses "MCP_OWUI_PLUGIN_KEY must be at least 32 characters" "${mcp_env[@]}" -e MCP_AUTH=proxy -e MCP_OWUI_PLUGIN_KEY="${MTOK:0:31}" "$MCP_IMG"
 expect "MCP_AUTH=other" 0 refuses 'MCP_AUTH must be "proxy"' "${mcp_env[@]}" -e MCP_AUTH=other "$MCP_IMG"
 expect "proxy mode without MCP_ENTITLEMENTS_FILE" 0 refuses "MCP_ENTITLEMENTS_FILE is required with MCP_AUTH=proxy" "${mcp_env[@]}" -e MCP_AUTH=proxy -e MCP_OWUI_PLUGIN_KEY="${MTOK:0:40}" "$MCP_IMG"
-expect "STREAM_PUBLIC_URL equal to CONSOLE_PUBLIC_URL" 0 refuses "STREAM_PUBLIC_URL (desktops) must be a different origin from CONSOLE_PUBLIC_URL" "${mcp_env[@]}" -e MCP_AUTH=dev -e MCP_DEV_TOKEN="$MTOK" -e CONSOLE_PUBLIC_URL=https://c.example -e STREAM_PUBLIC_URL=https://c.example "$MCP_IMG"
 expect "plugin key without MCP_IDENTITY_FILE" 0 refuses "MCP_OWUI_PLUGIN_KEY needs MCP_IDENTITY_FILE" "${mcp_env[@]}" -v "$WORK/mcp-ent:/ent:ro" -e MCP_AUTH=proxy -e MCP_OWUI_PLUGIN_KEY="${MTOK:0:40}" -e MCP_ENTITLEMENTS_FILE=/ent/ent.json "$MCP_IMG"
 expect "UI_LISTEN_ADDR in dev mode" 0 refuses "UI_LISTEN_ADDR needs MCP_AUTH=proxy and MCP_IDENTITY_FILE" "${mcp_env[@]}" -e MCP_AUTH=dev -e MCP_DEV_TOKEN="$MTOK" -e UI_LISTEN_ADDR=:8099 "$MCP_IMG"
 

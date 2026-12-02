@@ -28,17 +28,16 @@ One line per noun. Read the line; open the card only if you need it. `stub` = no
 ## control-plane
 
 - [MCP tools](control-plane/mcp-tools.md) · verified · the JSON-RPC tools for chat and console; gate, confirm, handle, audit
-- [Share](control-plane/share.md) · verified · expiring view-only desktop link; token hash stored, viewers sign in
 - [Departed](control-plane/departed.md) · verified · users disabled/deleted in Keycloak; archived after a delay, restored on return
 - [Audit log](control-plane/audit-log.md) · verified · JSONL of changing tool calls (ok / error / denied)
-- Native desktop and screen shares · migrated · owner interaction goes through Open WebUI; expiring view-only image shares remain → `internal/mcp/stream.go`, `internal/gateway/stream.go`, [desktop process](../processes/desktop-stream.md)
+- Native desktop · migrated · owner interaction goes through Open WebUI → `internal/gateway/stream.go`, [desktop process](../processes/desktop-stream.md)
 - Management console · stub · `UI_LISTEN_ADDR`, same `invoke` as chat → `internal/mcp/ui.go`, `internal/mcp/ui/`
 - StubBackend, `MCP_AUTH=dev` · stub · **leftover**: tests and local trials only → `internal/mcp/backend.go`, `cmd/mcp/main.go`
 
 ## storage
 
 - [Backup](storage/backup.md) · verified · snapshots (pruned) and departed archives (kept) under `BACKUP_DIR`
-- Data files of the MCP server · stub · identity, entitlements, shares, departed, audit: one JSON/JSONL file each under `/data` → `cmd/mcp/main.go`
+- Data files of the MCP server · stub · identity, entitlements, departed, audit: one JSON/JSONL file each under `/data` → `cmd/mcp/main.go`
 
 ## config
 

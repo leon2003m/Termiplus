@@ -105,24 +105,22 @@ do_up() {
   done
   chmod 0644 "$WORK"/deploy/secrets/*
   WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
-    DESKTOP_STREAM_URL=https://stream.test "$WORK/deploy/setup-alpha.sh" >/dev/null
+    "$WORK/deploy/setup-alpha.sh" >/dev/null
   # Test-only: every workspace open; the entitlement scenarios narrow it.
   printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
   chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
+  # Same workspaces as the live deploy/policies.json: screenshots show only what is live.
   cat >"$WORK/deploy/policies.json" <<JSON
 {
   "default": { "label": "Desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true },
   "scratch": { "label": "Temporary desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
-               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true },
-  "i18n":    { "label": "German desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
-               "desktop": true, "locale": "de_DE.UTF-8", "keyboard": "de", "record": true }
+               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true }
 }
 JSON
   cat >>"$WORK/deploy/.env" <<ENV
 TERMINAL_IMAGE=$REG/termiplus-desktop:$TAG
 TERMIPLUS_VERSION=$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
-MCP_SHARES=${MCP_SHARES:-}
 ENV
   cat >"$WORK/deploy/e2e.override.yml" <<YAML
 services:
@@ -133,9 +131,6 @@ services:
     environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
   desk-auth:
-    environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
-    volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
-  desk-stream-auth:
     environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
 YAML
@@ -160,13 +155,9 @@ desk.test {
   tls internal
   reverse_proxy desk-auth:4180
 }
-stream.test {
-  tls internal
-  reverse_proxy desk-stream-auth:4180
-}
 CADDY
   docker run -d --name "$EDGE" --network owui --network-alias sso.test --network-alias chat.test \
-    --network-alias desk.test --network-alias stream.test \
+    --network-alias desk.test \
     -v "$WORK/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" >/dev/null
   for _ in $(seq 1 30); do
     docker cp "$EDGE:/data/caddy/pki/authorities/local/root.crt" "$WORK/edge-root.crt" 2>/dev/null && break
@@ -265,7 +256,6 @@ E2E_OWUI_SECRET=$(cat "$s/owui_oidc_client_secret")
 E2E_RUNTIME=$RUNTIME
 E2E_PROJECT=$PROJECT
 E2E_OWUI_TOOL_TIMEOUT=$OWUI_TOOL_TIMEOUT
-E2E_MCP_SHARES=${MCP_SHARES:-on}
 ENV
 }
 
@@ -301,9 +291,6 @@ do_op() {
       for kv in "$@"; do export "${kv?}"; done
       start_owui ;;
     gateway-restart) compose restart gateway >/dev/null ;;
-    shares) # on|off: MCP_SHARES kill-switch, recreates mcp
-      if [ "$1" = off ]; then sed -i 's/^MCP_SHARES=.*/MCP_SHARES=off/' "$WORK/deploy/.env"; else sed -i 's/^MCP_SHARES=.*/MCP_SHARES=/' "$WORK/deploy/.env"; fi
-      compose up -d --no-build --force-recreate --wait --wait-timeout 120 mcp >/dev/null ;;
     stack-restart) # every service at once, as after a host reboot (Open WebUI included)
       docker rm -f "$OWUI" >/dev/null 2>&1 || true
       local c

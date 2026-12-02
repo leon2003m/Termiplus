@@ -2,11 +2,11 @@
 type: process
 status: verified
 verified: 2026-11-04 (native integration)
-consumes: [../objects/identity/principal.md, ../objects/identity/identity-store.md, ../objects/control-plane/share.md]
+consumes: [../objects/identity/principal.md, ../objects/identity/identity-store.md]
 produces: []
 ---
 
-# Native Desktop and screen shares
+# Native Desktop
 
 The owner uses Open WebUI's native Desktop tab and tools on the selected
 terminal connection. HTTP `/desktop/*` uses the gateway bearer and user/chat
@@ -21,36 +21,21 @@ The image uses Open Terminal 0.18.9, XFCE and TigerVNC's Unix socket. No second
 Kasm server, VNC password, owner stream listener, player or port 6901 exists.
 Source: `image/Dockerfile`, `image/desktop/Dockerfile`.
 
-Signed-in recipients may open `/share/<token>/` on the separate share origin.
-`internal/mcp/stream.go:DesktopHandler` authenticates the OIDC subject, checks
-expiry and optional named recipient, and serves its own HTML plus normalized
-PNG only. The image comes from `/control/v1/screen/<session>` as the owner;
-`internal/gateway/preview.go:serveScreen` checks ownership and running state.
-Images refresh every five seconds. Input, clipboard, audio and all WebSocket
-upgrades are refused. Revoke/expiry cancels active reads and interrupts blocked
-socket writes. Reads have time and byte/dimension bounds; encoding stops at its
-output limit. Request deadlines are 15 seconds for screens and five for previews. Workspace
-headers/body fetches have an independent three-second deadline. Normalized
-image writes get two to four seconds, capped by the request/share deadline and
-covering the final HTTP flush. This is periodic viewing, not full-motion
-streaming.
-
 Console previews use the same native `/desktop/screenshot` with `X-User-Id`,
 320-pixel normalization and the existing 30-second cache. They do not start a
 stopped container. `internal/preview/image.go` rejects invalid/oversized images
-and re-encodes pixels. See [Share](../objects/control-plane/share.md).
+and re-encodes pixels. The request deadline is five seconds. Workspace
+headers/body fetches have an independent three-second deadline. Normalized
+image writes get two to four seconds and cover the final HTTP flush.
 `internal/preview/response.go` provides socket cancellation and per-service
-admission: four MCP responses (one per viewer, at most two per owner), eight
-gateway responses (four
-per user), and one decoder/encoder per service. Workspace fetches, cache hits
+admission: eight gateway responses (four per user) and one decoder/encoder. Workspace fetches, cache hits
 and preview mutex waits never hold that image slot. Admitted decoder waiters
 are bounded by the response limit and context. Excess responses return 429.
 Fetch/decoder timeouts select 504; write-start failures select 503, never an
 implicit empty 200. Cancelled sockets may prevent delivery of that status.
 
-Changes affect the desktop overlay, image smoke tests, MCP/gateway share tests
-and OIDC fixtures. They must preserve tenant routing and read-only recipient
-access. Native image tests and real Open WebUI testing are separate gates.
+Changes affect the desktop overlay, image smoke tests, gateway preview tests
+and OIDC fixtures. They must preserve tenant routing. Native image tests and real Open WebUI testing are separate gates.
 
 The image also packages the Termiplus applications and theme: Dolphin, Chromium,
 Kate and wallpaper. `image/desktop/files/usr/local/bin/startxfce4` is invoked
@@ -94,7 +79,7 @@ and `.github/scripts/native-tool-fixture.py` to observe actual DOM input from
 shared Desktop Chromium and native Browser. It covers all published actions,
 repeated clicks, batch preflight and Desktop/Browser partial failures through the actual
 Open WebUI callables. It also asserts the live published coordinate descriptions;
-this is separate from model inference and recipient shares.
+this is separate from model inference.
 
 Kate joins Dolphin in missing-only per-user palette seeding from /etc/xdg
 (`image/desktop/files/usr/local/bin/startxfce4` and `files/etc/xdg/katerc`);
