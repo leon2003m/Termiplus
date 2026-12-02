@@ -67,9 +67,9 @@ func TestNativeDesktopPolicyAndOwnership(t *testing.T) {
 		user, key, path string
 		want            int
 	}{
-		{"alice", testControlKey, "screen/" + s.ID, 200},
-		{"bob", testControlKey, "screen/" + s.ID, 404},
-		{"alice", "wrong", "screen/" + s.ID, 401},
+		{"alice", testControlKey, "preview/" + s.ID, 200},
+		{"bob", testControlKey, "preview/" + s.ID, 404},
+		{"alice", "wrong", "preview/" + s.ID, 401},
 		{"alice", testControlKey, "stream/" + s.ID + "/", 404},
 		{"alice", testControlKey, "forward/" + s.ID + "/3000/", 404},
 	} {
@@ -77,7 +77,7 @@ func TestNativeDesktopPolicyAndOwnership(t *testing.T) {
 			t.Errorf("%s as %s: %d", tc.path, tc.user, code)
 		}
 	}
-	if code, _ := h.control(t, "POST", "screen/"+s.ID, testControlKey, "alice", ""); code != 405 {
+	if code, _ := h.control(t, "POST", "preview/"+s.ID, testControlKey, "alice", ""); code != 405 {
 		t.Fatalf("input accepted: %d", code)
 	}
 	if code, _ := h.get(t, "/files/cwd", "alice", testAPIKey); code != 200 {

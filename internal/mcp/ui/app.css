@@ -37,7 +37,6 @@ input.port { width: 6.5em; font: inherit; padding: 5px 8px; border: 1px solid va
 .home-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .home-head .name { font-weight: 600; flex: 1 1 200px; }
 .home-head .meta { color: var(--muted); font-size: 13px; width: 100%; }
-#share-link input.secret { margin-top: 4px; }
 
 .desktop-preview { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); display: grid; justify-items: start; padding: 10px; overflow: hidden; font-size: 13px; }
 .desktop-preview.has-preview { width: min(320px, 100%); aspect-ratio: 16 / 10; padding: 0; place-items: center; }

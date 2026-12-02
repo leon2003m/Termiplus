@@ -33,10 +33,7 @@ type Server struct {
 	groupPrefix string
 	auditLog    *AuditLog // nil: calls are not recorded (WithAuditLog)
 	uiBase      string    // browser-facing console base URL, for download links
-	desktopBase string    // browser-facing desktop origin, for share links
-	shares      *ShareStore
-	noSharing   bool // DisableSharing: no share tool, store, console route or panel button
-	homeRemove  bool // WithHomeRemove: the deployment allows the factory reset (ALLOW_HOME_REMOVE=1); only the panel button follows it
+	homeRemove  bool      // WithHomeRemove: the deployment allows the factory reset (ALLOW_HOME_REMOVE=1); only the panel button follows it
 	departed    *departed
 	roles       *RoleMap // nil: exact group names (WithRoles)
 }
@@ -44,33 +41,17 @@ type Server struct {
 // NewServer builds the server with its fixed tool surface.
 func NewServer(auth Authenticator, backend Backend, version string) *Server {
 	s := &Server{auth: auth, backend: backend, version: version}
-	s.noSharing = !sharingCompiled
 	s.assembleTools()
 	return s
 }
 
-// assembleTools builds the tool list. share_desktop is registered only when
-// sharing is enabled, so a disabled server cannot invoke or list it.
+// assembleTools builds the tool list.
 func (s *Server) assembleTools() {
 	s.tools = s.buildTools()
-	extras := [][]tool{s.homeTools()}
-	if !s.noSharing {
-		extras = append(extras, s.shareTools())
-	}
-	extras = append(extras, s.departedTools(), []tool{s.appTool()})
+	extras := [][]tool{s.homeTools(), s.departedTools(), []tool{s.appTool()}}
 	for _, extra := range extras {
 		s.tools = append(s.tools, extra...)
 	}
-}
-
-// DisableSharing is the screen-sharing kill-switch (MCP_SHARES=off). It
-// unregisters share_desktop and makes WithShares a no-op. Call it before
-// serving and before WithShares.
-func (s *Server) DisableSharing() *Server {
-	s.noSharing = true
-	s.shares = nil
-	s.assembleTools()
-	return s
 }
 
 // WithHomeRemove tells the panel whether the deployment allows the factory
@@ -81,9 +62,6 @@ func (s *Server) WithHomeRemove(on bool) *Server {
 	s.homeRemove = on
 	return s
 }
-
-// SharingEnabled reports whether the share subsystem is wired into s.
-func (s *Server) SharingEnabled() bool { return !s.noSharing }
 
 // WithRoles maps the organisation's groups onto termiplus's roles for the
 // management UI, desktop and port-forward handlers. The MCP endpoint's own
@@ -468,12 +446,10 @@ func wireConfirmed(r *http.Request, meta map[string]any) bool {
 }
 
 // modelTool is deliberately an allowlist. New console operations are never
-// exposed to models automatically, even for an administrator's chat. The
-// list is only an upper bound: with sharing disabled share_desktop is not in
-// s.tools at all, which is the real gate.
+// exposed to models automatically, even for an administrator's chat.
 func modelTool(name string) bool {
 	switch name {
-	case "list_workspaces", "list_sessions", "request_session", "destroy_session", "reset_workspace", "wipe_home", "manage_snapshots", "share_desktop", appToolName:
+	case "list_workspaces", "list_sessions", "request_session", "destroy_session", "reset_workspace", "wipe_home", "manage_snapshots", appToolName:
 		return true
 	}
 	return false

@@ -50,20 +50,6 @@ func decodeScreen(data []byte) (image.Image, error) {
 	return png.Decode(bytes.NewReader(data))
 }
 
-// Screen re-encodes untrusted PNGs, retaining pixels only.
-func Screen(data []byte) ([]byte, error) {
-	im, err := decodeScreen(data)
-	if err != nil {
-		return nil, err
-	}
-	var out screenBuffer
-	out.Grow(MaxScreenBytes)
-	if err := png.Encode(&out, im); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
-}
-
 // Thumbnail scales the native desktop to the console's existing bounded size.
 func Thumbnail(data []byte) ([]byte, error) {
 	im, err := decodeScreen(data)

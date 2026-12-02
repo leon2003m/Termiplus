@@ -34,7 +34,8 @@ func TestNativeScreenAndThumbnail(t *testing.T) {
 		if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, size.X, size.Y))); err != nil {
 			t.Fatal(err)
 		}
-		normalized, err := Screen(append(encoded.Bytes(), []byte("<script>bad</script>")...))
+		raw := append(encoded.Bytes(), []byte("<script>bad</script>")...)
+		thumb, err := Thumbnail(raw)
 		if size.X > 2048 {
 			if err == nil {
 				t.Fatal("oversized dimensions accepted")
@@ -44,12 +45,8 @@ func TestNativeScreenAndThumbnail(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(normalized, []byte("<script>")) {
+		if bytes.Contains(thumb, []byte("<script>")) {
 			t.Fatal("trailing data retained")
-		}
-		thumb, err := Thumbnail(normalized)
-		if err != nil {
-			t.Fatal(err)
 		}
 		if err := Validate(thumb); err != nil {
 			t.Fatal(err)
@@ -60,9 +57,6 @@ func TestNativeScreenAndThumbnail(t *testing.T) {
 		}
 	}
 	for _, invalid := range [][]byte{[]byte("<html>"), bytes.Repeat([]byte{0}, MaxScreenBytes+1), nil} {
-		if _, err := Screen(invalid); err == nil {
-			t.Fatal("invalid screen accepted")
-		}
 		if _, err := Thumbnail(invalid); err == nil {
 			t.Fatal("invalid thumbnail accepted")
 		}

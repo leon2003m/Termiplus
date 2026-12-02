@@ -86,10 +86,10 @@ func TestControlCrossUserSessionOps(t *testing.T) {
 		}
 		return original(name, port)
 	}
-	// alice herself reaches both image routes, so bob's 404 below is the
+	// alice herself reaches the image route, so bob's 404 below is the
 	// owner check and not a missing desktop
 	for _, id := range ids {
-		for _, path := range []string{"preview/" + id, "screen/" + id} {
+		for _, path := range []string{"preview/" + id} {
 			if code, b := h.control(t, http.MethodGet, path, testControlKey, "alice", ""); code != http.StatusOK {
 				t.Fatalf("alice %s: %d %s", path, code, b)
 			}
@@ -104,7 +104,6 @@ func TestControlCrossUserSessionOps(t *testing.T) {
 			{http.MethodPost, "sessions/" + id + "/reset"},
 			{http.MethodPost, "sessions/" + id + "/wipe-home"},
 			{http.MethodGet, "preview/" + id},
-			{http.MethodGet, "screen/" + id},
 		} {
 			if code, b := h.control(t, op.method, op.path, testControlKey, "bob", ""); code != http.StatusNotFound {
 				t.Errorf("bob %s %s: want 404, got %d (%d bytes)", op.method, op.path, code, len(b))

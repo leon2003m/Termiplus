@@ -197,8 +197,6 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		}
 	case strings.HasPrefix(rest, "preview/"):
 		g.servePreview(w, r, userID, strings.TrimPrefix(rest, "preview/"))
-	case strings.HasPrefix(rest, "screen/"):
-		g.serveScreen(w, r, userID, strings.TrimPrefix(rest, "screen/"))
 	case rest == "sessions" && r.Method == http.MethodGet:
 		list, err := g.mgr.listUser(r.Context(), userID)
 		if err != nil {

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The console and share listeners trust the identity headers their sign-in
+// The console listener trusts the identity headers its sign-in
 // proxy sets. Any other container that can reach the listener (the gateway,
 // the other proxies) could set those headers itself, so each listener only
 // answers connections from the address its own proxy resolves to on the
