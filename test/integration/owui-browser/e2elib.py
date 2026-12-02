@@ -223,11 +223,11 @@ def gw_log(since="10m"):
 
 # ---- browser helpers
 
-def shot(page, name):
+def shot(page, name, full=False):
     os.makedirs(SHOTS, exist_ok=True)
     path = os.path.join(SHOTS, re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ".png")
     try:
-        page.screenshot(path=path)
+        page.screenshot(path=path, full_page=full)
     except Exception as e:  # a screenshot must never fail a check
         return "screenshot failed: %s" % e
     return "shots/" + os.path.basename(path)

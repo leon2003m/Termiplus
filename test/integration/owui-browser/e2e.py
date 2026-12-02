@@ -565,6 +565,10 @@ def backup_restore(c):
         page.wait_for_timeout(3000)  # the panel refreshes its list
         img = L.shot(page, "08b_panel_backup")
         c.ok("the panel's Back up now created exactly one snapshot", len(new) == 1, "%s %s" % ([x.get("id") for x in new], img))
+        ptxt = f.locator("body").inner_text()
+        c.ok("the panel shows no US-style date (m/d/yyyy)", not US_DATE.search(ptxt), ptxt[:200])
+        c.ok("the panel offers 'Open console' exactly once", f.get_by_role("button", name="Open console").count() == 1
+             and ptxt.count("Open console") == 1, ptxt[:200])
         page.close()
         if len(new) != 1:
             return
@@ -586,23 +590,28 @@ def backup_restore(c):
              and item.get_by_role("button", name="Delete", exact=True).count() == 1 and item.get_by_role("link", name="Download", exact=True).count() == 1,
              page.locator("#backups").inner_text()[:300])
         item.scroll_into_view_if_needed()
-        L.shot(page, "08b_console_backups")
+        console_shot(page, "08b_console_backups")
+        body = page.locator("body").inner_text()
+        c.ok("the console shows no US-style date (m/d/yyyy)", not US_DATE.search(body), body[:200])
         item.get_by_role("button", name="Restore", exact=True).click()
         dlg = page.locator("dialog[open]")
         dlg.wait_for(timeout=10000)
         dtxt = dlg.inner_text()
-        c.ok("the Restore dialog warns that newer versions are overwritten and later files stay",
-             "overwriting newer versions" in dtxt and "files created since then stay" in dtxt, dtxt[:300])
+        c.ok("the Restore dialog warns that newer versions are replaced and later files stay",
+             "replace newer versions" in dtxt and "created after the backup stay" in dtxt, dtxt[:300])
+        c.ok("the Restore dialog is titled 'Restore backup?' and its confirm button has the danger style",
+             dlg.locator("h2").inner_text() == "Restore backup?" and danger_confirm(page), dtxt[:100])
         L.shot(page, "08b_console_restore_dialog")
         console_dialog(page)
         try:
-            page.get_by_text("Restored.", exact=False).first.wait_for(timeout=180000)
+            page.get_by_text("Restored ", exact=False).first.wait_for(timeout=180000)
         except Exception:
             pass
         page.wait_for_timeout(1500)
         status_txt = page.locator("#status").inner_text()
-        L.shot(page, "08b_console_restored")
-        c.ok("the console reports the restore as done", "Restored" in status_txt, status_txt)
+        console_shot(page, "08b_console_restored")
+        c.ok("the console reports the restore as done (visible message 'Restored ... from the backup of ...')",
+             "Restored" in status_txt and "from the backup of" in status_txt and page.locator("#status").is_visible(), status_txt)
         # e. the home is back to version 1, the workspace starts again
         out = L.run_in(alice, "default", "cat %s; echo ---; cat %s 2>&1" % (marker, newer))
         c.ok("after the restore the file says 'version 1' again", out.split("---")[0].strip() == "version 1", out[:200])
@@ -630,9 +639,18 @@ def backup_restore(c):
         if not item.count():
             item = page.locator("#backups li:has(button)").first
         item.get_by_role("button", name="Delete", exact=True).click()
+        page.locator("dialog[open]").wait_for(timeout=10000)
+        c.ok("the Delete dialog is titled 'Delete backup?' and its confirm button has the danger style",
+             page.locator("dialog[open] h2").inner_text() == "Delete backup?" and danger_confirm(page))
         console_dialog(page)
-        page.wait_for_timeout(3000)
-        L.shot(page, "08b_console_deleted")
+        try:
+            page.get_by_text("Backup deleted.", exact=True).wait_for(timeout=30000)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+        c.ok("the console shows 'Backup deleted.' after the delete", page.locator("#status").is_visible() and "Backup deleted." in page.locator("#status").inner_text(),
+             page.locator("#status").inner_text())
+        console_shot(page, "08b_console_deleted")
         left = {x.get("id") for x in snapshot_rows(alice)}
         c.ok("Delete removes the snapshot: it is gone from the list and the console shows one row less",
              snap not in left and page.locator("#backups li:has(button)").count() == n_before - 1,
@@ -656,8 +674,9 @@ def console(c):
     page.fill("#username", "alice"); page.fill("#password", L.PASSWORDS["alice"]); page.click("#kc-login")
     page.wait_for_url("https://desk.test/**", timeout=60000)
     page.wait_for_timeout(4000)
-    img = L.shot(page, "09_console")
+    img = console_shot(page, "09_console")
     body = page.locator("body").inner_text()
+    c.ok("the console shows no US-style date (m/d/yyyy)", not US_DATE.search(body), body[:200])
     c.ok("the console opens after SSO and shows alice's workspaces/sessions", "Termiplus" in body or "termiplus" in body or "Workspace" in body, body[:300] + " " + str(img))
     code, d, _ = L.http("GET", "https://desk.test/ui/api/me", None, {"Cookie": "; ".join("%s=%s" % (k["name"], k["value"]) for k in cp.cookies())}, raw=True)
     c.ok("console links alice to her Open WebUI id", b'"linked":true' in d.replace(b" ", b""), d[:200])
@@ -932,6 +951,27 @@ def console_dialog(page, accept=True):
     dlg.locator("button[type=submit]" if accept else "button:has-text('Cancel')").first.click()
 
 
+US_DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
+
+
+def console_shot(page, name):
+    """Full-page screenshot of the console (it scrolls), after the desktop previews had time to paint."""
+    try:
+        page.wait_for_function("""() => [...document.querySelectorAll('.desktop-preview')].every(
+            b => b.classList.contains('has-preview') || /Stopped|unavailable/.test(b.textContent))""", timeout=40000)
+    except Exception:
+        pass
+    page.evaluate("window.scrollTo(0, 0)")
+    return L.shot(page, name, full=True)
+
+
+def danger_confirm(page):
+    """True when the open dialog's submit button has the danger style (class and a red fill)."""
+    return page.evaluate("""() => { const b = document.querySelector('dialog[open] button[type=submit]');
+        if (!b) return false; const c = getComputedStyle(b).backgroundColor.match(/\\d+/g).map(Number);
+        return b.classList.contains('danger') && c[0] > c[1] + 50 && c[0] > c[2] + 50; }""")
+
+
 def is_home_remove(text, want):
     return ('"home_remove":%s' % ("true" if want else "false")) in text.replace(" ", "")
 
@@ -959,7 +999,8 @@ def console_actions(c):
             page.get_by_text("Reset Desktop.", exact=True).wait_for(timeout=120000)
         except Exception:
             pass
-        L.shot(page, "14_console_reset")
+        console_shot(page, "14_console_reset")
+        c.ok("console Reset shows 'Reset Desktop.' in the visible status", page.locator("#status").is_visible() and "Reset Desktop." in page.locator("#status").inner_text())
         out = L.run_in(alice, "default", "cat %s" % marker)
         cid1 = default_cid(alice)
         c.ok("console Reset: new container, home marker survives", bool(cid0) and bool(cid1) and cid1 != cid0 and "keep-14" in out,
@@ -980,9 +1021,12 @@ def console_actions(c):
             page, card = console_reload(sid)
             wipe = card.get_by_role("button", name="Wipe home")
             c.ok("opt-in: /me says home_remove=true and the console offers Wipe home", is_home_remove(text, True) and wipe.count() == 1, text[:200])
-            L.shot(page, "14_console_wipe_offered")
+            console_shot(page, "14_console_wipe_offered")
             snaps0 = count_snaps(alice)
             wipe.click()
+            page.locator("dialog[open]").wait_for(timeout=10000)
+            c.ok("the Wipe home dialog is titled 'Wipe home?' and its confirm button has the danger style",
+                 page.locator("dialog[open] h2").inner_text() == "Wipe home?" and danger_confirm(page))
             console_dialog(page, accept=False)
             page.wait_for_timeout(1500)
             out = L.run_in(alice, "default", "cat %s" % marker)
@@ -1011,17 +1055,21 @@ def console_actions(c):
         restart.click()  # confirm in the panel
         dlg = host_dialog(page)
         c.ok("the host asks before the panel's Restart (Tool call dialog naming reset_workspace)", "reset_workspace" in dlg, dlg[-200:])
-        fallback = row.locator(".console-fallback")
-        try:
-            fallback.wait_for(timeout=30000)
-        except Exception:
-            page.wait_for_timeout(15000)  # the action may have succeeded instead; give it time to finish
+        # The one Open console button of the panel header is the fallback; the
+        # status line says the chat cannot confirm when the host masked it.
+        masked = False
+        for _ in range(30):
+            if "management console" in f.locator("#status").inner_text():
+                masked = True
+                break
+            page.wait_for_timeout(1000)
+        fallback = f.get_by_role("button", name="Open console")
         page.wait_for_timeout(2000)
         L.shot(page, "14_panel_restart")
         cid3 = default_cid(alice)
-        if fallback.count():
-            c.ok("host masked the confirmation: the panel shows an 'Open console' fallback next to Restart",
-                 "open console" in fallback.inner_text().lower(), f.locator("#status").inner_text())
+        if masked:
+            c.ok("host masked the confirmation: the panel points at the console and offers Open console once",
+                 fallback.count() == 1 and "management console" in f.locator("#status").inner_text(), f.locator("#status").inner_text())
             c.ok("nothing was restarted without a confirmation the server accepts", cid3 == cid2, "%s -> %s" % (cid2[:12], cid3[:12]))
             try:
                 with page.expect_popup(timeout=10000) as pop:
