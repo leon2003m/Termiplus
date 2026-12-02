@@ -172,7 +172,7 @@ CAP_ADD = {
     "dns-forwarder": ["NET_BIND_SERVICE"],
     "keycloak-db": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
 }
-INTERNAL = ["ot-control", "ot-mcp", "ot-mcp-auth", "ot-mcp-ui", "ot-mcp-stream",
+INTERNAL = ["ot-control", "ot-mcp", "ot-mcp-auth", "ot-mcp-ui",
             "ot-mcp-kc", "kc-db", "ot-offline"]
 # the only places a tag may replace or drop what the base file sets
 TAGS = {("docker-compose.separate-vm.yml", "networks: !override"),
@@ -213,7 +213,7 @@ class ComposeHardening(unittest.TestCase):
     def test_parser_sees_every_file(self):
         self.assertGreaterEqual(len(FILES), 10)
         for name in ("sockproxy", "gateway", "mcp", "mcp-auth", "desk-auth",
-                     "desk-stream-auth", "dns-forwarder", "keycloak", "keycloak-db"):
+                     "dns-forwarder", "keycloak", "keycloak-db"):
             self.assertIn(name, OWN)
         # the anchor merge must reach the services that use it
         self.assertTrue(OWN["sockproxy"]["read_only"])
@@ -271,7 +271,7 @@ class ComposeHardening(unittest.TestCase):
                     with self.subTest(file=fname, service=name):
                         self.assertRegex(str(port), LOOPBACK_PORT)
                 self.assertNotIn("expose", svc)
-        self.assertGreaterEqual(seen, 4)
+        self.assertGreaterEqual(seen, 3)
 
     def test_control_networks_are_internal(self):
         for net in INTERNAL:

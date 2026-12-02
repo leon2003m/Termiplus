@@ -1,8 +1,8 @@
 """Static regression: the desktop oauth2-proxy sessions must expire and refresh.
 
 oauth2-proxy v7 defaults to a 168h cookie and never refreshes it, so a user
-removed from a group, or disabled in Keycloak, kept console and share access
-for up to a week (audit item OIDC-01). Both cookie-session proxies must refresh
+removed from a group, or disabled in Keycloak, kept console access
+for up to a week (audit item OIDC-01). The cookie-session proxy must refresh
 within minutes (the refresh re-reads the groups claim and fails for a disabled
 user). Each refresh renews the cookie, so the absolute session limit is the
 Keycloak realm's ssoSessionMaxLifespan, pinned here to a working day as well.
@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "deploy" / "docker-compose.desktop.yml"
 REALM = ROOT / "deploy" / "keycloak" / "realm-termiplus.json.tmpl"
-SERVICES = ("desk-auth", "desk-stream-auth")
+SERVICES = ("desk-auth",)
 MAX_REFRESH_S = 15 * 60
 MAX_EXPIRE_S = 12 * 3600
 

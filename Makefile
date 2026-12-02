@@ -35,7 +35,6 @@ test-firewall: ## Unprivileged source identity, firewall and compose hardening r
 	python3 -I -B test/firewall/test_dns_forwarder.py
 	python3 -I -B test/firewall/test_compose.py
 	python3 -I -B test/firewall/test_oidc_cookies.py
-	python3 -I -B test/firewall/test_share_logging.py
 
 cover: ## Tests with coverage report
 	go test -race -count=1 -coverprofile=coverage.out ./...
