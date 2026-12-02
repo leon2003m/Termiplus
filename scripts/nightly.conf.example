@@ -1,0 +1,36 @@
+# Example config for scripts/nightly.sh. Copy it, edit it, keep it private (mode 600).
+# Every key is explained in the header of scripts/nightly.sh.
+# Do not put tokens here. FORGE_API and NOTIFY must authenticate by themselves.
+
+REPO_DIR=/path/to/termiplus-clone
+WORK_DIR=/path/to/nightly-worktree
+STATE_DIR=/path/to/nightly-state
+ARTIFACT_DIR=/path/to/nightly-artifacts
+#GIT_NAME="Your Name"
+#GIT_EMAIL=you@example.org
+
+WINDOW_START=01:00
+LATEST_START=01:50
+HARD_STOP=03:20
+MAX_MINUTES=120
+
+IDLE_GUARD=1
+BUSY_FILE=/path/to/ram-busy
+MIN_MEM_GB=9
+#GAME_PATTERN='steamapps/common/|gamescope|proton'
+
+VM_START='/path/to/vm-start'
+VM_STOP='/path/to/vm-stop'
+VM_SSH='ssh -p 2222 -i /path/to/vmkey -o BatchMode=yes user@127.0.0.1'
+VM_WAIT_SECONDS=300
+E2E_ARGS=all
+
+FORGE_API='/path/to/forge-api'
+FORGE_OWNER=owner
+FORGE_REPO=repo
+CI_WAIT_MINUTES=45
+
+AUTO_DEPLOY=0
+LIVE_UPDATE_CONF=/path/to/live-update.conf
+#OWUI_HOOK='sudo /path/to/owui-update-hook'
+NOTIFY='/path/to/notify-command'
