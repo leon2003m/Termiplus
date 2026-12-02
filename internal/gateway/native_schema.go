@@ -95,14 +95,9 @@ func describeDesktopActions(response *http.Response) error {
 	}
 	components := object(document["components"])
 	schemas := object(components["schemas"])
-	action := object(schemas["open_terminal__desktop__Action"])
-	if action == nil {
-		action = object(schemas["Action"])
-	}
-	fields := object(action["properties"])
-	if fields == nil {
-		return nil
-	}
+	paths := object(document["paths"])
+	desktop := object(paths["/desktop/action"])
+	fields := object(desktopActionSchema(schemas, object(desktop["post"]))["properties"])
 	for field, description := range map[string]string{
 		"action": "click, double_click, move and drag REQUIRE both x and y. Drag ALSO requires to_x and to_y. Type requires text; key requires key.",
 		"x":      "REQUIRED for click, double_click, move and drag: raw horizontal PIXEL coordinate, 0..1279 on this 1280x800 Linux desktop. Convert a normalized 0..1000 point u to round(u*1280/1000). For move this is the destination; for drag this is the start.",
@@ -115,13 +110,11 @@ func describeDesktopActions(response *http.Response) error {
 			property["description"] = description
 		}
 	}
-	paths := object(document["paths"])
 	coordinates := "This Linux desktop returns 1280x800 screenshots. Use RAW PIXELS: x=0..1279, y=0..799, NOT normalized 0..1000 points. Convert normalized (u,v) to (round(u*1280/1000),round(v*800/1000)); for example (500,960) becomes pixel (640,768). Recalculate after an out-of-bounds error; do not repeat the failed coordinates."
 	if operation := object(object(paths["/desktop/screenshot"])["get"]); operation != nil {
 		original, _ := operation["description"].(string)
 		operation["description"] = coordinates + "\n\n" + original
 	}
-	desktop := object(paths["/desktop/action"])
 	if operation := object(desktop["post"]); operation != nil {
 		original, _ := operation["description"].(string)
 		operation["description"] = coordinates + "\nCoordinate fields: click, double_click and move require x AND y (not to_x/to_y). Example move: {\"actions\":[{\"action\":\"move\",\"x\":20,\"y\":20}]}. Example click: {\"actions\":[{\"action\":\"click\",\"x\":500,\"y\":400}]}. Drag requires x/y for the start AND to_x/to_y for the destination. Coordinates refer to the latest screenshot.\n\n" + original
@@ -136,6 +129,39 @@ func describeDesktopActions(response *http.Response) error {
 	response.Header.Del("ETag")
 	response.Header.Del("Content-MD5")
 	return nil
+}
+
+// desktopActionSchema finds the schema of one desktop action. Open Terminal
+// 0.18 defines an Action model for the desktop and another for the browser, so
+// FastAPI names the components after their module and the plain name is not
+// stable. The operation's request body names the right component: its
+// ActionRequest has an "actions" array of Action. The old component names are
+// only a fallback. A missing schema returns nil; the caller still edits the
+// operation descriptions.
+func desktopActionSchema(schemas, operation map[string]any) map[string]any {
+	object := func(value any) map[string]any {
+		result, _ := value.(map[string]any)
+		return result
+	}
+	resolve := func(node map[string]any) map[string]any {
+		ref, _ := node["$ref"].(string)
+		const prefix = "#/components/schemas/"
+		if len(ref) > len(prefix) && ref[:len(prefix)] == prefix {
+			return object(schemas[ref[len(prefix):]])
+		}
+		return nil
+	}
+	body := object(object(object(object(operation["requestBody"])["content"])["application/json"])["schema"])
+	if request := resolve(body); request != nil {
+		items := object(object(object(request["properties"])["actions"])["items"])
+		if action := resolve(items); action != nil {
+			return action
+		}
+	}
+	if action := object(schemas["open_terminal__desktop__router__Action"]); action != nil {
+		return action
+	}
+	return object(schemas["Action"])
 }
 
 type schemaBody struct {

@@ -9,7 +9,7 @@ Two consecutive full runs passed **39 cases** each. Following the external revie
 the final run passes **40 cases**, adding a check of the live published Desktop
 coordinate guidance; all three runs include 51 intentionally rejected calls.
 
-The inventory comes from Open WebUI's actual `get_terminal_tools`, after its
+The inventory comes from Open WebUI's actual `get_terminal_tools` (`get_machine_tools` since Open WebUI 0.13.5; the contract script now uses the new name), after its
 OpenAPI conversion and `display_file` adapter. Tests invoke those returned
 callables directly with fixed inputs, without model inference. Requests use the
 same configured gateway connection and authenticated user/chat headers as chat

@@ -7,6 +7,9 @@
 > Desktop/Browser. KasmVNC, eigener Desktop-Player, Portlinks und KI-Admin-Tools
 > wurden entfernt; zeitlich begrenzte Freigaben zeigen nur noch Bilder.
 > Chromium ist der einzige Browser, beide Standardprofile verwenden Sysbox.
+> Hinweis: Der Stand ist inzwischen auf Open WebUI 0.13.5 und Open Terminal
+> 0.18.9 angehoben (Open WebUI nennt Terminal-Server jetzt „Machines“,
+> `/api/v1/machines/<id>/`). Diese Analyse wurde dafür nicht neu erstellt.
 > Aktueller Vertrag und Migrationsstatus: [Native Integration](native-integration.md),
 > [Werkzeugprüfung](native-tool-validation.md), [Image-Vergleich](open-terminal-image-review.md).
 > Die historischen Vorschläge unten sind keine aktuelle Aufgabenliste oder

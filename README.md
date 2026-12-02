@@ -12,7 +12,7 @@ Per-user Open Terminal containers for Open WebUI. Every user gets an isolated de
 ## Focus since Open WebUI 0.13
 
 Open WebUI's native workspace now provides Desktop, Browser, files, Git,
-terminals and app previews through Open Terminal 0.16. Termiplus focuses on
+terminals and app previews through Open Terminal 0.18. Termiplus focuses on
 isolating and routing each user's workspace, its lifecycle, persistent homes,
 backups and access management. **KasmVNC and our separate interactive desktop
 player and port-forwarding UI have been removed.**
@@ -130,7 +130,7 @@ published images. The local builds below are an alternative for development.
 ## Quick start (dedicated VM)
 
 Requirements: Linux VM, Docker 25+ and Sysbox for the bundled desktop policies.
-Use Open WebUI 0.13+ and Open Terminal 0.17.8. Go 1.24+ is needed for Go checks.
+Use Open WebUI 0.13.5+ and Open Terminal 0.18.9. Go 1.24+ is needed for Go checks.
 
 ```bash
 # 1. Runtime: install Sysbox for the bundled desktop policies, then
@@ -144,8 +144,8 @@ docker info | grep -i runtimes                       # must list sysbox-runc for
 #    terminals resolve with or without it.
 
 # 2. Build the base and complete workspace (pin your deployed image by digest)
-docker build -t ot-terminal:0.17.8 image/
-docker build --build-arg BASE=ot-terminal:0.17.8 -t ot-desktop:0.17.8 image/desktop
+docker build -t ot-terminal:0.18.9 image/
+docker build --build-arg BASE=ot-terminal:0.18.9 -t ot-desktop:0.18.9 image/desktop
 
 # 3. Secrets, each 64 hex chars. gateway and sockproxy run as uid/gid 65534 and
 #    read them through Compose's file secrets, which keep the host file mode:
@@ -160,7 +160,7 @@ done
 
 # 4. Settings for compose (deploy/.env is gitignored)
 cat > deploy/.env <<ENV
-TERMINAL_IMAGE=ot-desktop:0.17.8
+TERMINAL_IMAGE=ot-desktop:0.18.9
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV
 
@@ -217,9 +217,25 @@ Open WebUI also sends a few requests without a user (connection check, OpenAPI s
 
 ## Native Desktop and Browser
 
-Use Open WebUI **0.13+** and the bundled Open Terminal **0.17.8** image. Native
-terminal connections provide Desktop, Browser, files, Git, events and local app
+Use Open WebUI **0.13.5+** and the bundled Open Terminal **0.18.9** image. Native
+machine connections (called terminal servers before Open WebUI 0.13.5) provide Desktop, Browser, files, Git, events and local app
 previews. Termiplus supplies isolation, user/chat routing, homes and lifecycle.
+Open WebUI 0.13.5 renamed "Terminals" to "Machines" (admin API
+`/api/v1/configs/machines`, proxy `/api/v1/machines/<id>/`). The gateway URL
+and key are unchanged. Open Terminal 0.18 settings in the image:
+
+- Coding agents are off (`OPEN_TERMINAL_ENABLE_AGENTS=false`). Open WebUI asks
+  for them on every model list, which would start agent CLIs as the user. To
+  allow some, set `OPEN_TERMINAL_ENABLE_AGENTS=true` and, optionally,
+  `OPEN_TERMINAL_AGENTS=claude-code,codex` in the container environment.
+- At most 16 terminal sessions per container (`OPEN_TERMINAL_MAX_SESSIONS=16`).
+  Open Terminal 0.18 has no limit by default.
+- Shells survive a client disconnect. The gateway idle timeout still stops an
+  idle container, and that ends its shells and background jobs.
+- A folder workspace sends the session id `folder:<id>:<user>`. Under an
+  ephemeral policy it gets its own sandbox, not the sandbox of a chat in that
+  folder.
+
 Both shipped policies include desktop and browser support. Select the workspace's connection in the chat; human and assistant then use
 the same native display and tools. MCP provisioning does not switch connections.
 
@@ -505,7 +521,8 @@ curl -H "Authorization: Bearer $KEY" -H "X-User-Id: alice" -H "Content-Type: app
 ## Status
 
 The native integration was verified locally on 2026-11-05 with Open WebUI
-0.13.0, Open Terminal 0.16.0 and Sysbox. `make check`, the complete native image
+0.13.0, Open Terminal 0.16.0 and Sysbox. The move to Open WebUI 0.13.5 and
+Open Terminal 0.18.9 is not yet verified live (see the changelog). `make check`, the complete native image
 smoke test and two consecutive deterministic runs covering all 23 published
 native tools pass. See [validation scope and reproduction](docs/native-tool-validation.md)
 and [migration status](docs/native-integration.md). These checks do not establish

@@ -76,7 +76,7 @@ and [backup](objects/storage/backup.md).
 
 ## Native workspace integration (2026-11-04)
 
-Open WebUI 0.13 + Open Terminal 0.16 own interactive Desktop, Browser, Git,
+Open WebUI 0.13.5 + Open Terminal 0.18.9 own interactive Desktop, Browser, Git,
 files, terminals, events and app previews. Termiplus owns container isolation,
 user/policy/chat routing, homes, backups, entitlements and human administration.
 See [native Desktop](processes/desktop-stream.md),
@@ -111,8 +111,8 @@ unknown-key warnings into failed native actions with partial-batch progress.
 Native schema guidance
 uses the Linux display's 1280×800 pixel size; smoke tests verify that contract.
 
-`.github/scripts/native-tool-contract.py` resolves Open WebUI's actual terminal
-callables and deterministically tests every published model tool, parameter and
+`.github/scripts/native-tool-contract.py` resolves Open WebUI's actual machine
+callables (`get_machine_tools`; terminal servers are called Machines since 0.13.5) and deterministically tests every published model tool, parameter and
 Desktop/Browser action against a disposable scratch chat. Its independent DOM
 oracle is `.github/scripts/native-tool-fixture.py`; results and scope are in
 [tool validation](../docs/native-tool-validation.md). Inventory drift fails coverage;

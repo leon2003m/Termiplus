@@ -17,7 +17,7 @@ on the three narrowly matched native view endpoints. Other sockets retain
 first-frame auth. Source: `internal/gateway/ws.go:serveWebSocket`,
 `internal/gateway/gateway.go:ServeHTTP`, `internal/gateway/native_test.go`.
 
-The image uses Open Terminal 0.16, XFCE and TigerVNC's Unix socket. No second
+The image uses Open Terminal 0.18.9, XFCE and TigerVNC's Unix socket. No second
 Kasm server, VNC password, owner stream listener, player or port 6901 exists.
 Source: `image/Dockerfile`, `image/desktop/Dockerfile`.
 

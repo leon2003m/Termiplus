@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade to Open Terminal 0.18.9 (`image/Dockerfile`) and Open WebUI 0.13.5.
+  Open WebUI 0.13.5 renamed terminal servers to Machines (`/api/v1/machines/`,
+  `/api/v1/configs/machines`); the test harness and the native tool contract
+  script use the new names. Not yet verified live with Docker.
+- The image turns Open Terminal coding agents off
+  (`OPEN_TERMINAL_ENABLE_AGENTS=false`). Open WebUI asks for them on every model
+  list, which would start agent CLIs in the user's container. Set
+  `OPEN_TERMINAL_ENABLE_AGENTS` and `OPEN_TERMINAL_AGENTS` to allow some. The
+  image also sets `OPEN_TERMINAL_MAX_SESSIONS=16`, the former default, because
+  Open Terminal 0.18 has no session limit by default.
+
+### Fixed
+
+- The Desktop schema annotation found the Action schema by a fixed component
+  name. Open Terminal 0.18 defines an Action for the Desktop and one for the
+  Browser, so the name changes and models lost the pixel guidance. The gateway
+  now follows the request body of `/desktop/action`, and the screenshot and
+  action descriptions are edited even if the schema is not found.
+- The first WebSocket message is decoded with exact numbers. A large integer
+  field such as `cursor` is no longer rounded.
+
+### Notes
+
+- Shells in Open Terminal 0.18 survive a client disconnect, but the gateway idle
+  stop still ends an idle container and its shells.
+- A folder workspace in Open WebUI 0.13.5 sends the session id
+  `folder:<id>:<user>`. Under an ephemeral policy it gets its own sandbox,
+  separate from the chats in that folder.
+
 ### Security
 
 - The gateway now refuses a request that repeats `X-User-Id` or

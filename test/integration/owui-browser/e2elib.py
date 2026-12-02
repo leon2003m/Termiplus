@@ -113,7 +113,7 @@ def register_connections(tok, mcp=True):
     conns = [{"id": "tp-" + p, "name": n, "enabled": True, "url": "http://gateway:8080/p/" + p,
               "path": "/openapi.json", "key": GW_KEY, "auth_type": "bearer", "config": {"access_grants": PUBLIC}}
              for p, n in POLICIES]
-    code, d = owui("POST", "/api/v1/configs/terminal_servers", {"TERMINAL_SERVER_CONNECTIONS": conns}, tok)
+    code, d = owui("POST", "/api/v1/configs/machines", {"MACHINE_CONNECTIONS": conns}, tok)
     if code != 200:
         raise RuntimeError("terminal connections: %s %s" % (code, redact(d)))
     if mcp:
@@ -260,9 +260,26 @@ def open_chat(page, terminal=None, tools=True, model="stub"):
     page.wait_for_selector("#chat-input", timeout=60000)
     page.wait_for_timeout(800)
     if terminal:
-        page.get_by_role("button", name="Terminal").click()
-        page.get_by_text(terminal, exact=True).first.click()
-        page.wait_for_timeout(500)
+        pick_terminal(page, terminal)
+
+
+# The picker button: "Terminal" up to Open WebUI 0.13.3, "Machine" from 0.13.5.
+PICKER = re.compile(r"^(Terminal|Machine)$")
+# The remembered selection: selectedTerminalId up to 0.13.3, selectedMachineId from 0.13.5.
+SELECTION_KEYS = ("selectedTerminalId", "selectedMachineId")
+
+
+def pick_terminal(page, terminal):
+    """Select a terminal in the chat's picker (the button names it before 0.13.5 and after)."""
+    page.get_by_role("button", name=PICKER).first.click()
+    page.get_by_text(terminal, exact=True).first.click()
+    page.wait_for_timeout(500)
+
+
+def remember_terminal(page, terminal_id):
+    """Set or clear the selection Open WebUI restores on load, under both key names."""
+    page.evaluate("([ks, v]) => ks.forEach(k => v ? localStorage.setItem(k, v) : localStorage.removeItem(k))",
+                  [list(SELECTION_KEYS), terminal_id])
 
 
 def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_before=None):
