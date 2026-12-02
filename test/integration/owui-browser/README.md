@@ -7,3 +7,9 @@ part of CI and not part of `make check` (only its shell scripts are linted).
 
 `remote.sh` copies the checkout to a VM and runs `run.sh` there; see the header
 of `run.sh` for the sub-commands and `e2e.py` for the check names.
+
+`14_console_actions` covers the console's per-session Reset and Share (create
+and revoke), the Wipe home button (hidden by default, shown with
+`ALLOW_HOME_REMOVE=1`, never confirmed there) and the chat panel's "Open
+console" fallback after a failed Restart. It runs alone with
+`run.sh test 14_console_actions` after `run.sh up`.
