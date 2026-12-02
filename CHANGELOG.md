@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- The console has a "Wipe home" button for persistent sessions (only when the
+  deployment allows home removal). Open WebUI 0.13.5 drops the confirmation of
+  the chat panel, so Restart, Reset (wipe home) and Share screen fail there.
+  The panel now shows an "Open console" button next to a failed action. The
+  person confirms the action in the console.
+
 ### Changed
 
 - Upgrade to Open Terminal 0.18.9 (`image/Dockerfile`) and Open WebUI 0.13.5.

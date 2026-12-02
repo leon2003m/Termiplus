@@ -169,7 +169,18 @@ button:disabled{opacity:.5;cursor:default}
         if (isState(r)) { render(r); if (!(r.errors && Object.keys(r.errors).length)) status(note); return; }
         status(note); return refresh(true);
       })
-        .catch(function (e) { status(e.message, true); })
+        .catch(function (e) {
+          status(e.message, true);
+          // A confirmed action that failed can be finished in the console,
+          // where the person confirms. The confirmation is never sent any
+          // other way.
+          if (destructive && b.parentNode) {
+            var old = b.parentNode.querySelector(".console-fallback");
+            if (old) old.remove();
+            var con = linkButton("Open console", consoleURL);
+            if (con) { con.className = "console-fallback"; b.parentNode.insertBefore(con, b.nextSibling); resize(); }
+          }
+        })
         .then(function () { b.disabled = false; armed = false; b.textContent = label; b.classList.remove("armed"); });
     };
     return b;
@@ -184,8 +195,10 @@ button:disabled{opacity:.5;cursor:default}
     items.forEach(function (it) { box.appendChild(row(it)); });
   }
 
+  var consoleURL = null;
   function render(state) {
     state = state || {};
+    if (state.console_url) consoleURL = state.console_url;
     var names = {};
     (state.workspaces || []).forEach(function (w) { if (w.label) names[w.name] = w.label; });
     function wsName(n) { return names[n] || n; }

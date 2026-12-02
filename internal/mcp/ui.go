@@ -81,7 +81,7 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 	owui, known := u.ids.Lookup(p.UserID)
 
 	if rest == "me" && r.Method == http.MethodGet {
-		uiJSON(w, http.StatusOK, map[string]any{"linked": known, "roles": nonNil(p.Roles)})
+		uiJSON(w, http.StatusOK, map[string]any{"linked": known, "roles": nonNil(p.Roles), "home_remove": u.srv.homeRemove})
 		return
 	}
 	// Admin pages manage the deployment, not the admin's own sessions, so they
@@ -131,6 +131,20 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 		u.run(w, r, p, "reset_workspace", map[string]any{
 			"session_id": strings.TrimSuffix(strings.TrimPrefix(rest, "sessions/"), "/reset"), "_confirmed": true,
 		})
+	case strings.HasPrefix(rest, "sessions/") && strings.HasSuffix(rest, "/wipe-home") && r.Method == http.MethodPost:
+		// The factory reset. It lives here because chat hosts may drop the
+		// panel's confirmation; the person clicking is the human in the loop.
+		// The deployment setting is checked here too (the gateway also refuses).
+		id := strings.TrimSuffix(strings.TrimPrefix(rest, "sessions/"), "/wipe-home")
+		if id == "" || strings.Contains(id, "/") {
+			uiError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if !u.srv.homeRemove {
+			uiError(w, http.StatusNotFound, "not found")
+			return
+		}
+		u.run(w, r, p, "wipe_home", map[string]any{"session_id": id, "_confirmed": true})
 	case strings.HasPrefix(rest, "snapshots/") && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 		// snapshots/<workspace> (GET list, POST create) and
 		// snapshots/<workspace>/<id>/restore (POST)
