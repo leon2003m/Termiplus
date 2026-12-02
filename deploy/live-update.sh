@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2317 # step_* functions are called by name from deploy()
+# Deploy one commit of this repository to a running termiplus stack, with
+# automatic rollback when the health checks fail.
+#
+#   deploy/live-update.sh [--dry-run] [--config FILE] <commit>
+#
+#   --dry-run   print every command, change nothing. With SIMULATE_FAIL=1 the
+#               first health check fails, so the rollback path is printed too.
+#   --config    shell KEY=value file (default: $LIVE_UPDATE_CONF)
+#
+# Steps: tag the current images :pre-<stamp>, back up config files, check out
+# <commit> in LIVE_DIR (detached), build images, compose up, firewall
+# --if-needed, health checks. On any failure: retag the pre images, check out
+# the previous commit, compose up, firewall, health checks again.
+#
+# Open WebUI itself (the chat service) is not touched. The script prints
+# OWUI_TARGET_VERSION=<ver> (from the test pin in the deployed commit) so the
+# caller can hand it on.
+#
+# Config keys (environment variables work too; the file wins):
+#   LIVE_DIR        (required) git worktree of the live stack; it must have remote "origin"
+#   PROJECT         (required) compose project name
+#   PROJECT_DIR     (required) compose --project-directory
+#   COMPOSE_FILES   (required) space separated compose files (paths as seen from PROJECT_DIR)
+#   REGISTRY        (required) image prefix, e.g. registry.example/org
+#   TAG             (required) image tag the compose files use, e.g. the stack version
+#   BACKUP_DIR      (required) backups go to BACKUP_DIR/<stamp>
+#   BACKUP_FILES    space separated config files to back up (default: none)
+#   HEALTH_PROBE    command that prints an HTTP status code (default: none), for
+#                   example: docker exec <chat> curl -s -o /dev/null -w '%{http_code}' http://<gw>/health
+#   HEALTH_EXPECT   status code the probe must print (default 401)
+#   HEALTH_RETRIES  attempts (default 30), HEALTH_INTERVAL seconds between them (default 5)
+#   FIREWALL_TIMER  systemd timer that must be active (default termiplus-firewall-watch.timer;
+#                   empty = skip)
+#   SUDO            privilege command for firewall.sh (default sudo)
+#
+# Exit codes: 0 deployed and healthy; 1 failed, rolled back, healthy again;
+# 2 failed and still unhealthy after the rollback; 64 usage or config error.
+set -euo pipefail
+
+DRY=0
+CONF="${LIVE_UPDATE_CONF:-}"
+COMMIT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --config) shift; [ $# -gt 0 ] || { echo "--config needs a file" >&2; exit 64; }; CONF="$1" ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -*) echo "unknown option: $1" >&2; exit 64 ;;
+    *) [ -z "$COMMIT" ] || { echo "one commit only" >&2; exit 64; }; COMMIT="$1" ;;
+  esac
+  shift
+done
+[ -n "$COMMIT" ] || { echo "usage: $0 [--dry-run] [--config FILE] <commit>" >&2; exit 64; }
+[[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || { echo "commit must be a hex sha" >&2; exit 64; }
+if [ -n "$CONF" ]; then
+  [ -f "$CONF" ] || { echo "config file not found" >&2; exit 64; }
+  # shellcheck disable=SC1090
+  . "$CONF"
+fi
+for k in LIVE_DIR PROJECT PROJECT_DIR COMPOSE_FILES REGISTRY TAG BACKUP_DIR; do
+  [ -n "${!k:-}" ] || { echo "config key $k is required" >&2; exit 64; }
+done
+BACKUP_FILES="${BACKUP_FILES:-}"
+HEALTH_PROBE="${HEALTH_PROBE:-}"
+HEALTH_EXPECT="${HEALTH_EXPECT:-401}"
+HEALTH_RETRIES="${HEALTH_RETRIES:-30}"
+HEALTH_INTERVAL="${HEALTH_INTERVAL:-5}"
+FIREWALL_TIMER="${FIREWALL_TIMER-termiplus-firewall-watch.timer}"
+SUDO="${SUDO:-sudo}"
+SIMULATE_FAIL="${SIMULATE_FAIL:-0}"
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+IMAGES=(gateway sockproxy mcp dns-forwarder terminal desktop)
+PREV_COMMIT=""
+FAILED_STEP=""
+HEALTH_CALLS=0
+
+log() { echo "live-update: $*"; }
+
+# run <command...>: execute, or only print in dry-run mode.
+run() {
+  if [ "$DRY" = 1 ]; then
+    printf '+'; printf ' %q' "$@"; printf '\n'
+    return 0
+  fi
+  "$@"
+}
+
+compose() {
+  local args=() f
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  run docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" "$@"
+}
+
+image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
+
+# ------------------------------------------------------------------- steps
+
+step_backup() {
+  local f
+  run mkdir -p "$BACKUP_DIR/$STAMP" || return 1
+  for f in $BACKUP_FILES; do
+    if [ "$DRY" = 1 ] || [ -e "$f" ]; then
+      run cp -a "$f" "$BACKUP_DIR/$STAMP/" || return 1
+    else
+      log "backup: $f does not exist, skipped"
+    fi
+  done
+}
+
+step_tag_pre() {
+  local i src
+  for i in "${IMAGES[@]}"; do
+    src="$REGISTRY/termiplus-$i:$TAG"
+    if [ "$DRY" = 1 ] || image_exists "$src"; then
+      run docker tag "$src" "$REGISTRY/termiplus-$i:pre-$STAMP" || return 1
+    else
+      log "image $src not present, not tagged"
+    fi
+  done
+}
+
+step_checkout() {
+  run git -C "$LIVE_DIR" fetch --quiet origin || return 1
+  run git -C "$LIVE_DIR" checkout --quiet --detach "$COMMIT" || return 1
+}
+
+dns_changed() {
+  # True when deploy/dns-forwarder differs between the previous and the new commit,
+  # or when that cannot be decided.
+  [ -n "$PREV_COMMIT" ] || return 0
+  if [ "$DRY" = 1 ]; then
+    git -C "$LIVE_DIR" diff --quiet "$PREV_COMMIT" "$COMMIT" -- deploy/dns-forwarder 2>/dev/null && return 1
+    return 0
+  fi
+  ! git -C "$LIVE_DIR" diff --quiet "$PREV_COMMIT" "$COMMIT" -- deploy/dns-forwarder
+}
+
+step_build() {
+  local rev t
+  rev="$COMMIT"
+  if [ "$DRY" = 0 ]; then rev="$(git -C "$LIVE_DIR" rev-parse HEAD)"; fi
+  for t in gateway sockproxy mcp; do
+    run docker build --build-arg "VERSION=$TAG" --build-arg "REVISION=$rev" --target "$t" \
+      -t "$REGISTRY/termiplus-$t:$TAG" "$LIVE_DIR" || return 1
+  done
+  run docker build -t "$REGISTRY/termiplus-terminal:$TAG" "$LIVE_DIR/image" || return 1
+  run docker build --build-arg "BASE=$REGISTRY/termiplus-terminal:$TAG" \
+    -t "$REGISTRY/termiplus-desktop:$TAG" "$LIVE_DIR/image/desktop" || return 1
+  if dns_changed; then
+    run docker build -t "$REGISTRY/termiplus-dns-forwarder:$TAG" "$LIVE_DIR/deploy/dns-forwarder" || return 1
+  else
+    log "deploy/dns-forwarder unchanged, image not rebuilt"
+  fi
+}
+
+step_up() {
+  compose up -d --no-build --remove-orphans
+}
+
+step_firewall() {
+  run "$SUDO" "$LIVE_DIR/deploy/firewall.sh" --if-needed
+}
+
+# One health pass. Prints the reason and returns 1 when something is wrong.
+health_once() {
+  local ids id name ec state health code bad=0 line
+  HEALTH_CALLS=$((HEALTH_CALLS + 1))
+  if [ "$DRY" = 1 ]; then
+    run docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" ps -a -q
+    run docker inspect --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "<project containers>"
+    [ -z "$HEALTH_PROBE" ] || echo "+ $HEALTH_PROBE   (expect $HEALTH_EXPECT)"
+    [ -z "$FIREWALL_TIMER" ] || run systemctl is-active --quiet "$FIREWALL_TIMER"
+    if [ "$SIMULATE_FAIL" = 1 ] && [ "$HEALTH_CALLS" -le "$HEALTH_RETRIES" ]; then
+      log "SIMULATE_FAIL: health check fails (attempt $HEALTH_CALLS)"
+      return 1
+    fi
+    return 0
+  fi
+  local args=() f
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  ids="$(docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" ps -a -q 2>/dev/null || true)"
+  if [ -z "$ids" ]; then log "health: no project containers"; return 1; fi
+  for id in $ids; do
+    line="$(docker inspect --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id")"
+    read -r name state ec health <<<"$line"
+    if [ "$state" = exited ] && [ "$ec" = 0 ]; then continue; fi  # finished one-shot job
+    if [ "$state" != running ]; then log "health: $name is $state"; bad=1; continue; fi
+    if [ -n "$health" ] && [ "$health" != healthy ]; then log "health: $name is $health"; bad=1; fi
+  done
+  if [ -n "$HEALTH_PROBE" ]; then
+    code="$(bash -c "$HEALTH_PROBE" 2>/dev/null || true)"
+    if [ "$code" != "$HEALTH_EXPECT" ]; then log "health: probe returned '${code}', expected $HEALTH_EXPECT"; bad=1; fi
+  fi
+  if [ -n "$FIREWALL_TIMER" ] && ! systemctl is-active --quiet "$FIREWALL_TIMER"; then
+    log "health: $FIREWALL_TIMER is not active"; bad=1
+  fi
+  return "$bad"
+}
+
+health_wait() {
+  local n=1
+  while :; do
+    if health_once; then log "health OK"; return 0; fi
+    # A dry run never waits: one simulated attempt is enough.
+    if [ "$n" -ge "$HEALTH_RETRIES" ] || [ "$DRY" = 1 ]; then
+      return 1
+    fi
+    n=$((n + 1))
+    sleep "$HEALTH_INTERVAL"
+  done
+}
+
+deploy() {
+  local s
+  for s in backup tag_pre checkout build up firewall health; do
+    log "step: $s"
+    if [ "$s" = health ]; then health_wait || { FAILED_STEP=health; return 1; }
+    else "step_$s" || { FAILED_STEP="$s"; return 1; }
+    fi
+  done
+}
+
+rollback() {
+  local i pre rc=0
+  log "ROLLBACK to ${PREV_COMMIT:-unknown} (images :pre-$STAMP)"
+  for i in "${IMAGES[@]}"; do
+    pre="$REGISTRY/termiplus-$i:pre-$STAMP"
+    if [ "$DRY" = 1 ] || image_exists "$pre"; then
+      run docker tag "$pre" "$REGISTRY/termiplus-$i:$TAG" || rc=1
+    fi
+  done
+  if [ -n "$PREV_COMMIT" ]; then
+    run git -C "$LIVE_DIR" checkout --quiet --detach "$PREV_COMMIT" || rc=1
+  else
+    log "previous commit unknown, checkout not reverted"; rc=1
+  fi
+  step_up || rc=1
+  step_firewall || rc=1
+  SIMULATE_FAIL=0
+  health_wait || rc=1
+  return "$rc"
+}
+
+# -------------------------------------------------------------------- main
+
+if [ "$DRY" = 1 ]; then log "DRY RUN, nothing is executed"; fi
+PREV_COMMIT="$(git -C "$LIVE_DIR" rev-parse HEAD 2>/dev/null || true)"
+log "target $COMMIT, previous ${PREV_COMMIT:-unknown}, stamp $STAMP"
+
+if deploy; then
+  OWUI_TARGET=""
+  pin="$LIVE_DIR/test/integration/owui-browser/run.sh"
+  if [ "$DRY" = 0 ] && [ -f "$pin" ]; then
+    # shellcheck disable=SC2016 # the ${...} is literal text in run.sh
+    OWUI_TARGET="$(sed -n 's/^OWUI_IMAGE="\${OWUI_IMAGE:-ghcr\.io\/open-webui\/open-webui:\([0-9][0-9.]*\)-slim}"$/\1/p' "$pin" | head -n1)"
+  fi
+  log "deployed $COMMIT, healthy"
+  echo "OWUI_TARGET_VERSION=$OWUI_TARGET"
+  exit 0
+fi
+
+log "FAILED at step: $FAILED_STEP"
+if rollback; then
+  log "rolled back to ${PREV_COMMIT:-unknown}, health OK. SUMMARY: update to $COMMIT failed at $FAILED_STEP, old version restored"
+  exit 1
+fi
+log "SUMMARY: update to $COMMIT failed at $FAILED_STEP and the stack is NOT healthy after the rollback; manual action needed"
+exit 2
