@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
 ### Added
 
 - The console has a "Wipe home" button for persistent sessions (only when the
@@ -12,8 +14,16 @@ All notable changes to this project are documented here. The format is based on 
   The panel now shows an "Open console" button next to a failed action. The
   person confirms the action in the console.
 - Browser E2E check `14_console_actions` covers the console's Reset and
-  Wipe home buttons and the panel's "Open console" fallback. Not yet run in a
-  VM.
+  Wipe home buttons and the panel's "Open console" fallback.
+- Forgejo CI runs three more jobs on the primary repository: govulncheck
+  (Go vulnerabilities), gitleaks (secret scan of all branches, tags and the full
+  history) and trivy (Go dependencies, Dockerfiles, compose files and secrets).
+  A short fuzz job (`make fuzz`) also runs on each push and pull request.
+  Updatecli keeps the new pins current.
+- Many new tests cover the trust boundaries: the gateway, the socket proxy
+  start-up refusals, the MCP clients, the destructive home tools, network
+  policy writes, config helpers, the MQTT TLS path, and fuzz targets for the
+  parsers. The CI allowlist accepts the fake test keys in `cmd/` test files.
 
 ### Changed
 
@@ -28,10 +38,19 @@ All notable changes to this project are documented here. The format is based on 
   image also sets `OPEN_TERMINAL_MAX_SESSIONS=16`, the former default, because
   Open Terminal 0.18 has no session limit by default.
 
+- Dependency updates: Go 1.27.4, staticcheck 2026.2.2, Keycloak 26.8.2,
+  oauth2-proxy v7.15.6, and new digests for `debian:trixie-slim` and
+  `postgres:17-alpine`. The integration test uses the same Keycloak version
+  as the deployment.
+
 ### Removed
 
 - Removed: screen sharing (view-only share links and the screenshot stream). The
-  code is archived on branch `archive/screen-share`.
+  code is archived on branch `archive/screen-share`. The `share_desktop` tool,
+  the share listener, the `desk-stream-auth` container and its cookie secret
+  (`dstream_oidc_cookie_secret`) are gone. Operators can delete
+  `DESKTOP_STREAM_URL` and the dstream secret from their deployment. Old
+  `/share/` links return 404.
 
 ### Fixed
 
@@ -42,6 +61,12 @@ All notable changes to this project are documented here. The format is based on 
   action descriptions are edited even if the schema is not found.
 - The first WebSocket message is decoded with exact numbers. A large integer
   field such as `cursor` is no longer rounded.
+- MCP callers no longer see a non-JSON error body (for example a router or
+  proxy page) from the gateway. Only the JSON detail of the gateway goes
+  through. Other bodies become the HTTP status text.
+- An incomplete network policy rollback no longer starts its error with
+  `<nil>`.
+- A flaky gateway test (recreate of a removed container) is now deterministic.
 
 ### Notes
 
@@ -53,6 +78,15 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- `GET /openapi.json` is now always served by the spec container, also when
+  the request names a user. Before, the tool schema came from that user's own
+  container. The user controls the processes there, and Open WebUI can cache
+  the schema for all users. One user could therefore change the tool
+  descriptions that other users see.
+- The Docker API client now escapes container and volume names in request
+  paths. It refuses an unclean path (empty name, `.` or `..`) before it sends
+  a request. All callers already pass validated names. This is defence in
+  depth.
 - The gateway now refuses a request that repeats `X-User-Id` or
   `X-Session-Id` (400), or `Authorization` or `X-Admin-Key` (401), on the
   terminal API, WebSocket upgrades, `/control/v1` and `/admin`. Before, it
@@ -70,18 +104,12 @@ All notable changes to this project are documented here. The format is based on 
   and address of the gateway or Keycloak when one of them cannot be reached.
   The caller now sees "backend unavailable, try again later"; the details go
   to the MCP log and the audit log.
-- The console and screen-share sign-in (`desk-auth`, `desk-stream-auth`)
-  now refreshes its session with Keycloak every 5 minutes and ends it after
+- The console sign-in (`desk-auth`) now refreshes its session with Keycloak every 5 minutes and ends it after
   8 hours. Before, oauth2-proxy's defaults kept a session for 7 days without
   re-checking, so a user removed from a group or disabled in Keycloak kept
   access until the cookie expired. The realm now caps a sign-in at 8 hours
   (SSO Session Max). Keycloak imports the realm only on first start, so set
   that value by hand on existing deployments (see `docs/deploy-alpha.md` §6).
-- The screen-share sign-in proxy (`desk-stream-auth`) no longer writes request
-  logs. A share link carries its token in the URL path and the viewer polls
-  it every five seconds, so every viewed token ended up in `docker logs`.
-  Anyone who read those logs and can sign in could open a share that was
-  not limited to one recipient. Sign-in events are still logged.
 - The sockproxy home-archive filter now refuses a hard link that points at or
   through a symlink earlier in the same archive. Such a link gave the symlink a
   second name that the "nothing below a symlink" check did not track, so later
@@ -118,13 +146,12 @@ All notable changes to this project are documented here. The format is based on 
   create a bounded home, then import the export; or remove `HOME_VOLUME_SIZE`.
   Raising the size later is fine: existing homes keep their smaller quota and
   still start.
-- The MCP console (`:8091`) and share (`:8093`) listeners now answer only
-  connections from their own sign-in proxy. Before, any container that could
-  reach them, such as the gateway or the other proxy, could send forged
+- The MCP console listener (`:8091`) now answers only connections from its
+  own sign-in proxy. Before, any container that could reach it, such as the
+  gateway, could send forged
   `X-Forwarded-User` / `X-Forwarded-Groups` headers and act as any user,
-  including an admin. Deployments that rename the proxy services must set
-  `UI_TRUSTED_PEER` and `STREAM_TRUSTED_PEER` (defaults `desk-auth` and
-  `desk-stream-auth`), or both listeners answer 401.
+  including an admin. Deployments that rename the proxy service must set
+  `UI_TRUSTED_PEER` (default `desk-auth`), or the listener answers 401.
 - The gateway now refuses snapshot list, download, delete and restore requests
   while the home volume exists with another user's owner label (404, logged).
   Before, the snapshot directory was chosen by name alone. A failed volume check
@@ -139,15 +166,6 @@ All notable changes to this project are documented here. The format is based on 
   `X-Admin-Key` header to the workspace. Only `Cookie` and `X-Proxy-Token`
   were removed before, so a client that sent a service key by mistake would
   have handed it to a user-controlled container.
-- `share_desktop` no longer creates a screen-share link to a desktop session
-  whose workspace its owner is no longer entitled to. Before, a session started
-  while the owner was entitled could still be shared after the administrator
-  removed the workspace from the owner's groups. Links made earlier still run
-  until they expire (at most 24 hours) or are revoked.
-- `share_desktop` with `for_user` no longer tells a missing account apart from
-  a disabled one, and an owner who already has the maximum of active links gets
-  that error before any directory lookup. Before, repeated refused requests
-  could be used to test which usernames exist and which are disabled.
 - Refused tool calls are still audited, but no longer with their arguments,
   and their error text is capped at 256 bytes. Before, any signed-in user could
   send padded refused calls until real changes were rotated out of the audit log.
