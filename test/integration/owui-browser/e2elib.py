@@ -282,18 +282,30 @@ def remember_terminal(page, terminal_id):
                   [list(SELECTION_KEYS), terminal_id])
 
 
-def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_before=None):
+def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_before=None, fenced=True):
     """Type a script (one or more @@call lines) and wait for the stub's final text.
+
+    The script is sent inside a fenced code block (fenced=True): Open WebUI shows
+    a code block and does not read "$...$" in a command as math. The stub ignores
+    the fence lines. The send button is clicked, not Enter, because Enter inside
+    a code block of the editor may add a line instead of sending.
 
     Returns the text of the last assistant message ('' on timeout)."""
     box = page.locator("#chat-input")
     box.click()
+    if fenced:
+        script = "```\n" + script + "\n```"
     lines = script.split("\n")
     for i, line in enumerate(lines):
         page.keyboard.insert_text(line)
         if i < len(lines) - 1:
             page.keyboard.press("Shift+Enter")
-    page.keyboard.press("Enter")
+    button = page.locator("#send-message-button")
+    page.wait_for_timeout(300)
+    if fenced and button.count():
+        button.first.click()
+    else:
+        page.keyboard.press("Enter")
     deadline = time.time() + timeout
     while time.time() < deadline:
         page.wait_for_timeout(1000)
