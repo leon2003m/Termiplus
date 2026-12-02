@@ -10,10 +10,11 @@ The repository holds the tools. The host timer and the host config live outside 
 2. The guards run. A failed guard ends the run quietly and writes the reason to the log.
 3. `scripts/upstream-check.sh` reads the pins and asks the GitHub API for the latest release of each upstream. Prereleases and drafts are ignored. A pin is never lowered.
 4. If nothing is new and `dev` has not moved since the last green run, the run ends.
+   If an open pull request from a `chore/upstream-*` branch exists for the same target versions, the run ends quietly. The script notifies once ("PR #N for these versions is still open"). If the branch exists on `origin` without an open pull request, the run also ends quietly and notifies once. The script never creates a second branch for the same versions.
 5. The script creates a worktree of `origin/dev`, applies the new pins and runs `make check`. Any finding of `make check` fails the run. No allowlist or bypass is ever added.
 6. The script starts the VM, waits for ssh and runs `test/integration/owui-browser/remote.sh` with `BUILD=1`. The VM is always stopped at the end, also after a failure or a timeout.
 7. If all is green, the script commits the bump on `chore/upstream-owui-<v>-ot-<v>` and pushes only that branch. It never pushes `main`, never force-pushes and never creates tags.
-8. The script opens a pull request to `dev` through the Forgejo API. It polls the commit status until the required CI is green. It merges only after that. If CI fails or times out, the pull request stays open.
+8. The script opens a pull request to `dev` through the Forgejo API. It polls the commit status. The combined state must be `success`. Each context in `REQUIRED_CONTEXTS` must also be present with state `success`. The default contexts are `CI / lint (pull_request)` and `CI / test (pull_request)`. The merge request carries `head_commit_id`, so Forgejo refuses the merge if the branch moved. The CI wait ends at the hard stop at the latest. If CI fails or the wait ends, the pull request stays open, the run is red and nothing is merged.
 9. If `AUTO_DEPLOY=1`, the script runs `deploy/live-update.sh`. If that succeeds and the Open WebUI version changed, it calls `$OWUI_HOOK <version>`. If `live-update.sh` fails, the hook is not called.
 10. The script sends one short message through `NOTIFY`. The message holds no secret.
 
@@ -44,24 +45,42 @@ Each guard ends the run quietly.
 |---|---|
 | Start window | No start before `WINDOW_START` (01:00) and none after `LATEST_START` (01:50). |
 | Lock | `flock` on `LOCK_FILE`. A second run stops. |
-| Owner active | A local graphical session (x11 or wayland) that is active and not idle. Turn it off with `IDLE_GUARD=0`. |
+| Owner active | See "Idle guard" below. Turn it off with `IDLE_GUARD=0`. |
 | Busy marker | `BUSY_FILE` exists. Its first line is an expiry epoch in seconds. The marker is ignored, with a warning, if it is missing, unreadable, expired, or if the file is older than 12 hours. |
 | Memory | `MemAvailable` is below `MIN_MEM_GB` (9). |
 | Games | A process matches `GAME_PATTERN`. The default matches Steam games, gamescope, wine and proton. |
 
+## Idle guard
+
+The guard looks only at `loginctl` sessions with `Class=user` that belong to `IDLE_USER` (default: the user that runs the script). It ignores the login-screen greeter, manager sessions and other users.
+
+The guard fails closed. Follow these rules:
+
+- If no graphical (x11 or wayland) user session exists, the guard passes.
+- If such a session exists, the run continues only if one signal reports idle and no signal reports active.
+- Signal 1: `IdleHint` of the session. `yes` is idle. `no` is active. A missing or unreadable value gives no answer.
+- Signal 2: `org.freedesktop.ScreenSaver.GetSessionIdleTime` on the user D-Bus (KDE), read with `busctl --user` or `gdbus`. A value of at least `IDLE_MIN_MINUTES` (default 30) is idle. A smaller value is active. If the call fails or the tool is missing, it gives no answer.
+- If no signal reports idle, the run is skipped.
+
+The skip line in the log names the session id, the type and the `IdleHint` value.
+
+## Skip counter
+
+`STATE_DIR/skip-count` counts consecutive guard skips. A run that passes the guards resets it. The start window does not count. On the 3rd consecutive skip, and on every 3rd after that, the script sends a notification that names the guard reason.
+
 ## Time limits
 
-`HARD_STOP` (03:20) is the end of the VM step. The script computes a timeout from now until `HARD_STOP`. It also applies `MAX_MINUTES`. When the limit is reached, the script stops the VM, marks the run as "timeout", reports it, and does not merge or deploy. If the wait for CI ends after `HARD_STOP`, the script merges but does not deploy. It reports this, and you deploy by hand.
+`HARD_STOP` (03:20) is the end of the VM step. The script computes a timeout from now until `HARD_STOP`. It also applies `MAX_MINUTES`. When the limit is reached, the script stops the VM, marks the run as "timeout", reports it, and does not merge or deploy. The wait for CI also ends at the hard stop. After that time the script does not merge, leaves the pull request open, reports red and exits with an error.
 
 ## Config keys
 
 The file is a shell `KEY=value` file. Keep it private. `scripts/nightly.conf.example` shows every key with a neutral value. The header of `scripts/nightly.sh` documents each key.
 
 - Repository: `REPO_DIR`, `WORK_DIR`, `STATE_DIR`, `ARTIFACT_DIR`, `GIT_NAME`, `GIT_EMAIL`.
-- Guards: `WINDOW_START`, `LATEST_START`, `LOCK_FILE`, `IDLE_GUARD`, `BUSY_FILE`, `MIN_MEM_GB`, `GAME_PATTERN`.
+- Guards: `WINDOW_START`, `LATEST_START`, `LOCK_FILE`, `IDLE_GUARD`, `IDLE_USER`, `IDLE_MIN_MINUTES`, `BUSY_FILE`, `MIN_MEM_GB`, `GAME_PATTERN`.
 - Limits: `HARD_STOP`, `MAX_MINUTES`.
 - VM: `VM_START`, `VM_STOP`, `VM_SSH`, `VM_WAIT_SECONDS`, `E2E_ARGS`, `CHECK_CMD`.
-- Forgejo: `FORGE_API`, `FORGE_OWNER`, `FORGE_REPO`, `CI_WAIT_MINUTES`, `CI_POLL_SECONDS`.
+- Forgejo: `FORGE_API`, `FORGE_OWNER`, `FORGE_REPO`, `CI_WAIT_MINUTES`, `CI_POLL_SECONDS`, `REQUIRED_CONTEXTS`.
 - Deploy and report: `AUTO_DEPLOY` (default 0), `LIVE_UPDATE_CONF`, `OWUI_HOOK`, `NOTIFY`.
 
 `FORGE_API` and `NOTIFY` must authenticate by themselves. Never put a token in the config file. The script never writes config values to the log or to messages.
@@ -72,7 +91,7 @@ The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR
 
 `deploy/live-update.sh` does these steps:
 
-1. Tag the current images as `:pre-<stamp>`. Missing images are skipped.
+1. Tag the current images as `:pre-<stamp>`. If an image that will be rebuilt does not exist, the script stops before it changes anything. Build or pull that image first.
 2. Back up the files in `BACKUP_FILES` to `BACKUP_DIR/<stamp>`.
 3. Check out the commit in `LIVE_DIR` (detached).
 4. Build gateway, sockproxy, mcp, terminal and desktop. Build dns-forwarder only if `deploy/dns-forwarder` changed.
@@ -80,6 +99,6 @@ The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR
 6. Run `firewall.sh --if-needed`. The script does not change `firewall.sh`.
 7. Run the health checks with retries. All project containers must run, and be healthy where a healthcheck exists. `HEALTH_PROBE` must print `HEALTH_EXPECT`. The firewall watch timer must be active.
 
-If a step fails, the script rolls back. It retags the `pre` images, checks out the previous commit, runs compose up and the firewall step, and checks the health again. Exit 1 means the failed update was rolled back. Exit 2 means the stack is still unhealthy and needs manual action.
+If a step fails, the script rolls back. It retags the `pre` images, checks out the previous commit, restores the files in `BACKUP_FILES` from the backup taken at the start (`cp -a`, so mode and owner stay as far as the script user can keep them), runs compose up and the firewall step, and checks the health again. Exit 1 means the failed update was rolled back. Exit 2 means the stack is still unhealthy and needs manual action.
 
 The script does not update the Open WebUI chat service. It prints `OWUI_TARGET_VERSION=<ver>` for the caller.

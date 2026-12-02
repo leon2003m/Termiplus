@@ -30,7 +30,13 @@
 #     LATEST_START    no new run starts after, HH:MM   (default 01:50)
 #     LOCK_FILE       flock file                       (default $STATE_DIR/nightly.lock)
 #     IDLE_GUARD      1 = skip while the owner has an active, non-idle graphical
-#                     session (loginctl); 0 = off      (default 1)
+#                     session (loginctl, only Class=user sessions of IDLE_USER,
+#                     so the login-screen greeter never counts); 0 = off (default 1)
+#     IDLE_USER       user name whose sessions count   (default: the user running this script)
+#     IDLE_MIN_MINUTES  second signal: when the user D-Bus offers
+#                     org.freedesktop.ScreenSaver GetSessionIdleTime (KDE), the
+#                     owner is active if the idle time is below this (default 30).
+#                     A missing probe is ignored; logind alone decides then.
 #     BUSY_FILE       marker file; line 1 = expiry epoch (seconds). Ignored, with a
 #                     warning, when missing/unparsable/expired or older than 12 h.
 #                     (default: empty = no busy guard)
@@ -55,8 +61,18 @@
 #     FORGE_API       (required) command that calls the Forgejo API with auth, used as
 #                     $FORGE_API METHOD PATH [curl options]
 #     FORGE_OWNER, FORGE_REPO  (required) repository of the pull request
-#     CI_WAIT_MINUTES wait for the required CI on the PR commit (default 45)
+#     CI_WAIT_MINUTES wait for the required CI on the PR commit (default 45); the wait
+#                     never outlasts the hard stop (the run deadline)
+#     REQUIRED_CONTEXTS  ';' separated commit status contexts that must all be
+#                     "success" before the merge (dev has no required checks on
+#                     Forgejo, so the script enforces them)
+#                     (default: CI / lint (pull_request);CI / test (pull_request))
 #     CI_POLL_SECONDS poll interval                  (default 30)
+#
+#   Skip counter
+#     The 3rd consecutive guard skip (and every 3rd after) sends a notification that
+#     names the guard. The counter lives in $STATE_DIR/skip-count and resets on any
+#     run that passes the guards.
 #
 #   Deploy and reporting
 #     AUTO_DEPLOY     1 = run deploy after the merge (default 0)
@@ -105,6 +121,9 @@ HARD_STOP="${HARD_STOP:-03:20}"
 MAX_MINUTES="${MAX_MINUTES:-120}"
 LOCK_FILE="${LOCK_FILE:-$STATE_DIR/nightly.lock}"
 IDLE_GUARD="${IDLE_GUARD:-1}"
+IDLE_USER="${IDLE_USER:-$(id -un)}"
+IDLE_MIN_MINUTES="${IDLE_MIN_MINUTES:-30}"
+REQUIRED_CONTEXTS="${REQUIRED_CONTEXTS-CI / lint (pull_request);CI / test (pull_request)}"
 BUSY_FILE="${BUSY_FILE:-}"
 MIN_MEM_GB="${MIN_MEM_GB:-9}"
 MEMINFO_FILE="${MEMINFO_FILE:-/proc/meminfo}"
@@ -130,6 +149,8 @@ NOW="$(date +%s)"
 mkdir -p "$STATE_DIR"
 LOG_FILE="$STATE_DIR/nightly.log"
 STATE_FILE="$STATE_DIR/last-green"
+SKIP_FILE="$STATE_DIR/skip-count"
+NOTIFIED_FILE="$STATE_DIR/last-notified"
 
 log() {
   local line
@@ -149,6 +170,93 @@ notify() {
 
 hm_epoch() { date -d "today $1" +%s; }
 
+# A guard skip: counts consecutive skips and warns on the 3rd, 6th, ...
+guard_skip() { # guard_skip <reason>
+  log "skip: $*"
+  if [ "$DRY" = 0 ]; then
+    local n
+    n="$(cat "$SKIP_FILE" 2>/dev/null || echo 0)"
+    [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    n=$((n + 1))
+    echo "$n" >"$SKIP_FILE"
+    if [ $((n % 3)) -eq 0 ]; then
+      notify "termiplus nightly: skipped $n runs in a row, last reason: $*"
+    fi
+  fi
+  exit 0
+}
+
+# Send a notification once per key value (for example per branch name).
+notify_once() { # notify_once <key> <text>
+  if [ "$(cat "$NOTIFIED_FILE" 2>/dev/null || true)" = "$1" ]; then return 0; fi
+  notify "$2"
+  if [ "$DRY" = 0 ]; then echo "$1" >"$NOTIFIED_FILE"; fi
+}
+
+api_json() { # api_json <file> <key>
+  python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(d.get(sys.argv[2], ""))' "$1" "$2"
+}
+
+# ci_eval <status.json> <contexts, ';' separated>
+# Prints success, failure or pending. Success needs the combined state success
+# and every listed context present in .statuses with state success.
+ci_eval() {
+  python3 -I -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("pending"); sys.exit(0)
+if not isinstance(d, dict):
+    print("pending"); sys.exit(0)
+req = [c for c in sys.argv[2].split(";") if c]
+state = d.get("state", "")
+by = {}
+for st in d.get("statuses") or []:
+    c = st.get("context") or st.get("Context") or ""
+    cur = by.get(c)
+    if cur is None or (st.get("id") or 0) >= (cur.get("id") or 0):
+        by[c] = st
+if state in ("failure", "error"):
+    print("failure"); sys.exit(0)
+ok = state == "success"
+for c in req:
+    s = (by.get(c) or {}).get("status") or (by.get(c) or {}).get("state") or ""
+    if s in ("failure", "error"):
+        print("failure"); sys.exit(0)
+    if s != "success":
+        ok = False
+print("success" if ok else "pending")' "$1" "$2"
+}
+
+# merge_pr <pr-number> <head-sha> <body-file>: merges only if the head is still that sha.
+merge_pr() {
+  printf '{"Do":"merge","head_commit_id":"%s"}\n' "$2" >"$3"
+  # shellcheck disable=SC2086
+  $FORGE_API POST "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$1/merge" -H 'Content-Type: application/json' -d "@$3"
+}
+
+# open_pr_for <branch-prefix>: prints the number of an open PR whose head branch
+# starts with the prefix (empty when none). Returns 1 when the API call fails.
+open_pr_for() {
+  local out
+  # shellcheck disable=SC2086
+  out="$($FORGE_API GET "/repos/$FORGE_OWNER/$FORGE_REPO/pulls?state=open&limit=50" 2>/dev/null)" || return 1
+  python3 -I -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+except Exception:
+    sys.exit(1)
+for pr in d if isinstance(d, list) else []:
+    ref = ((pr.get("head") or {}).get("ref")) or ""
+    if ref.startswith(sys.argv[1]):
+        print(pr.get("number", "")); break' "$1" <<<"$out"
+}
+
 # ------------------------------------------------------------------ guards
 
 guard_window() {
@@ -163,23 +271,73 @@ guard_window() {
 
 guard_lock() {
   exec 9>"$LOCK_FILE"
-  flock -n 9 || quiet_exit "another run holds the lock"
+  flock -n 9 || guard_skip "another run holds the lock"
 }
 
+# Idle time in minutes from the user D-Bus (KDE), or empty when not available.
+screensaver_idle_minutes() {
+  local out ms=""
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  if command -v busctl >/dev/null 2>&1; then
+    out="$(timeout 5 busctl --user call org.freedesktop.ScreenSaver /ScreenSaver \
+      org.freedesktop.ScreenSaver GetSessionIdleTime 2>/dev/null || true)"
+    ms="$(sed -n 's/^u \([0-9][0-9]*\)$/\1/p' <<<"$out")"
+  elif command -v gdbus >/dev/null 2>&1; then
+    out="$(timeout 5 gdbus call --session --dest org.freedesktop.ScreenSaver \
+      --object-path /ScreenSaver --method org.freedesktop.ScreenSaver.GetSessionIdleTime 2>/dev/null || true)"
+    ms="$(sed -n 's/^(uint32 \([0-9][0-9]*\),)$/\1/p' <<<"$out")"
+  fi
+  [ -z "$ms" ] || echo $((ms / 60000))
+}
+
+# Fail closed: when a graphical user session of IDLE_USER exists, the run goes on
+# only if some signal positively says idle and no signal says active.
 guard_idle() {
   [ "$IDLE_GUARD" = 1 ] || { log "idle guard off"; return 0; }
-  command -v loginctl >/dev/null 2>&1 || { log "loginctl not found, idle guard cannot check"; return 0; }
-  local id info active type idle
-  while read -r id _; do
-    [ -n "$id" ] || continue
-    info="$(loginctl show-session "$id" -p Active -p Type -p IdleHint 2>/dev/null || true)"
-    active="$(sed -n 's/^Active=//p' <<<"$info")"
-    type="$(sed -n 's/^Type=//p' <<<"$info")"
-    idle="$(sed -n 's/^IdleHint=//p' <<<"$info")"
-    if [ "$active" = yes ] && { [ "$type" = x11 ] || [ "$type" = wayland ]; } && [ "$idle" = no ]; then
-      quiet_exit "owner is active (graphical session $id)"
+  local found=0 idle_yes=0 active_why="" sess_info=""
+  if command -v loginctl >/dev/null 2>&1; then
+    local id info class name type idle
+    while read -r id _; do
+      [ -n "$id" ] || continue
+      info="$(loginctl show-session "$id" -p Class -p Name -p Type -p IdleHint 2>/dev/null || true)"
+      class="$(sed -n 's/^Class=//p' <<<"$info")"
+      name="$(sed -n 's/^Name=//p' <<<"$info")"
+      type="$(sed -n 's/^Type=//p' <<<"$info")"
+      idle="$(sed -n 's/^IdleHint=//p' <<<"$info")"
+      # The login-screen greeter and manager sessions are never the owner.
+      [ "$class" = user ] || continue
+      [ "$name" = "$IDLE_USER" ] || continue
+      { [ "$type" = x11 ] || [ "$type" = wayland ]; } || continue
+      found=1
+      sess_info="$sess_info session $id Type=$type IdleHint=${idle:-unreadable};"
+      case "$idle" in
+        yes) idle_yes=1 ;;
+        no) active_why="${active_why:-owner is active (session $id, Type=$type, IdleHint=no)}" ;;
+      esac
+    done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
+  else
+    log "loginctl not found, no logind signal"
+  fi
+  if [ "$found" = 0 ]; then
+    log "idle guard: no graphical user session of $IDLE_USER, passing"
+    return 0
+  fi
+  local m
+  m="$(screensaver_idle_minutes || true)"
+  if [[ "$m" =~ ^[0-9]+$ ]]; then
+    if [ "$m" -lt "$IDLE_MIN_MINUTES" ]; then
+      active_why="${active_why:-owner is active (screensaver idle time ${m} min < IDLE_MIN_MINUTES=$IDLE_MIN_MINUTES)}"
+    else
+      idle_yes=1
     fi
-  done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
+  else
+    log "screensaver idle time not available"
+  fi
+  [ -z "$active_why" ] || guard_skip "$active_why"
+  if [ "$idle_yes" = 0 ]; then
+    guard_skip "no signal reports the owner idle (fail closed;$sess_info no usable screensaver time)"
+  fi
+  log "idle guard: owner idle,$sess_info passing"
 }
 
 guard_busy() {
@@ -197,7 +355,7 @@ guard_busy() {
   if [ "$exp" -le "$NOW" ]; then
     log "warning: busy marker ignored, it expired"; return 0
   fi
-  quiet_exit "busy marker is set (expires in $((exp - NOW)) s)"
+  guard_skip "busy marker is set (expires in $((exp - NOW)) s)"
 }
 
 guard_mem() {
@@ -206,14 +364,17 @@ guard_mem() {
   [[ "$kb" =~ ^[0-9]+$ ]] || { log "cannot read MemAvailable"; exit 1; }
   gb="$(awk -v k="$kb" 'BEGIN {printf "%.1f", k/1048576}')"
   ok="$(awk -v k="$kb" -v m="$MIN_MEM_GB" 'BEGIN {print (k/1048576 >= m) ? 1 : 0}')"
-  [ "$ok" = 1 ] || quiet_exit "MemAvailable ${gb} GB is below MIN_MEM_GB=${MIN_MEM_GB}"
+  [ "$ok" = 1 ] || guard_skip "MemAvailable ${gb} GB is below MIN_MEM_GB=${MIN_MEM_GB}"
 }
 
 guard_games() {
   local hit
   hit="$(pgrep -f -- "$GAME_PATTERN" 2>/dev/null | head -n1 || true)"
-  [ -z "$hit" ] || quiet_exit "a game process matches GAME_PATTERN (pid $hit)"
+  [ -z "$hit" ] || guard_skip "a game process matches GAME_PATTERN (pid $hit)"
 }
+
+# Tests source this file to call the functions above.
+if [ "${NIGHTLY_SOURCE_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 
 guard_window
 guard_lock
@@ -222,6 +383,7 @@ guard_busy
 guard_mem
 guard_games
 log "guards passed"
+if [ "$DRY" = 0 ]; then rm -f "$SKIP_FILE"; fi
 
 # --------------------------------------------------------------- detection
 
@@ -283,6 +445,20 @@ EOF
 fi
 
 # ------------------------------------------------------------------- run
+
+# No PR pile-up: one open bump PR per pair of target versions.
+if [ "$NEWER" = 1 ]; then
+  if open_num="$(open_pr_for "$BRANCH")" && [ -n "$open_num" ]; then
+    log "PR #$open_num for these versions is still open, nothing to do"
+    notify_once "pr-$BRANCH" "termiplus nightly: PR #$open_num for these versions is still open"
+    exit 0
+  fi
+  if git -C "$REPO_DIR" ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+    log "branch $BRANCH exists on origin without an open PR, not creating a duplicate"
+    notify_once "branch-$BRANCH" "termiplus nightly: branch $BRANCH exists without an open PR; delete it or merge by hand"
+    exit 0
+  fi
+fi
 
 mkdir -p "$ART"
 VM_STARTED=0
@@ -385,9 +561,6 @@ if [ "$NEWER" = 0 ]; then
   exit 0
 fi
 
-if git -C "$REPO_DIR" ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-  BRANCH="$BRANCH-$STAMP"
-fi
 case "$BRANCH" in chore/upstream-*) ;; *) finish_red "unsafe branch name, nothing pushed" ;; esac
 
 cd "$WORK_DIR"
@@ -399,14 +572,8 @@ author=()
 git "${author[@]}" commit -q -m "chore(upstream): Open WebUI $OWUI_LAT, Open Terminal $OT_LAT" \
   -m "Automated nightly bump. make check and the browser E2E passed in a disposable VM."
 PR_SHA="$(git rev-parse HEAD)"
-git push --quiet origin "refs/heads/$BRANCH:refs/heads/$BRANCH"
-
-api_json() { # api_json <file> <jq-key>
-  python3 -I -c '
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(d.get(sys.argv[2], ""))' "$1" "$2"
-}
+git push --quiet origin "refs/heads/$BRANCH:refs/heads/$BRANCH" \
+  || finish_red "push of $BRANCH failed, nothing merged or deployed"
 
 REPO_PATH="/repos/$FORGE_OWNER/$FORGE_REPO"
 printf '{"title":"chore(upstream): Open WebUI %s, Open Terminal %s","head":"%s","base":"dev","body":"Automated nightly bump. make check and the browser E2E passed in a disposable VM."}\n' \
@@ -418,27 +585,27 @@ PR_NUM="$(api_json "$ART/pr-response.json" number || true)"
 [[ "$PR_NUM" =~ ^[0-9]+$ ]] || finish_red "pull request response unusable, branch $BRANCH pushed, nothing merged, artifacts: $ART"
 log "opened PR #$PR_NUM"
 
+# The CI wait never outlasts the run deadline (hard stop).
 ci_deadline=$(($(date +%s) + CI_WAIT_MINUTES * 60))
+[ "$ci_deadline" -le "$DEADLINE" ] || ci_deadline="$DEADLINE"
 ci_state=""
 while :; do
   # shellcheck disable=SC2086
   $FORGE_API GET "$REPO_PATH/commits/$PR_SHA/status" >"$ART/ci-status.json" 2>>"$ART/forge.log" || true
-  ci_state="$(api_json "$ART/ci-status.json" state 2>/dev/null || true)"
+  ci_state="$(ci_eval "$ART/ci-status.json" "$REQUIRED_CONTEXTS" 2>/dev/null || echo pending)"
   case "$ci_state" in
     success) break ;;
-    failure|error) finish_red "CI on PR #$PR_NUM is $ci_state, PR left open, nothing merged or deployed" ;;
+    failure) finish_red "CI on PR #$PR_NUM failed, PR left open, nothing merged or deployed" ;;
   esac
   if [ "$(date +%s)" -ge "$ci_deadline" ]; then
-    finish_red "timeout waiting for CI on PR #$PR_NUM (state ${ci_state:-none}), PR left open, nothing merged or deployed"
+    finish_red "timeout waiting for CI on PR #$PR_NUM (required contexts not all green), PR left open, nothing merged or deployed"
   fi
   sleep "$CI_POLL_SECONDS"
 done
 log "CI is green"
 
-printf '{"Do":"merge"}\n' >"$ART/pr-merge.json"
-# shellcheck disable=SC2086
-$FORGE_API POST "$REPO_PATH/pulls/$PR_NUM/merge" -H 'Content-Type: application/json' -d "@$ART/pr-merge.json" >"$ART/pr-merge-response.txt" 2>>"$ART/forge.log" \
-  || finish_red "merge of PR #$PR_NUM failed, PR left open, nothing deployed"
+merge_pr "$PR_NUM" "$PR_SHA" "$ART/pr-merge.json" >"$ART/pr-merge-response.txt" 2>>"$ART/forge.log" \
+  || finish_red "merge of PR #$PR_NUM failed (or the head moved), PR left open, nothing deployed"
 git -C "$REPO_DIR" fetch --quiet origin dev
 MERGED_SHA="$(git -C "$REPO_DIR" rev-parse --verify origin/dev)"
 echo "$MERGED_SHA" >"$STATE_FILE"

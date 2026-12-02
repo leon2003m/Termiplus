@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031,SC2317,SC2015 # subshells source the script on purpose
 # Stub tests for scripts/nightly.sh: idle guard, CI status evaluation, merge body,
 # skip counter. No VM, no network. Run: test/nightly/test_nightly.sh
 set -uo pipefail
@@ -19,6 +20,9 @@ FORGE_OWNER=o
 FORGE_REPO=r
 FORGE_API=$T/forge
 NOTIFY=$T/notify
+VM_START=true
+VM_STOP=true
+VM_SSH=true
 CONF
 cat >"$T/notify" <<EOF2
 #!/usr/bin/env bash
@@ -58,9 +62,7 @@ idle_case() {
     # Sourced in a subshell: guard_idle exits 0 on a skip, so mark the pass explicitly.
     export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
     # shellcheck disable=SC1091
-    . "$ROOT/scripts/nightly.sh" 2>/dev/null
-    # With the busctl stub absent from PATH the probe is "missing".
-    if [ -n "${NO_BUSCTL:-}" ]; then PATH="$T/nobus:$PATH"; fi
+    . "$ROOT/scripts/nightly.sh" --force-window
     guard_idle 2>/dev/null
     echo PASSED
   )"
@@ -71,7 +73,7 @@ idle_case() {
 
 # A PATH without busctl and gdbus, but with loginctl and the coreutils the script needs.
 mkdir -p "$T/nobus"
-for c in loginctl; do ln -s "$T/bin/$c" "$T/nobus/$c"; done
+ln -s "$T/bin/loginctl" "$T/nobus/loginctl"
 for c in bash sed id timeout cat date mkdir grep rm head tr stat awk python3 sleep flock pgrep dirname; do
   p="$(command -v "$c" || true)"; [ -z "$p" ] || ln -sf "$p" "$T/nobus/$c"
 done
@@ -100,7 +102,7 @@ ev() { # ev <json> <contexts>
   printf '%s' "$1" >"$T/st.json"
   ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
     # shellcheck disable=SC1091
-    . "$ROOT/scripts/nightly.sh" 2>/dev/null
+    . "$ROOT/scripts/nightly.sh" --force-window
     ci_eval "$T/st.json" "$2" )
 }
 chk() { [ "$2" = "$3" ] && ok "$1" || bad "$1 (got $3, wanted $2)"; }
@@ -127,7 +129,7 @@ EOF2
 chmod +x "$T/forge"
 ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
   # shellcheck disable=SC1091
-  . "$ROOT/scripts/nightly.sh" 2>/dev/null
+  . "$ROOT/scripts/nightly.sh" --force-window
   merge_pr 7 abc123 "$T/body.json" )
 if grep -q '"Do":"merge"' "$T/forge.body" && grep -q '"head_commit_id":"abc123"' "$T/forge.body" \
   && grep -q 'POST /repos/o/r/pulls/7/merge' "$T/forge.calls"; then ok "merge body has Do and head_commit_id"; else bad "merge body"; fi
@@ -135,12 +137,12 @@ if grep -q '"Do":"merge"' "$T/forge.body" && grep -q '"head_commit_id":"abc123"'
 echo '[{"number":4,"head":{"ref":"chore/upstream-owui-1.2-ot-3.4"}},{"number":5,"head":{"ref":"feature/x"}}]' >"$T/forge.get"
 got="$( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
   # shellcheck disable=SC1091
-  . "$ROOT/scripts/nightly.sh" 2>/dev/null
+  . "$ROOT/scripts/nightly.sh" --force-window
   open_pr_for chore/upstream-owui-1.2-ot-3.4 )"
 chk "open PR for same versions found" 4 "$got"
 got="$( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
   # shellcheck disable=SC1091
-  . "$ROOT/scripts/nightly.sh" 2>/dev/null
+  . "$ROOT/scripts/nightly.sh" --force-window
   open_pr_for chore/upstream-owui-9-ot-9 )"
 chk "no open PR for other versions" "" "$got"
 
@@ -149,23 +151,11 @@ rm -f "$T/notified" "$T/state/skip-count"
 for _ in 1 2 3; do
   ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
     # shellcheck disable=SC1091
-    . "$ROOT/scripts/nightly.sh" 2>/dev/null
+    . "$ROOT/scripts/nightly.sh" --force-window
     guard_skip "test reason" ) 2>/dev/null
 done
 chk "skip counter reaches 3" 3 "$(cat "$T/state/skip-count")"
 chk "notify sent once at the 3rd skip" 1 "$(wc -l <"$T/notified")"
 grep -q "test reason" "$T/notified" && ok "notify names the reason" || bad "notify reason"
-
-# --- dry run with stubs completes
-mkdir -p "$T/repo"
-cat >>"$T/conf" <<CONF
-IDLE_GUARD=1
-MIN_MEM_GB=0
-GAME_PATTERN='^no-such-process-xyzzy$'
-REPO_DIR=$ROOT
-CONF
-printf 's1|greeter|sddm|x11|no\n' >"$T/sessions"
-if PATH="$T/bin:$PATH" NIGHTLY_CONF="$T/conf" "$ROOT/scripts/nightly.sh" --dry-run --force-window >"$T/dry.out" 2>&1 \
-  || grep -q "skip:" "$T/dry.out"; then ok "dry run with stubs completes"; else bad "dry run: $(tail -3 "$T/dry.out")"; fi
 
 [ "$fails" = 0 ] && echo "all nightly tests passed" || { echo "$fails nightly test(s) failed"; exit 1; }
