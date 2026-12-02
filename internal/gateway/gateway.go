@@ -102,7 +102,8 @@ type Gateway struct {
 
 // The user-less "spec" identity serves Open WebUI's connection checks and
 // tool-spec loading, which are sent without X-User-Id. It only ever answers
-// the read-only paths in specPaths.
+// the read-only paths in specPaths. GET /openapi.json always goes to it, with
+// or without X-User-Id.
 const specUser = "termiplus-spec"
 
 var specPaths = map[string]bool{"/openapi.json": true, "/api/config": true, "/system": true}
@@ -360,6 +361,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !naming.UserID.MatchString(userID) || (userID == specUser && r.Header.Get("X-User-Id") != "") {
 		httpError(w, http.StatusBadRequest, "invalid user id")
 		return
+	}
+	// The tool schema is shared state: Open WebUI can cache it per
+	// connection and show it to every user. A user controls the processes in
+	// their own container, so only the spec container may answer it, also
+	// when the request names a user.
+	if !ws && r.Method == http.MethodGet && rest == "/openapi.json" {
+		userID = specUser
 	}
 
 	// For ephemeral policies the chat decides which sandbox is used: every
