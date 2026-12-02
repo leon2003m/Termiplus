@@ -10,7 +10,7 @@ import (
 // Screen sharing was removed. These checks keep it from coming back by
 // accident: no payload key, no tool, no panel text and no console route.
 
-func TestOpenWorkspacesPayloadHasNoShareKeys(t *testing.T) {
+func TestOpenWorkspacesPayloadHasNoSharingKeys(t *testing.T) {
 	s := newTestServer()
 	var raw map[string]json.RawMessage
 	result(t, toolCall(t, s, "user-tok", appToolName, nil), &raw)
@@ -35,7 +35,7 @@ func TestToolListHasNoSharingTool(t *testing.T) {
 	}
 }
 
-func TestPanelAndConsolePagesHaveNoShareText(t *testing.T) {
+func TestPanelAndConsolePagesHaveNoSharingText(t *testing.T) {
 	if strings.Contains(strings.ToLower(appHTML), "share") {
 		t.Error("panel HTML still mentions sharing")
 	}
