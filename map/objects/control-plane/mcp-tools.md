@@ -99,6 +99,9 @@ Destructive home and departed-user tools: `internal/mcp/homes_test.go`, `interna
 
 See [tool call](../../processes/mcp-tool-call.md).
 
+Console admin routes, body limits, the same-origin check and downloads have
+tests in `internal/mcp/ui_admin_test.go:TestUIAdmin*` and `TestUIDownload*`.
+
 Console modal scroll locking and consistent heading/preview/action card layout
 are in `internal/mcp/ui/app.js:ask` and `loadSessions`; failed desktop previews
 collapse until an image loads, styled by `ui/app.css`.
