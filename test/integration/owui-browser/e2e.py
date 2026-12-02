@@ -956,7 +956,7 @@ def console_actions(c):
         reset.click()
         console_dialog(page)
         try:
-            page.get_by_text("Reset %s." % sid).wait_for(timeout=120000)
+            page.get_by_text("Reset Desktop.", exact=True).wait_for(timeout=120000)
         except Exception:
             pass
         L.shot(page, "14_console_reset")

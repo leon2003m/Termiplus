@@ -15,8 +15,11 @@ directive are ignored.
 Step N of the script is issued as a tool call once N tool results followed the
 user message; after the last step the stub answers with a text that starts with
 STUB-DONE, names itself as a test stub and shows the final tool result (the
-command output of run_command in a code block, any other result as indented
-JSON), so a test can wait for it. A user
+command output of run_command in a code block, other JSON as indented JSON in
+a code block, only the markdown links of a text that has links, other text as
+written; after open_workspaces only one line, because the MCP App panel shows
+the result), so a test can wait for it.
+A user
 message without directives gets "STUB-REPLY". Tool names are resolved against
 the tools the request offers (exact, then a suffix match, so Open WebUI's
 prefixing does not matter). If the model was never offered the tool, the stub
@@ -36,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOG = os.environ.get("STUB_LOG", "/logs/stub.jsonl")
 MODEL = "stub"
 CALL = re.compile(r"^\s*@@call\s+(\S+)\s*(\{.*\})?\s*$")
+MDLINK = re.compile(r"\[[^\]\n]+\]\(https?://[^)\s]+\)")
 _lock = threading.Lock()
 _counter = [0]
 
@@ -174,13 +178,26 @@ def answer(tool, raw):
         if len(out) > limit:
             out = out[:limit] + "\n... (cut)"
         return "%s\n\nCommand output:\n\n%s\n\nExit code: %s" % (head, fence(out or "(no output)"), "unknown" if code is None else code)
+    head = "STUB-DONE Test stub: tool result of %s" % tool
+    if tool.endswith("open_workspaces"):
+        # An MCP App tool: the panel above the answer shows the result, as with a
+        # real model. The raw JSON would only repeat it.
+        return "%s. The panel above shows it." % head
     if isinstance(value, (dict, list)):
         body = json.dumps(value, indent=2, ensure_ascii=False)
-    else:
-        body = str(value)
+        if len(body) > limit:
+            body = body[:limit] + "\n... (cut)"
+        return "%s\n\n%s" % (head, fence(body))
+    # Plain text or markdown (for example the console link): show it as written,
+    # so that links render as links.
+    body = str(value)
+    links = MDLINK.findall(body)
+    if links:
+        # A real model passes a link on and drops the instruction around it.
+        return "%s\n\n%s" % (head, "\n\n".join(links))
     if len(body) > limit:
         body = body[:limit] + "\n... (cut)"
-    return "STUB-DONE Test stub: tool result of %s\n\n%s" % (tool, fence(body))
+    return "%s\n\n%s" % (head, body)
 
 
 def chunk(delta, finish=None):

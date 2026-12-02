@@ -294,7 +294,9 @@ def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_bef
     box = page.locator("#chat-input")
     box.click()
     if fenced:
-        script = "```\n" + script + "\n```"
+        # The editor turns a typed "```" line into a code block, which it closes
+        # itself. A typed closing fence would show as text inside the block.
+        script = "```\n" + script
     lines = script.split("\n")
     for i, line in enumerate(lines):
         page.keyboard.insert_text(line)
