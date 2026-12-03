@@ -318,7 +318,7 @@ def default_workspace(alice):
 
 
 def panel_wipe_button(page):
-    return panel_frame(page).get_by_role("button", name=re.compile(r"reset \(wipe home\)", re.I))
+    return panel_frame(page).get_by_role("button", name=re.compile(r"wipe home", re.I))
 
 
 @check("03a_wipe_home_default", "wipe_home with the shipped default (ALLOW_HOME_REMOVE off): not offered, refused up front, nothing changes")
@@ -333,7 +333,7 @@ def wipe_home_default(c):
     f = panel_frame(page)
     f.get_by_role("button", name=re.compile(r"^restart$", re.I)).first.wait_for(timeout=20000)
     L.shot(page, "03a_panel_default")
-    c.ok("the panel does not offer 'Reset (wipe home)'", panel_wipe_button(page).count() == 0, f.locator("body").inner_text()[:300])
+    c.ok("the panel does not offer 'Wipe home'", panel_wipe_button(page).count() == 0, f.locator("body").inner_text()[:300])
     page.close()
     for attempt in (1, 2):
         code, res = L.mcp("alice", alice, "wipe_home", {"session_id": sid}, confirmed=True)
@@ -358,14 +358,14 @@ def wipe_home_optin(c):
         f = panel_frame(page)
         btn = panel_wipe_button(page)
         btn.wait_for(timeout=20000)
-        c.ok("with the opt-in the panel offers 'Reset (wipe home)'", btn.count() == 1)
+        c.ok("with the opt-in the panel offers 'Wipe home'", btn.count() == 1)
         L.shot(page, "03b_panel_with_session")
         # (a) arm, never confirm: the arm times out after 5 s
         btn.click()
         page.wait_for_timeout(500)
         c.ok("first click arms the button instead of acting", "Confirm" in btn.inner_text(), btn.inner_text())
         page.wait_for_timeout(6500)
-        c.ok("an unconfirmed arm disarms itself", "Reset (wipe home)" in btn.inner_text(), btn.inner_text())
+        c.ok("an unconfirmed arm disarms itself", "Wipe home" in btn.inner_text(), btn.inner_text())
         out = L.run_in(alice, "default", "cat ~/e2e/keep.txt")
         c.ok("abort #1 (armed, not confirmed): data intact", "precious" in out, out[:200])
         # (b) arm, confirm in the panel, cancel in the host's dialog

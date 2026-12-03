@@ -241,7 +241,7 @@ The MCP process accepts these settings:
 
 The optional `docker-compose.mcp-netpolicy.yml` gives the human console its network-policy backend. It does not expose a model tool.
 
-**Factory reset opt-in.** `wipe_home` (and "Reset (wipe home)" in the panel) deletes the home volume. The socket proxy allows this only with `ALLOW_HOME_REMOVE=1` (off by default). To enable it:
+**Factory reset opt-in.** `wipe_home` (and "Wipe home" in the panel) deletes the home volume. The socket proxy allows this only with `ALLOW_HOME_REMOVE=1` (off by default). To enable it:
 
 1. Set `ALLOW_HOME_REMOVE=1` once in `deploy/.env`.
 2. Compose passes it to the sockproxy, the gateway and the MCP server.

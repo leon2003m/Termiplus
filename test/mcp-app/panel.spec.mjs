@@ -94,14 +94,14 @@ await test("Restart: one tools/call, session stays, note shown", async () => {
   assert.equal(await statusText(), "Restarted My desktop.");
 });
 
-await test("temporary session has no Reset (wipe home) button", async () => {
+await test("temporary session has no Wipe home button", async () => {
   const row = panel.locator("#sessions .row", { hasText: "Scratch term" });
-  assert.equal(await row.getByRole("button", { name: "Reset (wipe home)", exact: true }).count(), 0);
+  assert.equal(await row.getByRole("button", { name: "Wipe home", exact: true }).count(), 0);
 });
 
-await test("Reset (wipe home): one wipe_home call, note names the mandatory snapshot", async () => {
+await test("Wipe home: one wipe_home call, note names the mandatory snapshot", async () => {
   const row = panel.locator("#sessions .row", { hasText: "My desktop" });
-  const made = await act(row, "Reset (wipe home)", true);
+  const made = await act(row, "Wipe home", true);
   assert.deepEqual(made, [{ method: "tools/call", name: "wipe_home" }]);
   assert.equal(await panel.locator("#sessions .row", { hasText: "My desktop" }).count(), 1);
   assert.match(await statusText(), /^Factory reset My desktop: the home is empty\. Snapshot .+ was saved first\.$/);

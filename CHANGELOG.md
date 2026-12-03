@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format is based on 
 
 - The console has a "Wipe home" button for persistent sessions (only when the
   deployment allows home removal). Open WebUI 0.13.5 drops the confirmation of
-  the chat panel, so Restart and Reset (wipe home) fail there.
+  the chat panel, so Restart and Wipe home fail there.
   The panel now shows an "Open console" button next to a failed action. The
   person confirms the action in the console.
 - Browser E2E check `14_console_actions` covers the console's Reset and
@@ -29,6 +29,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Changed
 
+- The chat panel button "Reset (wipe home)" is now "Wipe home", the same name
+  as in the console.
 - Upgrade to Open Terminal 0.18.9 (`image/Dockerfile`) and Open WebUI 0.13.5.
   Open WebUI 0.13.5 renamed terminal servers to Machines (`/api/v1/machines/`,
   `/api/v1/configs/machines`); the test harness and the native tool contract

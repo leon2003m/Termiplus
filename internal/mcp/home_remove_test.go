@@ -21,7 +21,7 @@ func TestOverviewReportsHomeRemove(t *testing.T) {
 
 func TestPanelHidesWipeWhenDisabled(t *testing.T) {
 	html := appHTML
-	want := `if (s.persistent && state.home_remove !== false) r.appendChild(wipeZone(dangerAction("Reset (wipe home)"`
+	want := `if (s.persistent && state.home_remove !== false) r.appendChild(wipeZone(dangerAction("Wipe home"`
 	if !strings.Contains(html, want) {
 		t.Fatal("the panel must offer the wipe only when state.home_remove is not false")
 	}

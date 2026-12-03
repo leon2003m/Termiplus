@@ -225,11 +225,11 @@ button:disabled{opacity:.5;cursor:default}
       // Restart (reset_workspace) gives a persistent session a fresh container
       // with its home kept. On a temporary session the backend just removes it
       // (no replacement), so "Restart" would be a lie there — offer it only for
-      // persistent sessions, like Reset below.
+      // persistent sessions, like Wipe home below.
       if (s.persistent) r.appendChild(action("Restart", function () { return call("reset_workspace", { session_id: s.session_id }, true); }, true));
       // Factory reset wipes /home; only a persistent workspace has one. A
       // snapshot is always taken first (the server refuses the wipe otherwise).
-      if (s.persistent && state.home_remove !== false) r.appendChild(wipeZone(dangerAction("Reset (wipe home)", function () { return call("wipe_home", { session_id: s.session_id }, true); })));
+      if (s.persistent && state.home_remove !== false) r.appendChild(wipeZone(dangerAction("Wipe home", function () { return call("wipe_home", { session_id: s.session_id }, true); })));
       return r;
     }, "No sessions. Open the native terminal in this chat to start one.");
 
