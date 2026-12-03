@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,6 +52,15 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"user": r.Header.Get("X-User-Id"), "key": apiKey[:8]})
 	})
+	mux.HandleFunc("/redir", func(w http.ResponseWriter, r *http.Request) {
+		for _, v := range r.URL.Query()["to"] {
+			w.Header().Add("Location", strings.ReplaceAll(v, "TERMINAL", r.Host))
+		}
+		w.WriteHeader(http.StatusFound)
+	})
+	mux.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"uri": r.RequestURI, "header": r.Header})
+	})
 	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(r) {
 			http.Error(w, "bad key", http.StatusUnauthorized)
@@ -70,6 +80,7 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		if err != nil {
 			return
 		}
+		recordTerminalFrame(p)
 		var msg map[string]string
 		_ = json.Unmarshal(p, &msg)
 		if msg["token"] != apiKey || r.Header.Get("X-User-Id") == "" {
@@ -90,7 +101,33 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		mux.HandleFunc(path, wsHandler)
 	}
 
-	return httptest.NewServer(mux)
+	return httptest.NewServer(recordTerminal(mux))
+}
+
+// terminalSeen holds every request line, header block and first WebSocket
+// frame any fake terminal received, so a test can check what crossed the
+// gateway.
+var terminalSeen struct {
+	mu    sync.Mutex
+	dumps []string
+}
+
+func recordTerminal(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s %s\n", r.Method, r.URL.RequestURI())
+		_ = r.Header.Write(&b)
+		terminalSeen.mu.Lock()
+		terminalSeen.dumps = append(terminalSeen.dumps, b.String())
+		terminalSeen.mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func recordTerminalFrame(p []byte) {
+	terminalSeen.mu.Lock()
+	terminalSeen.dumps = append(terminalSeen.dumps, "frame "+string(p))
+	terminalSeen.mu.Unlock()
 }
 
 func readAnyClientFrame(r io.Reader) ([]byte, error) {
@@ -121,7 +158,10 @@ type fakeDocker struct {
 	ctrs    map[string]*fakeCtr          // by name
 	volumes map[string]map[string]string // name -> labels
 	creates int
-	stops   int // container stop requests received
+	starts  int           // container start requests received
+	gate    chan struct{} // when set, a start request blocks until it is closed
+	inStart chan struct{} // when set, receives one value per blocked start request
+	stops   int           // container stop requests received
 	addrs   map[string]string
 	seen    []string                     // raw create bodies received from the proxy
 	image   string                       // ID testImage currently points to; "" = no such image
@@ -191,6 +231,7 @@ type fakeCtr struct {
 	body    map[string]any
 	image   string // image ID at create time
 	running bool
+	started string // State.StartedAt, RFC 3339
 	srv     *httptest.Server
 	// extraNets are networks attached after create (docker network connect).
 	extraNets []string
@@ -211,6 +252,10 @@ func (c *fakeCtr) networks() map[string]any {
 }
 
 func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if d.gate != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start") {
+		d.inStart <- struct{}{}
+		<-d.gate // read-only after test setup; waits without holding d.mu
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := r.URL.Path
@@ -264,7 +309,8 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"message":"no such volume"}`)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
+		// Like Docker: the default driver, and no options (no test sets a quota).
+		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "Labels": labels})
 	case p == "/containers/create":
 		raw, _ := io.ReadAll(r.Body)
 		d.seen = append(d.seen, string(raw))
@@ -309,7 +355,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case len(parts) == 2 && parts[1] == "json":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.id, "Name": "/" + c.name, "Image": c.image,
-				"State":           map[string]any{"Running": c.running},
+				"State":           map[string]any{"Running": c.running, "StartedAt": c.started},
 				"Config":          map[string]any{"Image": c.body["Image"], "Labels": c.body["Labels"]},
 				"HostConfig":      c.body["HostConfig"],
 				"NetworkSettings": map[string]any{"Networks": c.networks()},
@@ -317,11 +363,13 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case len(parts) == 2 && parts[1] == "archive":
 			d.archive(w, r, c)
 		case len(parts) == 2 && parts[1] == "start":
+			d.starts++
 			if !c.running {
 				key := strings.TrimPrefix(c.body["Env"].([]any)[0].(string), "OPEN_TERMINAL_API_KEY=")
 				c.srv = fakeTerminal(d.t, key)
 				d.addrs[c.name] = strings.TrimPrefix(c.srv.URL, "http://")
 				c.running = true
+				c.started = time.Now().UTC().Format(time.RFC3339Nano)
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case len(parts) == 2 && parts[1] == "stop":
@@ -537,6 +585,26 @@ func TestUserlessSpecRequests(t *testing.T) {
 	// user-less requests to anything else are refused
 	if code, _ := h.get(t, "/files/cwd", "", testAPIKey); code != 400 {
 		t.Fatalf("user-less files: %d", code)
+	}
+}
+
+func TestOpenAPIAlwaysFromSpecContainer(t *testing.T) {
+	h := newHarness(t)
+	// A user's container is under that user's control; the shared tool
+	// schema must not come from it, even when the request names the user.
+	code, body := h.get(t, "/openapi.json", "alice", testAPIKey)
+	if code != 200 || !strings.Contains(body, "openapi") {
+		t.Fatalf("openapi: %d %s", code, body)
+	}
+	if h.ctr(naming.Container("alice", "default")) != nil {
+		t.Fatal("openapi with X-User-Id must not start the user's container")
+	}
+	if h.ctr(naming.Container(specUser, "default")) == nil {
+		t.Fatal("openapi with X-User-Id must use the spec container")
+	}
+	// The spec identity itself stays unusable as a header value.
+	if code, _ := h.get(t, "/openapi.json", specUser, testAPIKey); code != 400 {
+		t.Fatalf("spec user header: %d, want 400", code)
 	}
 }
 
@@ -999,9 +1067,18 @@ func TestRemovedContainerIsRecreated(t *testing.T) {
 	c.srv.Close()
 	delete(h.docker.ctrs, name)
 	h.docker.mu.Unlock()
+	// The closed port can be reused at once by a parallel test's fake
+	// terminal, whose unauthenticated /health would answer 200 and keep the
+	// stale instance. Point the cached instance at a server that stays open
+	// for this test and refuses /health, so the probe always fails.
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer dead.Close()
 	// make the cached instance look idle so the next request probes it
 	h.g.mgr.mu.Lock()
 	h.g.mgr.instances[name].lastUsed = time.Now().Add(-time.Minute)
+	h.g.mgr.instances[name].addr = strings.TrimPrefix(dead.URL, "http://")
 	h.g.mgr.mu.Unlock()
 
 	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != 200 {
@@ -1168,4 +1245,57 @@ func TestWebSocketConnectionCap(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	held = append(held, wsAuthEcho(t, h.gw.URL, "/api/terminals/sess1", "alice"))
+}
+
+// A cached instance whose owner differs from the requesting user (a 64-bit
+// name-hash collision or a corrupted cache) must never be routed to, over
+// HTTP or WebSocket, and must stay intact for its real owner.
+func TestCachedInstanceOwnerMismatchRefused(t *testing.T) {
+	h := newHarness(t)
+	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != 200 {
+		t.Fatalf("warm-up: %d %s", code, b)
+	}
+	var hits atomic.Int32
+	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer trap.Close()
+
+	name := naming.Container("alice", "default")
+	h.g.mgr.mu.Lock()
+	inst := h.g.mgr.instances[name]
+	if inst == nil || !inst.ready {
+		h.g.mgr.mu.Unlock()
+		t.Fatal("alice's instance is not cached")
+	}
+	inst.userID = "mallory"
+	inst.addr = strings.TrimPrefix(trap.URL, "http://")
+	h.g.mgr.mu.Unlock()
+
+	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code == 200 {
+		t.Fatalf("owner mismatch served over HTTP: %d %s", code, b)
+	}
+
+	c, br := wsDial(t, h.gw.URL, "/api/terminals/sess1", "alice")
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	auth, _ := json.Marshal(map[string]string{"type": "auth", "token": testAPIKey})
+	if err := writeMaskedText(c, auth); err != nil {
+		t.Fatal(err)
+	}
+	op, p := readServerFrame(t, br)
+	if op != 0x8 || len(p) < 2 || binary.BigEndian.Uint16(p[:2]) != 1011 {
+		t.Fatalf("expected close 1011, got op=%d %q", op, p)
+	}
+
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("mismatched instance received %d request(s)", n)
+	}
+	h.g.mgr.mu.Lock()
+	still := h.g.mgr.instances[name]
+	h.g.mgr.mu.Unlock()
+	if still != inst || !inst.ready {
+		t.Fatal("refusal must leave the cached instance untouched")
+	}
 }

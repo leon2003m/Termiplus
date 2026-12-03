@@ -22,7 +22,7 @@ The name *is* the lookup key. The gateway finds a user's container by hashing th
 - Env: `OPEN_TERMINAL_API_KEY` = HMAC(`KEY_SECRET`, name). DNS is pinned to the [DNS forwarder](../sandbox/dns-forwarder.md).
 - Lifecycle: `ensure` adopts, creates or recreates it on a config-hash mismatch or when it is on any network but its policy's one. `adopt` (at startup) and `checkNetworks` (every minute) list running managed containers from Docker, remove any that has gained an extra network and register the rest, so a removal or inspection that failed once is retried. The reaper stops persistent containers and removes ephemeral ones once idle. Admission enforces `MAX_RUNNING` and `max_per_user`.
 
-Citations: `internal/naming/naming.go:31-44` (regexes), `:49-82` (Suffix, Container, Ephemeral, IsManagedContainer, UserHash), `internal/gateway/lifecycle.go:167` (containerKey), `:186` (networkOK), `:218` (ensure), `:254-257` (owner check), `:348` (admit), `:481` (create), `:611` (adopt), `:620` (checkNetworks), `:681` (reap)
+Citations: `internal/naming/naming.go:31-44` (regexes), `:49-82` (Suffix, Container, Ephemeral, IsManagedContainer, UserHash), `internal/gateway/lifecycle.go:167` (containerKey), `:186` (networkOK), `:212` (ensure), `:223` (cached-instance owner check), `:255-258` (label owner check), `:348` (admit), `:481` (create), `:611` (adopt), `:620` (checkNetworks), `:681` (reap)
 
 ## Connected to
 
@@ -47,17 +47,23 @@ Citations: `internal/naming/naming.go:31-44` (regexes), `:49-82` (Suffix, Contai
 ## See
 
 - Source: `internal/naming/naming.go`, `internal/gateway/lifecycle.go`
+- Tests: `internal/gateway/security_test.go` (`TestControlCrossUserSessionOps`: another user's session id answers 404 on every control route)
 - Process: [request-to-terminal](../../processes/request-to-terminal.md), [sockproxy-create](../../processes/sockproxy-create.md)
 
 `internal/gateway/control.go:withStream` exposes in-memory observed start/activity
 and idle deadline to the owner console. `internal/gateway/lifecycle.go:ensure`
-records starts observed here; already-running adopted containers have no known
-start time. Active connections suppress idle expiry. These are display metadata,
+records starts observed here; an already-running container that `ensure` or
+`checkNetwork` adopts gets Docker's `State.StartedAt` (`dockerStarted`). Active connections suppress idle expiry. These are display metadata,
 not process telemetry or a new Docker endpoint.
 
 The terminal image includes small agent utilities (fd-find, rsync, bc, pipx) in
 `image/Dockerfile`. Inventory, measured growth and the unimplemented hybrid
 desktop-control/egress design are in `docs/workspace-tools.md`.
+
+`image/Dockerfile` pins Open Terminal 0.18.9 and sets `OPEN_TERMINAL_ENABLE_AGENTS=false`
+(Open WebUI probes `/agents` on every model list) and `OPEN_TERMINAL_MAX_SESSIONS=16`
+(0.18 has no cap by default). Shells survive a client disconnect; the idle reaper
+still stops the container and ends them.
 
 The former custom desktop/WebDriver/accessibility experiments are removed;
 use native Open Terminal Desktop and Browser tools. Native image validation

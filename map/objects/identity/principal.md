@@ -18,9 +18,9 @@ termiplus never verifies tokens itself. oauth2-proxy does that and forwards the 
 ## Shape
 
 - `UserID`: the key every container, volume and archive name is hashed from. It is passed to the gateway as `X-User-Id`.
-- `Roles`: group names. `termiplus-persist` (RolePersist) is needed to *request* a persistent session. `termiplus-admin` (RoleAdmin) is needed for the admin tools. With `MCP_PERSIST_ROLES` / `MCP_ADMIN_ROLES` set, a [RoleMap](../../../internal/mcp/roles.go) normalises the forwarded groups (`/name`, `role:name`) and adds the two roles when a listed group is present; the authenticator applies it (`Server.identity` for the console and share page), so every role and entitlement check sees the mapped list.
+- `Roles`: group names. `termiplus-persist` (RolePersist) is needed to *request* a persistent session. `termiplus-admin` (RoleAdmin) is needed for the admin tools. With `MCP_PERSIST_ROLES` / `MCP_ADMIN_ROLES` set, a [RoleMap](../../../internal/mcp/roles.go) normalises the forwarded groups (`/name`, `role:name`) and adds the two roles when a listed group is present; the authenticator applies it (`Server.identity` for the console), so every role and entitlement check sees the mapped list.
 - `Subject`: the OIDC subject when `UserID` came from the plugin. It is recorded in the [IdentityStore](identity-store.md).
-- Headers: `X-Forwarded-User` / `X-Forwarded-Groups` from the proxy, and `X-Termiplus-Owui-Key` / `X-Termiplus-Owui-User` from the plugin.
+- Headers: `X-Forwarded-User` / `X-Forwarded-Groups` from the proxy, and `X-Termiplus-Owui-Key` / `X-Termiplus-Owui-User` from the plugin. The console listener answers only connections from its own proxy's address (`UI_TRUSTED_PEER`; [PeerFilter](../../../internal/mcp/peer.go)), so another container on the same network cannot forge them; every other peer gets 401.
 
 Citations: `internal/mcp/mcp.go:22` (Principal), `internal/mcp/mcp.go:104-105` (RolePersist, RoleAdmin), `internal/mcp/auth.go:13-23` (headers), `internal/mcp/auth.go:43` (ProxyHeaderAuthenticator), `internal/mcp/roles.go:20` (RoleMap), `internal/mcp/server.go:52-65` (WithRoles, identity), `cmd/mcp/main.go:47-55` (MCP_PERSIST_ROLES, MCP_ADMIN_ROLES), `internal/mcp/server.go:431-439` (persist check), `internal/mcp/server.go:575-578` (adminOnly)
 
@@ -42,13 +42,14 @@ Citations: `internal/mcp/mcp.go:22` (Principal), `internal/mcp/mcp.go:104-105` (
 |---|---|
 | oauth2-proxy | writes the identity headers |
 | Open WebUI plugin | names the Open WebUI user, with the plugin key |
-| MCP tools, console and share listener | read |
+| MCP tools and console listener | read |
 
 ## See
 
 - Source: `internal/mcp/auth.go`, `internal/mcp/mcp.go`
+- Tests: `internal/mcp/security_test.go` (`TestUIForgedIdentityNeverReachesGateway`: forged headers, query and body fields never change the console user sent to the gateway; `TestProxyIdentityHeaderLookalikes`: underscore look-alike headers and literal role names grant nothing)
 - Rule: [../../../AGENTS.md](../../../AGENTS.md). Auth code is never hand-rolled; use oauth2-proxy.
 
 ## Native integration update (2026-11-04)
 
-MCP administrative actions are unavailable to models even with RoleAdmin. Native interactive Desktop/Browser authenticates through Open WebUI; the share listener authenticates the recipient OIDC subject. Source: internal/mcp/server.go and stream.go.
+MCP administrative actions are unavailable to models even with RoleAdmin. Native interactive Desktop/Browser authenticates through Open WebUI. Source: internal/mcp/server.go.

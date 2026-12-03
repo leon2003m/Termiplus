@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HERE="$ROOT/test/integration/oidc"
 P="tp-oidc-it"
-KC_IMAGE="quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85"
+KC_IMAGE="quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
 MCP_IMAGE="termiplus-mcp:oidc-it"
 ISSUER="http://keycloak:8080/realms/termiplus"
 WORK="$(mktemp -d)"
@@ -37,11 +37,11 @@ if [ "${BUILD:-1}" = 1 ]; then
 fi
 
 # The proxy image and command come from the deployment overlay itself. Only
-# mcp-auth is read, so the base file's required variables get placeholders.
+# mcp-oidc is read, so the base file's required variables get placeholders.
 cfg="$(cd "$ROOT/deploy" && MCP_OIDC_ISSUER_URL="$ISSUER" TERMINAL_IMAGE=unused DOCKER_GID=0 \
   docker compose -p "$P" -f docker-compose.yml -f docker-compose.mcp.yml config --format json)"
-PROXY_IMAGE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["mcp-auth"]["image"])' <<<"$cfg")"
-mapfile -t PROXY_ARGS < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["services"]["mcp-auth"]["command"]))' <<<"$cfg")
+PROXY_IMAGE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["mcp-oidc"]["image"])' <<<"$cfg")"
+mapfile -t PROXY_ARGS < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["services"]["mcp-oidc"]["command"]))' <<<"$cfg")
 
 printf 'mcp-secret-it' >"$WORK/client_secret"
 openssl rand -hex 16 | tr -d '\n' >"$WORK/cookie_secret"
@@ -162,15 +162,17 @@ expect "alg=none is rejected" "401" "$(rpc "$NONE" list_sessions '{}')"
 
 expect "valid token reaches the server" "200 ok" "$(rpc "$A" list_workspaces '{}')"
 expect "group termiplus-persist grants a confirmed persistent session" "200 ok" \
+  "$(rpc "$A" request_session '{"workspace":"desk","persistent":true}' -H 'X-Termiplus-Confirmed: 1')"
+expect "a forged _confirmed argument does not confirm" "200 -32010" \
   "$(rpc "$A" request_session '{"workspace":"desk","persistent":true,"_confirmed":true}')"
 # Bob calls as his own Open WebUI user, so these denials come from RBAC and
 # not from the identity binding.
 AS="owui-bob"
 expect "bob's first plugin call binds him" "200 ok" "$(rpc "$B" list_workspaces '{}')"
 expect "user without the group is forbidden" "200 -32003" \
-  "$(rpc "$B" request_session '{"workspace":"desk","persistent":true,"_confirmed":true}')"
+  "$(rpc "$B" request_session '{"workspace":"desk","persistent":true}' -H 'X-Termiplus-Confirmed: 1')"
 expect "forged X-Forwarded-Groups does not grant the role" "200 -32003" \
-  "$(rpc "$B" request_session '{"workspace":"desk","persistent":true,"_confirmed":true}' -H 'X-Forwarded-Groups: termiplus-persist')"
+  "$(rpc "$B" request_session '{"workspace":"desk","persistent":true}' -H 'X-Termiplus-Confirmed: 1' -H 'X-Forwarded-Groups: termiplus-persist')"
 AS="owui-alice"
 ALICE_LIST="$(rpc "$A" list_sessions '{}')"
 expect "alice sees her session" "200 ok [{" "$ALICE_LIST"
@@ -223,10 +225,10 @@ AS="owui-alice"
 C="$(token owui owui-secret-it carol carol-pw)"
 AS="owui-carol"
 for tool in manage_group manage_user manage_departed get_network_policy set_network_policy get_audit_log get_entitlements set_entitlements; do
-  expect "model cannot call $tool as admin" "200 -32003" "$(rpc "$C" "$tool" '{"action":"list","_confirmed":true}')"
+  expect "model cannot call $tool as admin" "200 -32003" "$(rpc "$C" "$tool" '{"action":"list"}' -H 'X-Termiplus-Confirmed: 1')"
 done
 for action in delete restore; do
-  expect "model cannot $action snapshots as admin" "200 -32003" "$(rpc "$C" manage_snapshots "{\"action\":\"$action\",\"workspace\":\"desk\",\"_confirmed\":true}")"
+  expect "model cannot $action snapshots as admin" "200 -32003" "$(rpc "$C" manage_snapshots "{\"action\":\"$action\",\"workspace\":\"desk\"}" -H 'X-Termiplus-Confirmed: 1')"
 done
 AS="owui-alice"
 

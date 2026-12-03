@@ -23,6 +23,7 @@ import (
 
 const (
 	auditMaxArgs     = 4 << 10 // bytes of JSON arguments kept per entry
+	auditMaxDenied   = 256     // bytes of error text kept for a refused call
 	auditDefaultMax  = 5 << 20
 	auditDefaultRead = 50
 	auditMaxRead     = 500
@@ -173,7 +174,7 @@ func auditArgs(args map[string]any) map[string]any {
 }
 
 // readActions are the read-only actions of tools that can also write.
-var readActions = map[string]string{"manage_user": "show", "manage_snapshots": "list", "share_desktop": "list", "manage_departed": "list"}
+var readActions = map[string]string{"manage_user": "show", "manage_snapshots": "list", "manage_departed": "list"}
 
 // audited reports whether a call to t with args can change something.
 func audited(t *tool, args map[string]any) bool {
@@ -188,9 +189,19 @@ func (s *Server) audit(p Principal, t *tool, args map[string]any, outcome string
 	if s.auditLog == nil || !audited(t, args) {
 		return
 	}
-	e := AuditEntry{Time: time.Now().UTC(), Actor: p.UserID, Subject: p.Subject, Tool: t.name, Args: auditArgs(args), Outcome: outcome}
+	e := AuditEntry{Time: time.Now().UTC(), Actor: p.UserID, Subject: p.Subject, Tool: t.name, Outcome: outcome}
 	if err != nil {
 		e.Error = err.Error()
+	}
+	if outcome == "denied" {
+		// Anyone signed in can produce refusals, so a refused entry carries no
+		// caller-chosen arguments and only a short error. Otherwise padded
+		// denials could rotate real changes out of the log.
+		if len(e.Error) > auditMaxDenied {
+			e.Error = strings.ToValidUTF8(e.Error[:auditMaxDenied], "") + "…"
+		}
+	} else {
+		e.Args = auditArgs(args)
 	}
 	if werr := s.auditLog.Append(e); werr != nil {
 		log.Printf("audit: could not record %q by %q: %q", t.name, p.UserID, werr)

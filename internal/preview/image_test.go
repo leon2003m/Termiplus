@@ -3,6 +3,7 @@ package preview
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"testing"
 )
@@ -34,7 +35,8 @@ func TestNativeScreenAndThumbnail(t *testing.T) {
 		if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, size.X, size.Y))); err != nil {
 			t.Fatal(err)
 		}
-		normalized, err := Screen(append(encoded.Bytes(), []byte("<script>bad</script>")...))
+		raw := append(encoded.Bytes(), []byte("<script>bad</script>")...)
+		thumb, err := Thumbnail(raw)
 		if size.X > 2048 {
 			if err == nil {
 				t.Fatal("oversized dimensions accepted")
@@ -44,12 +46,8 @@ func TestNativeScreenAndThumbnail(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(normalized, []byte("<script>")) {
+		if bytes.Contains(thumb, []byte("<script>")) {
 			t.Fatal("trailing data retained")
-		}
-		thumb, err := Thumbnail(normalized)
-		if err != nil {
-			t.Fatal(err)
 		}
 		if err := Validate(thumb); err != nil {
 			t.Fatal(err)
@@ -60,9 +58,6 @@ func TestNativeScreenAndThumbnail(t *testing.T) {
 		}
 	}
 	for _, invalid := range [][]byte{[]byte("<html>"), bytes.Repeat([]byte{0}, MaxScreenBytes+1), nil} {
-		if _, err := Screen(invalid); err == nil {
-			t.Fatal("invalid screen accepted")
-		}
 		if _, err := Thumbnail(invalid); err == nil {
 			t.Fatal("invalid thumbnail accepted")
 		}
@@ -82,5 +77,35 @@ func TestScreenEncodingStopsAtByteLimit(t *testing.T) {
 	}
 	if n, err := out.Write([]byte{1}); err == nil || n != 0 || out.Len() != MaxScreenBytes {
 		t.Fatal("encoder exceeded the byte limit")
+	}
+}
+
+func TestIsBlank(t *testing.T) {
+	enc := func(im image.Image) []byte {
+		var b bytes.Buffer
+		if err := png.Encode(&b, im); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	black := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	for i := 3; i < len(black.Pix); i += 4 {
+		black.Pix[i] = 255
+	}
+	if !IsBlank(enc(black)) {
+		t.Fatal("black frame not blank")
+	}
+	painted := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	copy(painted.Pix, black.Pix)
+	for y := 90; y < 100; y++ { // a taskbar over 10% of the screen
+		for x := 0; x < 100; x++ {
+			painted.Set(x, y, color.RGBA{200, 200, 200, 255})
+		}
+	}
+	if IsBlank(enc(painted)) {
+		t.Fatal("painted frame is blank")
+	}
+	if IsBlank([]byte("junk")) {
+		t.Fatal("invalid data is blank")
 	}
 }

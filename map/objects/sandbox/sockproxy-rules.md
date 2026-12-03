@@ -19,11 +19,11 @@ Whoever can create containers on Docker is root on the host. So the gateway gets
 
 - Rules: `Image`, `ExtraImages`, `Runtimes` (`ALLOWED_RUNTIMES`, e.g. runsc and sysbox-runc), `Network`, `OfflineNetwork` (`OFFLINE_NETWORK`: the one other network allowed, for offline policies; Dns is refused there), `MaxMemory`, `MaxNanoCPUs`, `MaxPids`, `AllowedDNS` (exactly the forwarder, or no DNS at all), `HomeVolumeSize`, `RootfsSize`.
 - Endpoints: `_ping` and `version`; list (managed containers only); create; volume create, inspect and delete (delete only with `AllowHomeRemove`); image inspect (allowed images, ID only); and per-container ops. Container references are resolved to a managed container with a terminal name first, then forwarded by full ID. Everything else: "endpoint not allowed".
-- Create: the name must match a terminal, ephemeral or archive pattern. Ephemeral containers get no mounts. Others get exactly one writable volume at `/home/user` with the same user hash. Env and labels go through an allowlist. Output: `Privileged:false`, `MemorySwap=Memory`, `RestartPolicy:no`, `AutoRemove` for ephemeral, capped json-file logs.
+- Create: the name must match a terminal, ephemeral or archive pattern. Ephemeral containers get no mounts. Others get exactly one writable volume at `/home/user` with the same user hash. Env and labels go through an allowlist. Before a non-ephemeral create is forwarded, the proxy inspects that home volume itself: it must exist, carry the managed label, use the `local` driver, have no driver option but `size`, and, for a terminal with `HomeVolumeSize` set, a quota no larger than it (the archive helper is exempt so an unbounded legacy home can still be exported). Otherwise Docker would create a missing volume on its own, unlabelled and without a quota. A mutex holds the check and the create together against a volume delete. Output: `Privileged:false`, `MemorySwap=Memory`, `RestartPolicy:no`, `AutoRemove` for ephemeral, capped json-file logs.
 - Volume create: no driver options (`o=bind` would be a host mount); terminal volume names only.
 - The proxy runs as uid 65534 with only the docker group (`deploy/docker-compose.yml:26`).
 
-Citations: `internal/sockproxy/validate.go:17` (Rules), `:134` (ValidateCreate), `:219-246` (rebuilt body), `:262` (ValidateVolume), `:290` (strictDecode), `:313` (sanitizeLabels), `internal/sockproxy/proxy.go:98` (token), `:120-193` (endpoint switch), `:200` (containerOp), `:281` (ownedName), `:362` (resolveOwned)
+Citations: `internal/sockproxy/validate.go:17` (Rules), `:134` (ValidateCreate), `:219-246` (rebuilt body), `:262` (ValidateVolume), `:290` (strictDecode), `:313` (sanitizeLabels), `internal/sockproxy/proxy.go:98` (token), `:120-193` (endpoint switch), `:200` (containerOp), `:281` (ownedName), `:362` (resolveOwned), `:412` (checkHome)
 
 ## Connected to
 
@@ -47,4 +47,6 @@ Citations: `internal/sockproxy/validate.go:17` (Rules), `:134` (ValidateCreate),
 ## See
 
 - Source: `internal/sockproxy/`, `cmd/sockproxy/main.go`
+- Tests: `internal/sockproxy/proxy_test.go` (end to end against a fake dockerd: deny-by-default, rebuilt bodies, owner resolution by ID, narrow reads), `security_test.go` (forced/refused create fields, `FuzzFilterHomeTar`), `fuzz_test.go` (`FuzzValidateCreate`: an accepted body keeps the forced hardening fields and only the user's own home mount; `FuzzValidateVolume`: no driver option but the size quota). `make fuzz` and the Forgejo CI `fuzz` job run them
 - Process: [sockproxy-create](../../processes/sockproxy-create.md)
+- Startup tests: `cmd/sockproxy/main_test.go` (fail-closed startup refusals, run in a child process)

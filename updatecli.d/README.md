@@ -14,7 +14,7 @@ or `main` and never merges.
 | `updatecli-values/values.yaml` | Owner, repository, target branch, bot identity, commit footers. The one file another repo edits. |
 | `updatecli-values/local.yaml` | Dry-run override: `scm.enabled: false`. |
 | `docker-images.yaml` | Image `tag@digest` pins: versioned images (semver tag, then its digest) and rolling tags (digest only). |
-| `tools.yaml` | Tool version and sha256 updated atomically in one PR; version-only bump for staticcheck. |
+| `tools.yaml` | Tool version and sha256 updated atomically in one PR; version-only bumps for staticcheck and govulncheck. |
 | `go.yaml` | Go toolchain across Dockerfile, CI and the workflow's own tarball; Go modules via autodiscovery. |
 
 One YAML document is one pipeline is one pull request. Each manifest starts

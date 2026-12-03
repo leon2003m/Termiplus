@@ -35,8 +35,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/ui/api/me': data = dict(linked=True,roles=[])
         elif path == '/ui/api/workspaces': data = workspaces
         elif path == '/ui/api/sessions': data = sessions
-        elif path == '/ui/api/shares': data = dict(shares=[])
-        elif path.endswith('/people'): data = dict(people=[dict(username='fake-person')])
         elif path.startswith('/ui/api/'): data = dict(snapshots=[],keep=3)
         if data is not None:
             self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers()
@@ -52,7 +50,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))))
         posted.append((self.path,body))
         self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers()
-        self.wfile.write(json.dumps(dict(url='http://localhost/fake-share',who='fake-person',expires='2099-01-01T00:00:00Z')).encode())
+        self.wfile.write(json.dumps(dict()).encode())
 
 server = http.server.ThreadingHTTPServer(('127.0.0.1',8099),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -113,7 +111,8 @@ for dark in (False,True):
         wait('return document.querySelectorAll("#sessions > li").length === 2')
         assert js('return document.querySelectorAll(".terminal-preview").length')==1
         wait('return document.querySelector(".desktop-preview").textContent === "Preview unavailable"')
-        assert js('return document.querySelector(".desktop-preview").getBoundingClientRect().height < 60')
+        # A failed or stopped preview keeps the size of an image preview (16:10).
+        assert js('const r = document.querySelector(".desktop-preview").getBoundingClientRect(); return r.height > 100 && Math.abs(r.width / r.height - 1.6) < 0.1')
         assert js('return Array.from(document.querySelectorAll(".session-card")).every(c => c.children[0].className === "session-heading" && c.children[2].className === "session-actions")')
         assert js('return Array.from(document.querySelectorAll(".ws-text")).every(c => c.children.length === 3)')
         assert js('return document.querySelector("#status").textContent')==''
@@ -121,6 +120,9 @@ for dark in (False,True):
         screenshot('overview')
         js('window.scrollTo(0, 120); document.querySelector("#workspaces button").focus({preventScroll:true}); document.querySelector("#workspaces button").click(); return true')
         wait('return !!document.querySelector("dialog[open]")')
+        assert js('return document.querySelector("dialog h2").textContent') == 'Start workspace?'
+        assert js('return document.querySelector("dialog button[type=submit]").className') == 'primary'
+        assert js('return !/\\b\\d{1,2}\\/\\d{1,2}\\/\\d{4}\\b/.test(document.body.innerText)')
         assert js('return document.documentElement.scrollHeight <= window.innerHeight')
         assert js('return getComputedStyle(document.querySelector("dialog"),"::backdrop").position === "fixed"')
         screenshot('confirm')
@@ -128,22 +130,9 @@ for dark in (False,True):
         wait('return !document.querySelector("dialog")')
         assert js('return document.activeElement === document.querySelector("#workspaces button")')
         assert js('return !document.documentElement.classList.contains("dialog-open")')
-        js('Array.from(document.querySelectorAll("#sessions button")).find(b=>b.textContent==="Share (view only)").click(); return true')
-        wait('return !!document.querySelector("#share-duration")')
-        assert js('return document.documentElement.scrollHeight <= window.innerHeight')
-        js('const d=document.querySelector("#share-duration"); d.value="custom"; d.dispatchEvent(new Event("change")); document.querySelector("#share-custom").value="1"; d.value="60"; d.dispatchEvent(new Event("change")); return true')
-        assert js('return document.querySelector("dialog form").checkValidity()')
-        js('document.querySelector("#share-audience").value="person"; document.querySelector("#share-audience").dispatchEvent(new Event("change")); document.querySelector("#share-person").value="fake-person"; Array.from(document.querySelectorAll("dialog button")).find(b=>b.textContent==="Find person").click(); return true')
-        wait('return !!document.querySelector(".person-results button")')
-        js('document.querySelector(".person-results button").click(); return true')
-        screenshot('share')
-        js('document.querySelector("dialog button[type=submit]").click(); return true')
-        wait('return !document.querySelector("#share-link").hidden')
-        assert posted[-1][1]['for_user']=='fake-person',posted
-        assert posted[-1][1]['minutes']==60
-        assert js('return document.querySelector("#share-link").textContent.includes("Copy link")')
-        screenshot('link')
-        print('PASS Firefox '+('dark' if dark else 'light')+': dialogs, Escape/focus restoration, picker, duration, resulting copy/expiry UI',flush=True)
+        assert js('return !document.querySelector("#shares-section") && !document.querySelector("#share-link")')
+        assert js('return Array.from(document.querySelectorAll("button")).every(b => !/share/i.test(b.textContent))')
+        print('PASS Firefox '+('dark' if dark else 'light')+': dialogs, Escape/focus restoration, no sharing controls',flush=True)
         command('Marionette:Quit',dict(flags=['eForceQuit']))
     finally:
         browser.terminate()

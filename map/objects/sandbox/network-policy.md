@@ -22,7 +22,11 @@ The default is fixed in code: public egress allowed, internal destinations denie
 - `Store.Put` validates, then writes policy, hosts and egress files atomically. A rejected policy changes nothing on disk.
 - Files (netpolicy overlay): `NETPOLICY_FILE`, `NETPOLICY_DNSMASQ_FILE`, `NETPOLICY_EGRESS_FILE` under `deploy/netpolicy/`.
 
-Citations: `internal/netpolicy/netpolicy.go:1-11` (rule), `:43` (Policy), `:50-62` (denyList), `:72` (Validate), `internal/netpolicy/render.go:18`, `:41`, `internal/netpolicy/store.go:85` (Put), `:142` (writeFilesAtomic), `internal/gateway/admin.go:65` (putNetPolicy), `deploy/docker-compose.netpolicy.yml:55-59`
+Citations: `internal/netpolicy/netpolicy.go:1-11` (rule), `:43` (Policy), `:50-62` (denyList), `:72` (Validate), `internal/netpolicy/render.go:18`, `:41`, `internal/netpolicy/store.go:86` (Put), `:147` (writeFilesAtomic), `internal/gateway/admin.go:65` (putNetPolicy), `deploy/docker-compose.netpolicy.yml:55-59`
+
+## Atomic write tests
+
+`internal/netpolicy/rollback_test.go` tests `writeFilesAtomic`. The cases are: success (mode 0644, no temp files), three staging failures (no target changes), rollback after a failed second or third rename, removal of new files, incomplete rollback, and a failed `Store.Put` (files and `s.current` stay the same). The test seam is `var rename = os.Rename` in `store.go`. Do not use it in production code.
 
 ## Connected to
 
@@ -47,4 +51,5 @@ Citations: `internal/netpolicy/netpolicy.go:1-11` (rule), `:43` (Policy), `:50-6
 ## See
 
 - Source: `internal/netpolicy/`
+- Tests: `internal/netpolicy/security_test.go` (injection rows, rendered-line grammar, deny-list DNS targets), `fuzz_test.go` (`FuzzValidate`: accepted entries stay out of the deny-list and render as one record per line; run by `make fuzz` and the Forgejo CI `fuzz` job)
 - Process: [netpolicy-apply](../../processes/netpolicy-apply.md)

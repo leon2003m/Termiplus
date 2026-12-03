@@ -14,7 +14,6 @@ import (
 // Development stub URLs. They use the reserved .invalid TLD, so a stub link
 // can never resolve to a real host.
 const (
-	StubDesktopBase  = "https://desktop.stub.invalid"
 	StubConsoleBase  = "https://console.stub.invalid"
 	stubSnapshotKeep = 5
 )
@@ -38,18 +37,10 @@ func NewStubDevBackend(gatewayBase string) *StubDevBackend {
 	return &StubDevBackend{StubBackend: NewStubBackend(gatewayBase), seeded: map[string]bool{}, snaps: map[string][]map[string]any{}}
 }
 
-// ConfigureStubServer makes sharing and snapshot links available on srv, with
-// in-memory share storage. Existing bases (from the environment) win.
+// ConfigureStubServer makes snapshot links and the factory reset available on
+// srv. An existing console base (from the environment) wins.
 func ConfigureStubServer(srv *Server) error {
-	st, err := OpenShareStore("")
-	if err != nil {
-		return err
-	}
-	srv.WithShares(st)
 	srv.WithHomeRemove(true) // the stub implements the factory reset
-	if srv.desktopBase == "" {
-		srv.WithDesktopBase(StubDesktopBase)
-	}
 	if srv.uiBase == "" {
 		srv.WithUIBase(StubConsoleBase)
 	}

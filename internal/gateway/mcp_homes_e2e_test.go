@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +20,7 @@ import (
 )
 
 // End to end through MCP server -> gateway control API -> socket proxy ->
-// fake dockerd: workspace reset, snapshots, shared desktops and the
+// fake dockerd: workspace reset, snapshots, and the
 // departed-user cleanup.
 
 func withBackups(t *testing.T, keep int, allowRemove bool) func(*harnessOpts) {
@@ -231,144 +229,7 @@ func TestMCPSnapshots(t *testing.T) {
 	}
 }
 
-func TestMCPShareDesktop(t *testing.T) {
-	var h *harness
-	h = newHarness(t, withDesktop(&h))
-	auth := mcp.NewStaticAuthenticator(map[string]mcp.Principal{
-		"alice-tok": {UserID: "alice", Roles: []string{mcp.RolePersist}},
-	})
-	backend := mcp.NewGatewayBackend(h.gw.URL, "", testControlKey, "")
-	dir := &fakeDir{users: []mcp.DirUser{{ID: "kc-bob", Username: "bob", Enabled: true}, {ID: "kc-carol", Username: "carol", Enabled: true}}}
-	sharesPath := filepath.Join(t.TempDir(), "shares.json")
-	shares, err := mcp.OpenShareStore(sharesPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := mcp.NewServer(auth, backend, "test").WithUIBase("https://console.example").WithDesktopBase("https://desk.example").WithShares(shares).WithDirectory(dir, "")
-	if !srv.SharingEnabled() {
-		t.Skip("sharing is compiled out (-tags noshare)")
-	}
-	c := &mcpChain{h: h, srv: srv}
-	var s mcp.Session
-	c.ok(t, "alice-tok", "request_session", map[string]any{"workspace": "desk", "persistent": true, "_confirmed": true}, &s)
-	var term mcp.Session
-	c.ok(t, "alice-tok", "request_session", map[string]any{"workspace": "default", "persistent": true, "_confirmed": true}, &term)
-
-	if code := c.code(t, "alice-tok", "share_desktop", map[string]any{"action": "create", "session_id": s.ID}); code != -32010 {
-		t.Fatalf("share without confirmation: %d", code)
-	}
-	if code := c.code(t, "alice-tok", "share_desktop", map[string]any{"action": "create", "session_id": term.ID, "_confirmed": true}); code != 1 {
-		t.Fatalf("sharing a session without desktop: %d", code)
-	}
-	var any1, onlyBob struct {
-		ID  string `json:"share_id"`
-		URL string `json:"url"`
-	}
-	c.ok(t, "alice-tok", "share_desktop", map[string]any{"action": "create", "session_id": s.ID, "_confirmed": true}, &any1)
-	c.ok(t, "alice-tok", "share_desktop", map[string]any{"action": "create", "session_id": s.ID, "for_user": "bob", "minutes": 10, "_confirmed": true}, &onlyBob)
-	if !strings.HasPrefix(any1.URL, "https://desk.example/share/") || len(strings.TrimSuffix(strings.TrimPrefix(any1.URL, "https://desk.example/share/"), "/")) != 64 {
-		t.Fatalf("share url: %q", any1.URL)
-	}
-	// The store never holds the token itself.
-	raw, _ := os.ReadFile(sharesPath)
-	if strings.Contains(string(raw), strings.TrimSuffix(strings.TrimPrefix(any1.URL, "https://desk.example/share/"), "/")) {
-		t.Fatal("share token stored in clear")
-	}
-
-	ids, _ := mcp.OpenIdentityStore(filepath.Join(t.TempDir(), "ids.json"))
-	ui, err := mcp.NewDesktopHandler(srv, ids, h.gw.URL, testControlKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	front := httptest.NewServer(ui)
-	t.Cleanup(front.Close)
-	get := func(sub, path string, hdr map[string]string) (int, string, http.Header) {
-		req, _ := http.NewRequest(http.MethodGet, front.URL+path, nil)
-		if sub != "" {
-			req.Header.Set("X-Forwarded-User", sub)
-		}
-		for k, v := range hdr {
-			req.Header.Set(k, v)
-		}
-		cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, err := cl.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b), resp.Header
-	}
-	p1 := strings.TrimPrefix(any1.URL, "https://desk.example")
-	p2 := strings.TrimPrefix(onlyBob.URL, "https://desk.example")
-	tok1 := strings.TrimSuffix(strings.TrimPrefix(p1, "/share/"), "/")
-
-	if code, body, hdr := get("kc-carol", p1, nil); code != 200 || !strings.Contains(body, "view only") || !strings.Contains(hdr.Get("Content-Security-Policy"), "script-src 'self'") {
-		t.Fatalf("share page: %d %s", code, body)
-	}
-	frame := nativeScreen(t)
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/desktop/screenshot" || r.Header.Get("X-User-Id") != "alice" || r.Header.Get("Authorization") != "Bearer "+h.g.mgr.containerKey(s.ID) {
-			t.Error("share escaped native screenshot capability")
-		}
-		_, _ = w.Write(frame)
-	}))
-	defer up.Close()
-	original := h.g.mgr.addrFor
-	h.g.mgr.addrFor = func(name string, port int) string {
-		if name == s.ID {
-			return strings.TrimPrefix(up.URL, "http://")
-		}
-		return original(name, port)
-	}
-	if code, body, _ := get("kc-carol", p1+"screen.png", map[string]string{"X-Stream-View": "0", "Authorization": "Basic dXNlcjp4"}); code != 200 || !strings.HasPrefix(body, "\x89PNG") {
-		t.Fatalf("viewer: %d", code)
-	}
-	if code, _, _ := get("", p1+"screen.png", nil); code != 401 {
-		t.Fatalf("unsigned viewer: %d", code)
-	}
-	if code, _, _ := get("kc-carol", p2+"screen.png", nil); code != 403 {
-		t.Fatalf("wrong recipient: %d", code)
-	}
-	if code, _, _ := get("kc-bob", p2+"screen.png", nil); code != 200 {
-		t.Fatalf("recipient: %d", code)
-	}
-	for _, path := range []string{"desktop/action", "desktop/stream", "websockify", "clipboard", "app.js"} {
-		if code, _, _ := get("kc-bob", p2+path, nil); code != 404 {
-			t.Fatalf("share control path %s: %d", path, code)
-		}
-	}
-	if code, _, _ := get("kc-bob", p2+"screen.png", map[string]string{"Connection": "Upgrade", "Upgrade": "websocket", "Origin": "https://evil.example"}); code != 403 {
-		t.Fatalf("upgrade: %d", code)
-	}
-
-	// Unknown or guessed tokens.
-	for _, p := range []string{"/share/" + strings.Repeat("0", 64) + "/app.js", "/share/x/app.js", "/share/" + tok1[:63] + "/app.js"} {
-		if code, _, _ := get("kc-bob", p, nil); code != http.StatusNotFound {
-			t.Errorf("%s: %d", p, code)
-		}
-	}
-	// Revoke ends it.
-	var list struct {
-		Shares []struct {
-			ID string `json:"share_id"`
-		} `json:"shares"`
-	}
-	c.ok(t, "alice-tok", "share_desktop", map[string]any{"action": "list"}, &list)
-	if len(list.Shares) != 2 {
-		t.Fatalf("list: %+v", list)
-	}
-	c.ok(t, "alice-tok", "share_desktop", map[string]any{"action": "revoke", "share_id": any1.ID}, nil)
-	if code, _, _ := get("kc-carol", p1+"screen.png", nil); code != http.StatusNotFound {
-		t.Fatalf("revoked share still works: %d", code)
-	}
-	if code, _, _ := get("kc-alice", "/stream/"+s.ID+"/", nil); code != 404 {
-		t.Fatalf("obsolete owner viewer still exists: %d", code)
-	}
-
-}
-
-// fakeDir is a Directory for the departed-user and share tests.
+// fakeDir is a Directory for the departed-user tests.
 type fakeDir struct {
 	mu    sync.Mutex
 	users []mcp.DirUser

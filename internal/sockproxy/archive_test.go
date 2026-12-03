@@ -87,6 +87,10 @@ func TestFilterHomeTarRefuses(t *testing.T) {
 		"deep symlink":  mkTar(t, entry{tar.Header{Name: "a/l", Typeflag: tar.TypeSymlink, Linkname: "/"}, ""}, reg("a/l/b/c", "x")),
 		"hard link out": mkTar(t, entry{tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "../../etc/shadow"}, ""}),
 		"hard link abs": mkTar(t, entry{tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "/etc/shadow"}, ""}),
+		"hard link to symlink": mkTar(t, entry{tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "/etc"}, ""},
+			entry{tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "l"}, ""}, reg("h/passwd", "x")),
+		"hard link below symlink": mkTar(t, entry{tar.Header{Name: "a", Typeflag: tar.TypeSymlink, Linkname: "/"}, ""},
+			entry{tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "a/etc"}, ""}),
 		"empty symlink": mkTar(t, entry{tar.Header{Name: "s", Typeflag: tar.TypeSymlink}, ""}),
 		"not a tar":     bytes.NewBufferString(strings.Repeat("garbage", 200)),
 	}

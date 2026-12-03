@@ -102,7 +102,8 @@ type Gateway struct {
 
 // The user-less "spec" identity serves Open WebUI's connection checks and
 // tool-spec loading, which are sent without X-User-Id. It only ever answers
-// the read-only paths in specPaths.
+// the read-only paths in specPaths. GET /openapi.json always goes to it, with
+// or without X-User-Id.
 const specUser = "termiplus-spec"
 
 var specPaths = map[string]bool{"/openapi.json": true, "/api/config": true, "/system": true}
@@ -340,7 +341,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := r.Header.Get("X-User-Id")
+	userID, ok := oneHeader(r.Header, "X-User-Id")
+	if !ok {
+		httpError(w, http.StatusBadRequest, "duplicate X-User-Id header")
+		return
+	}
 	if userID == "" {
 		switch {
 		case !ws && r.Method == http.MethodGet && rest == "/health":
@@ -357,10 +362,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
+	// The tool schema is shared state: Open WebUI can cache it per
+	// connection and show it to every user. A user controls the processes in
+	// their own container, so only the spec container may answer it, also
+	// when the request names a user.
+	if !ws && r.Method == http.MethodGet && rest == "/openapi.json" {
+		userID = specUser
+	}
 
 	// For ephemeral policies the chat decides which sandbox is used: every
 	// chat gets its own fresh container. Persistent policies ignore it.
-	sessionID := r.Header.Get("X-Session-Id")
+	sessionID, ok := oneHeader(r.Header, "X-Session-Id")
+	if !ok {
+		httpError(w, http.StatusBadRequest, "duplicate X-Session-Id header")
+		return
+	}
 	switch {
 	case userID == specUser:
 		sessionID = "spec"
@@ -403,12 +419,29 @@ func (g *Gateway) ensureError(w http.ResponseWriter, userID, policy string, err 
 }
 
 func (g *Gateway) checkBearer(r *http.Request) bool {
-	h := r.Header.Get("Authorization")
+	vals := r.Header.Values("Authorization")
+	if len(vals) != 1 {
+		return false
+	}
+	h := vals[0]
 	const prefix = "Bearer "
 	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
 		return false
 	}
 	return g.tokenOK(strings.TrimSpace(h[len(prefix):]))
+}
+
+// oneHeader returns a header's value if it was sent at most once. A repeated
+// header is refused (ok false): a proxy in front may read a different copy
+// than Header.Get does, so the two would disagree about who is asking.
+func oneHeader(h http.Header, name string) (string, bool) {
+	switch vals := h.Values(name); len(vals) {
+	case 0:
+		return "", true
+	case 1:
+		return vals[0], true
+	}
+	return "", false
 }
 
 func (g *Gateway) tokenOK(tok string) bool {
@@ -425,13 +458,17 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = inst.addr
 			pr.Out.Header.Set("Authorization", "Bearer "+inst.key)
-			pr.Out.Header.Del("Cookie")
-			pr.Out.Header.Del("X-Proxy-Token")
+			// The workspace is untrusted: it must never see a service key,
+			// even one a client sent by mistake.
+			for _, h := range []string{"Cookie", "X-Proxy-Token", controlKeyHeader, adminKeyHeader} {
+				pr.Out.Header.Del(h)
+			}
 			if r.Method == http.MethodGet && rest == "/openapi.json" {
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
 		},
 		ModifyResponse: func(response *http.Response) error {
+			confineLocation(response.Header, inst.addr, policyPrefix(r.URL.Path))
 			if r.Method == http.MethodGet && rest == "/openapi.json" {
 				return describeDesktopActions(response)
 			}
@@ -447,6 +484,70 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 	g.mgr.touch(inst, 0)
 	rp.ServeHTTP(w, r)
 	g.mgr.touch(inst, 0)
+}
+
+// confineLocation keeps a terminal's redirect inside the terminal. A Location
+// that names the terminal's own address becomes a path; a path gets the
+// request's /p/<policy> prefix back, so following it reaches the same
+// workspace and not the default one. A Location that names any
+// other host, or that a client could read as another host ("//x", "/\x",
+// control characters), is removed. Open WebUI reads gateway answers from its
+// backend; if that client follows redirects, a passed-through absolute
+// Location would let a workspace point it at internal addresses.
+func confineLocation(h http.Header, terminalAddr, prefix string) {
+	loc := h.Values("Location")
+	if len(loc) == 0 {
+		return
+	}
+	h.Del("Location")
+	if len(loc) != 1 {
+		return
+	}
+	if v, ok := terminalRedirect(loc[0], terminalAddr, prefix); ok {
+		h.Set("Location", v)
+	}
+}
+
+// policyPrefix is the /p/<policy> part of a gateway path, or "" for a path
+// that uses the default policy without a prefix.
+func policyPrefix(p string) string {
+	if !strings.HasPrefix(p, "/p/") {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(p, "/p/"), "/")
+	return "/p/" + name
+}
+
+func terminalRedirect(v, terminalAddr, prefix string) (string, bool) {
+	if v == "" || strings.ContainsAny(v, "\\") {
+		return "", false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x21 || v[i] == 0x7f {
+			return "", false
+		}
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return "", false
+	}
+	if u.Scheme != "" || u.Host != "" {
+		if !strings.EqualFold(u.Scheme, "http") || !strings.EqualFold(u.Host, terminalAddr) {
+			return "", false
+		}
+		u.Scheme, u.Host = "", ""
+		if u.Path == "" {
+			u.Path = "/"
+		}
+	}
+	out := u.String()
+	if strings.HasPrefix(out, "//") {
+		return "", false
+	}
+	if strings.HasPrefix(out, "/") {
+		out = prefix + out
+	}
+	return out, true
 }
 
 // splitPolicy turns /p/<policy>/rest into (policy, /rest). Paths without the

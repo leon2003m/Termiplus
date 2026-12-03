@@ -11,7 +11,7 @@
 <body>
 <header><h1>termiplus</h1><span id="roles"></span></header>
 <main>
-  <p id="status" role="status"></p>
+  <p id="status" role="status" aria-live="polite"></p>
   <section id="workspaces-section" hidden>
     <h2>Start a workspace</h2>
     <ul id="workspaces"></ul>
@@ -19,16 +19,10 @@
   <section id="sessions-section" hidden>
     <h2>Your sessions</h2>
     <ul id="sessions"></ul>
-    <p id="share-link" class="hint" hidden></p>
-  </section>
-  <section id="shares-section" hidden>
-    <h2>Shared desktops</h2>
-    <p class="hint">Links that let others watch one of your desktops (view only) until they expire.</p>
-    <ul id="shares"></ul>
   </section>
   <section id="backups-section" hidden>
     <h2>Backups</h2>
-    <p class="hint">Snapshots of your homes (/home/user), stored by termiplus. Downloads are tar archives.</p>
+    <p class="hint">A backup is a copy of all files in your home folder. termiplus stores it for you. You can restore a backup to get those files back, or download it as one file.</p>
     <div id="backups"></div>
   </section>
   <section id="admin-section" hidden>

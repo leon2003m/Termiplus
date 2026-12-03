@@ -219,3 +219,59 @@ targets:
         - .github/workflows/ci.yml
       matchpattern: 'STATICCHECK_VERSION: "[0-9.]+"'
       replacepattern: 'STATICCHECK_VERSION: "{{ source "version" }}"'
+---
+name: 'govulncheck version'
+pipelineid: termiplus-tool-govulncheck
+{{- if .scm.enabled }}
+scms:
+  forgejo:
+    kind: gitea
+    spec:
+      url: '{{ requiredEnv "FORGEJO_URL" }}'
+      owner: '{{ .scm.owner }}'
+      repository: '{{ .scm.repository }}'
+      branch: '{{ .scm.branch }}'
+      username: '{{ .scm.username }}'
+      token: '{{ requiredEnv "UPDATECLI_TOKEN" }}'
+      user: '{{ .scm.user }}'
+      email: '{{ .scm.email }}'
+      # Never force-push published branches (AGENTS.md). A stale PR branch is
+      # left as is; close the PR and the next run opens a fresh one.
+      force: false
+      commitmessage:
+        type: chore
+        scope: deps
+        hidecredit: true
+        footers: '{{ .scm.footers }}'
+actions:
+  pr:
+    kind: gitea/pullrequest
+    scmid: forgejo
+    title: 'chore(deps): bump govulncheck'
+{{- end }}
+# Version only: govulncheck runs with go run, which verifies modules through
+# the Go checksum database, so there is no separate checksum to keep.
+# Both CI files pin the same version; one PR bumps both.
+sources:
+  version:
+    name: 'newest govulncheck release'
+    kind: gittag
+    spec:
+      url: https://github.com/golang/vuln.git
+      versionfilter:
+        kind: regex
+        pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+targets:
+  govulncheck:
+    name: 'govulncheck {{ source "version" }}'
+    kind: file
+    sourceid: version
+    {{- if .scm.enabled }}
+    scmid: forgejo
+    {{- end }}
+    spec:
+      files:
+        - .forgejo/workflows/ci.yml
+        - .github/workflows/security.yml
+      matchpattern: 'GOVULNCHECK_VERSION: "v[0-9.]+"'
+      replacepattern: 'GOVULNCHECK_VERSION: "{{ source "version" }}"'

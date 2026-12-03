@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
-	"time"
 )
 
 // The management UI is a small web console on its own listener (UI_LISTEN_ADDR)
@@ -34,11 +32,9 @@ const uiCSRFHeader = "X-Termiplus-UI"
 
 // UI serves the management console.
 type UI struct {
-	lookupMu sync.Mutex
-	lookups  map[string]time.Time
-	srv      *Server
-	ids      *IdentityStore
-	static   http.Handler
+	srv    *Server
+	ids    *IdentityStore
+	static http.Handler
 }
 
 // NewUI returns the management UI for srv. ids maps browser identities (OIDC
@@ -81,7 +77,7 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 	owui, known := u.ids.Lookup(p.UserID)
 
 	if rest == "me" && r.Method == http.MethodGet {
-		uiJSON(w, http.StatusOK, map[string]any{"linked": known, "roles": nonNil(p.Roles)})
+		uiJSON(w, http.StatusOK, map[string]any{"linked": known, "roles": nonNil(p.Roles), "home_remove": u.srv.homeRemove})
 		return
 	}
 	// Admin pages manage the deployment, not the admin's own sessions, so they
@@ -95,15 +91,6 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 		return
 	}
 	p = Principal{UserID: owui, Roles: p.Roles}
-
-	// With sharing off, every share-purpose console route is gone: the share
-	// links and the recipient picker (desktops/<id>/people), whose only use is
-	// choosing who to share with. The owner's own desktop preview stays.
-	if u.srv.noSharing && (rest == "shares" || strings.HasPrefix(rest, "shares/") ||
-		(strings.HasPrefix(rest, "desktops/") && strings.HasSuffix(rest, "/people"))) {
-		uiError(w, http.StatusNotFound, "not found")
-		return
-	}
 
 	switch {
 	case rest == "workspaces" && r.Method == http.MethodGet:
@@ -131,6 +118,20 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 		u.run(w, r, p, "reset_workspace", map[string]any{
 			"session_id": strings.TrimSuffix(strings.TrimPrefix(rest, "sessions/"), "/reset"), "_confirmed": true,
 		})
+	case strings.HasPrefix(rest, "sessions/") && strings.HasSuffix(rest, "/wipe-home") && r.Method == http.MethodPost:
+		// The factory reset. It lives here because chat hosts may drop the
+		// panel's confirmation; the person clicking is the human in the loop.
+		// The deployment setting is checked here too (the gateway also refuses).
+		id := strings.TrimSuffix(strings.TrimPrefix(rest, "sessions/"), "/wipe-home")
+		if id == "" || strings.Contains(id, "/") {
+			uiError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if !u.srv.homeRemove {
+			uiError(w, http.StatusNotFound, "not found")
+			return
+		}
+		u.run(w, r, p, "wipe_home", map[string]any{"session_id": id, "_confirmed": true})
 	case strings.HasPrefix(rest, "snapshots/") && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 		// snapshots/<workspace> (GET list, POST create) and
 		// snapshots/<workspace>/<id>/restore (POST)
@@ -155,29 +156,6 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 			return
 		}
 		u.run(w, r, p, "manage_snapshots", map[string]any{"workspace": parts[0], "action": "delete", "snapshot_id": parts[1], "_confirmed": true})
-	case rest == "shares" && r.Method == http.MethodGet:
-		u.run(w, r, p, "share_desktop", map[string]any{"action": "list"})
-	case rest == "shares" && r.Method == http.MethodPost:
-		var req struct {
-			SessionID string `json:"session_id"`
-			Minutes   int    `json:"minutes"`
-			ForUser   string `json:"for_user"`
-		}
-		dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			uiError(w, http.StatusBadRequest, "invalid request")
-			return
-		}
-		args := map[string]any{"action": "create", "session_id": req.SessionID, "for_user": req.ForUser, "_confirmed": true}
-		if req.Minutes != 0 {
-			args["minutes"] = float64(req.Minutes)
-		}
-		u.run(w, r, p, "share_desktop", args)
-	case strings.HasPrefix(rest, "shares/") && r.Method == http.MethodDelete:
-		u.run(w, r, p, "share_desktop", map[string]any{"action": "revoke", "share_id": strings.TrimPrefix(rest, "shares/")})
-	case strings.HasPrefix(rest, "desktops/") && strings.HasSuffix(rest, "/people") && r.Method == http.MethodGet:
-		u.people(w, r, p, strings.TrimSuffix(strings.TrimPrefix(rest, "desktops/"), "/people"))
 	case strings.HasPrefix(rest, "desktops/") && strings.HasSuffix(rest, "/preview") && r.Method == http.MethodGet:
 		u.preview(w, r, p, strings.TrimSuffix(strings.TrimPrefix(rest, "desktops/"), "/preview"))
 	case strings.HasPrefix(rest, "sessions/") && r.Method == http.MethodDelete:
@@ -331,7 +309,7 @@ func (u *UI) download(w http.ResponseWriter, r *http.Request, p Principal, rest 
 	}
 	resp, err := hb.HomeDownload(r.Context(), p, ws, id)
 	if err != nil {
-		uiError(w, http.StatusBadGateway, err.Error())
+		uiError(w, http.StatusBadGateway, clientError("home download", p.UserID, err))
 		return
 	}
 	defer resp.Body.Close()

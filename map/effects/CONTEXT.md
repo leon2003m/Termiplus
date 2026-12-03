@@ -15,7 +15,7 @@ Find the row for what you are changing. Open the cards it names, read their **If
 | DNS forwarder | [DNS forwarder](../objects/sandbox/dns-forwarder.md) | upstream is always the operator's own resolver, never a public one |
 | An MCP tool (add, gate, confirm) | [MCP tools](../objects/control-plane/mcp-tools.md), [mcp-tool-call](../processes/mcp-tool-call.md), [Audit log](../objects/control-plane/audit-log.md) | the Open WebUI plugin and the console list tools by name |
 | Identity mapping, entitlements, roles | [IdentityStore](../objects/identity/identity-store.md), [Entitlements](../objects/identity/entitlements.md), [Principal](../objects/identity/principal.md), [Directory](../objects/identity/directory.md) | fail closed; Keycloak group names are referenced by live realms |
-| Native Desktop, screen shares | [Share](../objects/control-plane/share.md), [desktop-stream](../processes/desktop-stream.md) | owner Desktop uses Open WebUI; console and image-share origins stay separate |
+| Native Desktop | [desktop-stream](../processes/desktop-stream.md) | owner Desktop uses Open WebUI |
 | Native app previews | [port-forward](../processes/port-forward.md) | Open Terminal Browser owns app proxying; the custom forward listener is removed |
 | Backups, archives, departure | [Backup](../objects/storage/backup.md), [Departed](../objects/control-plane/departed.md), [user-departure](../processes/user-departure.md) | user data retention; `ALLOW_HOME_REMOVE` |
 | Compose files, overlays, env names | [Compose overlays](../objects/config/compose-overlays.md) | live hosts combine overlays and a local override (below) |
@@ -31,8 +31,8 @@ These are not in the tree, and a change can break them silently. Name the impact
 | A live compose project on the host | base `deploy/docker-compose.yml` plus overlays and a git-excluded local override; service, volume, network and secret names; env variable names |
 | Installed firewall units | `/opt/termiplus/deploy/firewall.sh` and the `termiplus-firewall*.{service,path,timer}` and `termiplus-portlock.service` units run straight from the checkout; script arguments (`--if-needed`, `--watch-ports`), `egress.rules` path |
 | Open WebUI terminal connections | the gateway URL shape `/p/<policy>/…`, the gateway API key, `X-User-Id` / `X-Session-Id` headers, policy names |
-| The Open WebUI MCP tool (plugin) | its valves `mcp_url`, `plugin_key`, `ui_url`; tool names and argument shapes; the `_confirmed` convention |
-| Reverse proxy in front | the oauth2-proxy ports and paths for MCP, console and screen-share origins |
+| The Open WebUI MCP tool (plugin) | its valves `mcp_url`, `plugin_key`, `ui_url`; tool names and argument shapes; the `X-Termiplus-Confirmed` header (the panel uses `_meta["io.termiplus/confirmed"]`); `_` arguments are ignored |
+| Reverse proxy in front | the oauth2-proxy ports and paths for MCP and the console |
 | Keycloak realm | client ids, `termiplus-*` group names, the roles `termiplus-persist` / `termiplus-admin` |
 | A local `deploy/policies.json` edit | policy names and fields; operators keep a live edit that is not committed |
 | Existing Docker volumes and backups | volume names `ot-home-…` and the `BACKUP_DIR` layout |

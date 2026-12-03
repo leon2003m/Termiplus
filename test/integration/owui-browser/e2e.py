@@ -8,6 +8,7 @@ screenshots (shots/) land in $E2E_OUT. A check is BLOCKED only when it cannot
 run (the reason is recorded); it is never turned into a PASS.
 """
 import json
+import os
 import re
 import sys
 import time
@@ -100,14 +101,14 @@ def uid(user):
     return S["ids"][user]
 
 
-TERMINAL_IDS = {"Desktop": "tp-default", "Temporary desktop": "tp-scratch", "German desktop": "tp-i18n"}
+TERMINAL_IDS = {"Desktop": "tp-default", "Temporary desktop": "tp-scratch"}
 
 
 def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_tools=None, ui_select=False):
     """Open a new chat, optionally pick a terminal, send a script, wait for the stub's answer.
 
     The terminal picker is clicked in the UI when ui_select is set; otherwise the
-    selection Open WebUI itself remembers (localStorage selectedTerminalId) is set,
+    selection Open WebUI itself remembers (localStorage, see L.remember_terminal) is set,
     which keeps the many chats of one check short."""
     page, tok = fresh_page(user)
     url_tools = ["server:mcp:termiplus"] if tools else []
@@ -115,16 +116,13 @@ def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_
     url = L.CHAT + "/?models=stub" + ("&tools=" + ",".join(url_tools) if url_tools else "")
     page.goto(url)
     page.wait_for_selector("#chat-input", timeout=60000)
-    page.evaluate("([k, v]) => v ? localStorage.setItem(k, v) : localStorage.removeItem(k)",
-                  ["selectedTerminalId", None if (terminal is None or ui_select) else TERMINAL_IDS[terminal]])
+    L.remember_terminal(page, None if (terminal is None or ui_select) else TERMINAL_IDS[terminal])
     if terminal and not ui_select:
         page.goto(url)
         page.wait_for_selector("#chat-input", timeout=60000)
     page.wait_for_timeout(800)
     if terminal and ui_select:
-        page.get_by_role("button", name="Terminal").click()
-        page.get_by_text(terminal, exact=True).first.click()
-        page.wait_for_timeout(500)
+        L.pick_terminal(page, terminal)
     txt = L.send(page, script, timeout=timeout)
     page.wait_for_timeout(1500)
     img = L.shot(page, shot) if shot else None
@@ -208,7 +206,11 @@ def run_cmd_script(cmd, wait=120):
 
 
 def term_out(txt):
-    """Command output out of a STUB-DONE answer: the tool result is JSON text."""
+    """Command output out of a STUB-DONE answer.
+
+    The stub shows the output of run_command in a code block (the page text has the
+    output lines, without the backticks); any other result is indented JSON, where
+    line breaks and "<" can still be escaped, so those escapes are undone."""
     d = done_text(txt)
     return d.replace("\\n", "\n").replace("\\u003c", "<")
 
@@ -220,9 +222,9 @@ def bootstrap(c):
     tok = L.admin_token()
     S["admin"] = tok
     L.register_connections(tok)
-    code, d = L.owui("GET", "/api/v1/terminals/", None, tok)
+    code, d = L.owui("GET", "/api/v1/machines/", None, tok)
     ids = sorted(x["id"] for x in d) if code == 200 else []
-    c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-i18n", "tp-scratch"], ids)
+    c.ok("terminal connections registered through the admin API", ids == ["tp-default", "tp-scratch"], ids)
     code, d = L.owui("GET", "/api/v1/configs/tool_servers", None, tok)
     c.ok("native MCP connection registered (type mcp, system_oauth, headers)",
          code == 200 and d["TOOL_SERVER_CONNECTIONS"][0].get("auth_type") == "system_oauth", code)
@@ -259,7 +261,7 @@ def sso(c):
              "groups=%s aud=%s" % (sorted(got), claims.get("aud")))
 
 
-@check("02_mcp_panel", "MCP App panel in the chat: renders, starts nothing, management tools hidden, MCP_SHARES=off")
+@check("02_mcp_panel", "MCP App panel in the chat: renders, starts nothing, management tools hidden, no sharing")
 def mcp_panel(c):
     alice = uid("alice")
     before = L.containers_of(alice)
@@ -268,14 +270,15 @@ def mcp_panel(c):
     d = done_text(txt)
     frame = page.frame_locator("iframe").first
     try:
-        frame.get_by_text("Screen-share links").wait_for(timeout=20000)
+        frame.get_by_text("Workspaces you can use").wait_for(timeout=20000)
         panel = frame.locator("body").inner_text().lower()
     except Exception as e:
         panel = "panel did not render: %s | page: %s" % (e, txt[-300:])
     c.ok("the model called open_workspaces and the panel renders inside the chat (iframe)", "workspaces" in panel and "home backups" in panel, panel[:300] + " " + str(img))
-    c.ok("panel has sessions, home backups and screen-share links sections",
-         all(x in panel for x in ("sessions", "home backups", "screen-share links", "workspaces you can use")), panel[:200])
-    c.ok("panel lists the entitled workspaces", all(x in panel for x in ("desktop", "temporary desktop", "german desktop")), panel[:300])
+    c.ok("panel has sessions, home backups and workspaces sections",
+         all(x in panel for x in ("sessions", "home backups", "workspaces you can use")), panel[:200])
+    c.ok("panel text has no sharing", "share" not in panel, panel[:300])
+    c.ok("panel lists the entitled workspaces", all(x in panel for x in ("desktop", "temporary desktop")), panel[:300])
     after = L.containers_of(alice)
     c.ok("opening the panel starts nothing (no container for the user)", len(after) == len(before) == 0, "before=%s after=%s" % (before, after))
     new = stub_log()[n0:]
@@ -290,33 +293,11 @@ def mcp_panel(c):
     page2, txt2, _ = chat("alice", "@@call reset_workspace {}", shot="02_hidden_tool")
     c.ok("a model script that calls reset_workspace gets 'not offered' (STUB-NOTOOL)", "STUB-NOTOOL" in txt2, done_text(txt2)[:200])
     page.close(); page2.close()
-    # MCP_SHARES=off
-    L.op("shares", "off")
-    try:
-        code, rpc = L.mcp_rpc("alice", S["ids"]["alice"], "tools/list")
-        names = [t["name"] for t in rpc["result"]["tools"]]
-        c.ok("MCP_SHARES=off: share_desktop is not listed", "share_desktop" not in names, names)
-        page3, txt3, img3 = chat("alice", "@@call open_workspaces {}", shot="02_panel_shares_off")
-        f3 = page3.frame_locator("iframe").first
-        try:
-            f3.get_by_text("Workspaces you can use").wait_for(timeout=20000)
-            panel3 = f3.locator("body").inner_text().lower()
-        except Exception as e:
-            panel3 = "panel did not render: %s" % e
-        c.ok("MCP_SHARES=off: the panel still renders", "workspaces you can use" in panel3, panel3[:300] + " " + str(img3))
-        code, res = L.mcp("alice", S["ids"]["alice"], "open_workspaces")
-        c.ok("MCP_SHARES=off: panel data says sharing=false and carries no errors",
-             isinstance(res, dict) and res.get("sharing") is False and not res.get("errors"), str(res)[:300])
-        code, res = L.mcp("alice", S["ids"]["alice"], "share_desktop", {"action": "list"})
-        c.ok("MCP_SHARES=off: a direct share_desktop call is refused", code is not None, "%s %s" % (code, str(res)[:200]))
-        page3.close()
-    finally:
-        L.op("shares", "on")
 
 
 def panel_frame(page):
     f = page.frame_locator("iframe").first
-    f.get_by_text("Screen-share links").wait_for(timeout=30000)
+    f.get_by_text("Workspaces you can use").wait_for(timeout=30000)
     # The host re-delivers the tool result after the first paint; let the panel settle.
     page.wait_for_timeout(3000)
     return f
@@ -337,7 +318,7 @@ def default_workspace(alice):
 
 
 def panel_wipe_button(page):
-    return panel_frame(page).get_by_role("button", name=re.compile(r"reset \(wipe home\)", re.I))
+    return panel_frame(page).get_by_role("button", name=re.compile(r"wipe home", re.I))
 
 
 @check("03a_wipe_home_default", "wipe_home with the shipped default (ALLOW_HOME_REMOVE off): not offered, refused up front, nothing changes")
@@ -352,10 +333,10 @@ def wipe_home_default(c):
     f = panel_frame(page)
     f.get_by_role("button", name=re.compile(r"^restart$", re.I)).first.wait_for(timeout=20000)
     L.shot(page, "03a_panel_default")
-    c.ok("the panel does not offer 'Reset (wipe home)'", panel_wipe_button(page).count() == 0, f.locator("body").inner_text()[:300])
+    c.ok("the panel does not offer 'Wipe home'", panel_wipe_button(page).count() == 0, f.locator("body").inner_text()[:300])
     page.close()
     for attempt in (1, 2):
-        code, res = L.mcp("alice", alice, "wipe_home", {"session_id": sid, "_confirmed": True})
+        code, res = L.mcp("alice", alice, "wipe_home", {"session_id": sid}, confirmed=True)
         c.ok("a direct wipe_home call #%d gets the clear error" % attempt,
              code == "tool-error" and "factory reset is disabled" in str(res) and "ALLOW_HOME_REMOVE" in str(res) and "unavailable" not in str(res),
              "%s %s" % (code, str(res)[:300]))
@@ -377,14 +358,14 @@ def wipe_home_optin(c):
         f = panel_frame(page)
         btn = panel_wipe_button(page)
         btn.wait_for(timeout=20000)
-        c.ok("with the opt-in the panel offers 'Reset (wipe home)'", btn.count() == 1)
+        c.ok("with the opt-in the panel offers 'Wipe home'", btn.count() == 1)
         L.shot(page, "03b_panel_with_session")
         # (a) arm, never confirm: the arm times out after 5 s
         btn.click()
         page.wait_for_timeout(500)
         c.ok("first click arms the button instead of acting", "Confirm" in btn.inner_text(), btn.inner_text())
         page.wait_for_timeout(6500)
-        c.ok("an unconfirmed arm disarms itself", "Reset (wipe home)" in btn.inner_text(), btn.inner_text())
+        c.ok("an unconfirmed arm disarms itself", "Wipe home" in btn.inner_text(), btn.inner_text())
         out = L.run_in(alice, "default", "cat ~/e2e/keep.txt")
         c.ok("abort #1 (armed, not confirmed): data intact", "precious" in out, out[:200])
         # (b) arm, confirm in the panel, cancel in the host's dialog
@@ -414,9 +395,16 @@ def wipe_home_optin(c):
         L.shot(page, "03b_after_wipe")
         status_txt = f.locator("#status").inner_text()
         out = L.run_in(alice, "default", "ls ~/e2e/keep.txt 2>&1; echo rc=$?")
-        c.ok("with ALLOW_HOME_REMOVE=1 the confirmed wipe removes the data", "No such file" in out, "panel said %r; home: %s" % (status_txt, out[:100]))
         n2 = count_snaps(alice)
-        c.ok("a pre-wipe snapshot was taken first", n2 == n1 + 1, "%s -> %s" % (n1, n2))
+        if "management console" in status_txt:
+            # Open WebUI 0.13.5 drops the panel's _meta confirmation: the server
+            # refuses (fail closed) and the panel points at the console.
+            c.note("host did not pass the confirmation on; panel said %r" % status_txt)
+            c.ok("without the confirmation the server refuses: data intact", "No such file" not in out, out[:100])
+            c.ok("without the confirmation no snapshot is taken", n2 == n1, "%s -> %s" % (n1, n2))
+        else:
+            c.ok("with ALLOW_HOME_REMOVE=1 the confirmed wipe removes the data", "No such file" in out, "panel said %r; home: %s" % (status_txt, out[:100]))
+            c.ok("a pre-wipe snapshot was taken first", n2 == n1 + 1, "%s -> %s" % (n1, n2))
         page.close()
     finally:
         L.op("home-remove", "off")
@@ -447,11 +435,12 @@ def terminal(c):
         "printf '<html><body><h1>odt marker</h1><p>termiplus odt to pdf marker 9922</p></body></html>' > h.html && "
         "soffice --headless --convert-to odt h.html >/dev/null 2>&1; "
         "soffice --headless --convert-to pdf t.docx >/dev/null 2>&1; soffice --headless --convert-to pdf h.odt >/dev/null 2>&1; "
-        "pdftotext t.pdf - | grep -c 7731; pdftotext h.pdf - | grep -c 9922; file t.pdf h.pdf | cut -c1-60", wait=240),
+        "for f in t:7731 h:9922; do n=${f%:*}; echo \"$n.pdf: $(file -b $n.pdf | cut -d, -f1), marker lines: $(pdftotext $n.pdf - | grep -c ${f#*:})\"; done", wait=240),
         terminal="Desktop", tools=False, timeout=300, shot="05_office")
     out = term_out(txt)
     c.ok("docx and odt convert to real PDFs with their text (soffice + pdftotext)",
-         out.count("PDF document") == 2 and "1" in out, out[:400] + " " + str(img))
+         re.search(r"t\.pdf: PDF document, marker lines: [1-9]", out) is not None and re.search(r"h\.pdf: PDF document, marker lines: [1-9]", out) is not None,
+         out[:400] + " " + str(img))
     page.close()
 
 
@@ -460,7 +449,7 @@ def sessions(c):
     alice = uid("alice")
     code, res = L.mcp("alice", alice, "list_workspaces")
     names = sorted(w["name"] for w in as_list(res, "workspaces"))
-    c.ok("list_workspaces returns the entitled workspaces", names == ["default", "i18n", "scratch"], res if not names else names)
+    c.ok("list_workspaces returns the entitled workspaces", names == ["default", "scratch"], res if not names else names)
     code, res = L.mcp("alice", alice, "request_session", {"workspace": "scratch"})
     sid = res.get("session_id") if isinstance(res, dict) else None
     c.ok("request_session (temporary scratch) returns a session", bool(sid) and code is None, "%s %s" % (code, str(res)[:300]))
@@ -468,7 +457,7 @@ def sessions(c):
     listed = [s.get("session_id") for s in as_list(res, "sessions")]
     c.ok("list_sessions shows the new session", sid in listed, listed)
     if sid:
-        code, res = L.mcp("alice", alice, "destroy_session", {"session_id": sid, "_confirmed": True})
+        code, res = L.mcp("alice", alice, "destroy_session", {"session_id": sid}, confirmed=True)
         c.ok("destroy_session removes it", code is None, "%s %s" % (code, str(res)[:200]))
         code, res = L.mcp("alice", alice, "list_sessions")
         listed = [s.get("session_id") for s in as_list(res, "sessions")]
@@ -538,12 +527,142 @@ def snapshots(c):
     sid = sess[0]["session_id"] if sess else None
     code, res = L.mcp("alice", alice, "reset_workspace", {"session_id": sid})
     c.ok("reset_workspace asks for confirmation first (-32010)", code == -32010, "%s %s" % (code, res))
-    code, res = L.mcp("alice", alice, "reset_workspace", {"session_id": sid, "_confirmed": True})
+    code, res = L.mcp("alice", alice, "reset_workspace", {"session_id": sid}, confirmed=True)
     pc = [x for x in L.containers_of(alice) if x["policy"] == "default"]
     cid1 = L.sh("docker inspect -f '{{.Id}}' %s" % pc[0]["name"])[1] if pc else ""
     out = L.run_in(alice, "default", "cat ~/snap.txt")
     c.ok("reset_workspace gives a fresh container with the home kept",
          code is None and cid1 != cid0 and "snapdata" in out, "%s %s -> %s data=%s" % (code, cid0[:12], cid1[:12], out[:50]))
+
+
+def snapshot_rows(alice, ws="default"):
+    code, sn = L.mcp("alice", alice, "manage_snapshots", {"action": "list", "workspace": ws})
+    return sn.get("snapshots", []) if isinstance(sn, dict) else []
+
+
+@check("08b_backup_restore", "Backup and restore through the UI: panel Back up now, console Restore, Delete, Download")
+def backup_restore(c):
+    alice = uid("alice")
+    marker, newer = "~/backup-demo.txt", "~/backup-demo-newer.txt"
+    L.mcp("alice", alice, "open_workspaces")  # links alice's sign-in to her Open WebUI id (the console needs it)
+    try:
+        freed = clear_snapshots("alice")
+        c.note("freed %d earlier snapshot(s) through the console" % freed)
+        # a. the home before the backup
+        out = L.run_in(alice, "default", "rm -f %s; echo 'version 1' > %s && cat %s" % (newer, marker, marker))
+        c.ok("a marker file with 'version 1' is written in alice's persistent home", "version 1" in out, out[:200])
+        ids0 = {x.get("id") for x in snapshot_rows(alice)}
+        # b. backup through the chat panel
+        page, txt, _ = chat("alice", "@@call open_workspaces {}")
+        f = panel_frame(page)
+        f.get_by_role("button", name=re.compile("Back up now")).click()
+        dlg = host_dialog(page)
+        c.ok("the host asks before the panel's Back up now (Tool call dialog naming manage_snapshots)", "manage_snapshots" in dlg, dlg[-200:])
+        new = []
+        for _ in range(30):
+            page.wait_for_timeout(1000)
+            new = [x for x in snapshot_rows(alice) if x.get("id") not in ids0]
+            if new:
+                break
+        page.wait_for_timeout(3000)  # the panel refreshes its list
+        img = L.shot(page, "08b_panel_backup")
+        c.ok("the panel's Back up now created exactly one snapshot", len(new) == 1, "%s %s" % ([x.get("id") for x in new], img))
+        ptxt = f.locator("body").inner_text()
+        c.ok("the panel shows no US-style date (m/d/yyyy)", not US_DATE.search(ptxt), ptxt[:200])
+        c.ok("the panel offers 'Open console' exactly once", f.get_by_role("button", name="Open console").count() == 1
+             and ptxt.count("Open console") == 1, ptxt[:200])
+        page.close()
+        if len(new) != 1:
+            return
+        snap = new[0]["id"]
+        # c. change the home after the backup
+        out = L.run_in(alice, "default", "echo 'version 2' > %s; echo 'created after the backup' > %s; cat %s %s" % (marker, newer, marker, newer))
+        c.ok("after the backup the file says 'version 2' and a new file exists", "version 2" in out and "created after" in out, out[:200])
+        # d. restore through the console
+        sid = console_default_session()
+        c.ok("the console lists alice's persistent default session", bool(sid), sid)
+        if not sid:
+            return
+        page, card = console_reload(sid)
+        item = page.locator("#backups li").filter(has=page.locator('a[href*="%s"]' % snap))
+        if not item.count():
+            item = page.locator("#backups li").first
+            c.note("no row with a download link for %s; using the first backup row" % snap)
+        c.ok("the console lists the backup with Restore, Delete and Download", item.get_by_role("button", name="Restore", exact=True).count() == 1
+             and item.get_by_role("button", name="Delete", exact=True).count() == 1 and item.get_by_role("link", name="Download", exact=True).count() == 1,
+             page.locator("#backups").inner_text()[:300])
+        item.scroll_into_view_if_needed()
+        console_shot(page, "08b_console_backups")
+        body = page.locator("body").inner_text()
+        c.ok("the console shows no US-style date (m/d/yyyy)", not US_DATE.search(body), body[:200])
+        item.get_by_role("button", name="Restore", exact=True).click()
+        dlg = page.locator("dialog[open]")
+        dlg.wait_for(timeout=10000)
+        dtxt = dlg.inner_text()
+        c.ok("the Restore dialog warns that newer versions are replaced and later files stay",
+             "replace newer versions" in dtxt and "created after the backup stay" in dtxt, dtxt[:300])
+        c.ok("the Restore dialog is titled 'Restore backup?' and its confirm button has the danger style",
+             dlg.locator("h2").inner_text() == "Restore backup?" and danger_confirm(page), dtxt[:100])
+        L.shot(page, "08b_console_restore_dialog")
+        console_dialog(page)
+        # Wait on the status line itself; a loose text match can end early.
+        t0 = time.time()
+        try:
+            page.wait_for_function(
+                "() => /^Restored |error/.test(document.getElementById('status').textContent + ' ' + document.getElementById('status').className)",
+                timeout=180000)
+        except Exception as e:
+            c.note("restore status wait ended after %.1fs: %s" % (time.time() - t0, str(e).splitlines()[0]))
+        page.wait_for_timeout(1500)
+        status_txt = page.locator("#status").inner_text()
+        console_shot(page, "08b_console_restored")
+        c.ok("the console reports the restore as done (visible message 'Restored ... from the backup of ...')",
+             "Restored" in status_txt and "from the backup of" in status_txt and page.locator("#status").is_visible(), status_txt)
+        # e. the home is back to version 1, the workspace starts again
+        out = L.run_in(alice, "default", "cat %s; echo ---; cat %s 2>&1" % (marker, newer))
+        c.ok("after the restore the file says 'version 1' again", out.split("---")[0].strip() == "version 1", out[:200])
+        c.ok("the file created after the backup is still there", "created after the backup" in out.split("---")[-1], out[:200])
+        sid2, ident = default_workspace(alice)
+        c.ok("the workspace comes back up after the restore", bool(sid2) and ident.endswith("true"), "%s %s" % (sid2, ident))
+        # g. download link (before the delete): the archive is not empty
+        code, text = console_api("alice", "GET", "snapshots/default")
+        try:
+            rows = json.loads(text).get("snapshots", [])
+        except ValueError:
+            rows = []
+        row = next((x for x in rows if x.get("id") == snap), None)
+        url = row.get("download_url") if row else None
+        if url:
+            res = page.evaluate("""async (u) => { const r = await fetch(u, {credentials: 'same-origin'});
+                return [r.status, (await r.arrayBuffer()).byteLength]; }""", url)
+            c.ok("the snapshot's Download link answers 200 with a non-empty archive", res[0] == 200 and res[1] > 0, "%s bytes=%s" % (res[0], res[1]))
+        else:
+            c.note("the snapshot row has no download_url (%s); download not checked" % text[:200])
+        # f. delete through the console
+        page, card = console_reload(sid2 or sid)
+        n_before = page.locator("#backups li:has(button)").count()
+        item = page.locator("#backups li").filter(has=page.locator('a[href*="%s"]' % snap))
+        if not item.count():
+            item = page.locator("#backups li:has(button)").first
+        item.get_by_role("button", name="Delete", exact=True).click()
+        page.locator("dialog[open]").wait_for(timeout=10000)
+        c.ok("the Delete dialog is titled 'Delete backup?' and its confirm button has the danger style",
+             page.locator("dialog[open] h2").inner_text() == "Delete backup?" and danger_confirm(page))
+        console_dialog(page)
+        try:
+            page.get_by_text("Backup deleted.", exact=True).wait_for(timeout=30000)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+        c.ok("the console shows 'Backup deleted.' after the delete", page.locator("#status").is_visible() and "Backup deleted." in page.locator("#status").inner_text(),
+             page.locator("#status").inner_text())
+        console_shot(page, "08b_console_deleted")
+        left = {x.get("id") for x in snapshot_rows(alice)}
+        c.ok("Delete removes the snapshot: it is gone from the list and the console shows one row less",
+             snap not in left and page.locator("#backups li:has(button)").count() == n_before - 1,
+             "rows %s -> %s, left=%s" % (n_before, page.locator("#backups li:has(button)").count(), sorted(left)))
+    finally:
+        L.run_in(alice, "default", "rm -f %s %s" % (marker, newer))
 
 
 @check("09_console", "Human console at open_console")
@@ -561,8 +680,9 @@ def console(c):
     page.fill("#username", "alice"); page.fill("#password", L.PASSWORDS["alice"]); page.click("#kc-login")
     page.wait_for_url("https://desk.test/**", timeout=60000)
     page.wait_for_timeout(4000)
-    img = L.shot(page, "09_console")
+    img = console_shot(page, "09_console")
     body = page.locator("body").inner_text()
+    c.ok("the console shows no US-style date (m/d/yyyy)", not US_DATE.search(body), body[:200])
     c.ok("the console opens after SSO and shows alice's workspaces/sessions", "Termiplus" in body or "termiplus" in body or "Workspace" in body, body[:300] + " " + str(img))
     code, d, _ = L.http("GET", "https://desk.test/ui/api/me", None, {"Cookie": "; ".join("%s=%s" % (k["name"], k["value"]) for k in cp.cookies())}, raw=True)
     c.ok("console links alice to her Open WebUI id", b'"linked":true' in d.replace(b" ", b""), d[:200])
@@ -572,7 +692,7 @@ def console(c):
 @check("10_normal_user", "Normal user: no persist/admin rights; the server refuses, not just the UI")
 def normal_user(c):
     bob, alice, root = uid("bob"), uid("alice"), uid("root")
-    code, res = L.mcp("bob", bob, "request_session", {"workspace": "default", "persistent": True, "_confirmed": True})
+    code, res = L.mcp("bob", bob, "request_session", {"workspace": "default", "persistent": True}, confirmed=True)
     c.ok("bob requesting a persistent session is forbidden (-32003)", code == -32003, "%s %s" % (code, res))
     for tool, args in (("set_entitlements", {"default": "allow", "workspaces": {}}), ("get_audit_log", {}), ("get_network_policy", {}),
                        ("manage_user", {"action": "list"}), ("manage_group", {"action": "list"})):
@@ -604,20 +724,8 @@ def normal_user(c):
     c.ok("a valid token without the plugin key cannot name an Open WebUI user", code is not None or (isinstance(res, dict) and False), "%s %s" % (code, str(res)[:150]))
 
 
-@check("11_policies", "Policies: locale, keyboard, record take effect; invalid values are refused")
+@check("11_policies", "Policies: invalid locale, keyboard and record values are refused at startup")
 def policies(c):
-    alice = uid("alice")
-    page, txt, img = chat("alice", run_cmd_script("echo LANG=$LANG; locale 2>&1 | head -2"), terminal="German desktop", tools=False, shot="11_locale")
-    out = term_out(txt)
-    c.ok("locale de_DE.UTF-8 is applied (LANG)", "LANG=de_DE.UTF-8" in out, out[:300])
-    page.close()
-    page, txt, _ = chat("alice", '@@call desktop_screenshot {}\n' + run_cmd_script(
-        "sleep 6; p=$(pgrep -f xfce4-session | head -1); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); setxkbmap -query 2>&1 | head -8; ls ~/recordings 2>&1 | head -3; pgrep -a ffmpeg | head -2"),
-        terminal="German desktop", tools=False, timeout=200, shot="11_desktop")
-    out = term_out(txt)
-    c.ok("keyboard layout de is applied to the desktop (setxkbmap -query)", re.search(r"layout:\s+de", out) is not None, out[:400])
-    c.ok("record: the desktop recording exists in ~/recordings", ".mkv" in out or "ffmpeg" in out, out[:400])
-    page.close()
     # Invalid values: the gateway refuses to start, with a message naming the policy and field.
     bad = {
         "locale": ('{"default":{"runtime":"%s","memory_mb":512,"cpus":1,"pids":256},"x":{"runtime":"%s","memory_mb":512,"cpus":1,"pids":256,"locale":"de_DE"}}', "locale must look like"),
@@ -662,6 +770,16 @@ def desktop_tab(c):
     page, txt, img = chat("alice", run_cmd_script("echo seed > ~/e2e-seed.txt; echo ok"), terminal="Desktop", tools=False)
     if not page.get_by_role("button", name="New tab").count():
         page.get_by_role("button", name="Tabs").first.click()
+    # OWUI 0.13.5 no longer opens the file browser by itself: open it from New tab -> Files.
+    browser = page.locator('[aria-label="File browser"]')
+    if not browser.count():
+        page.get_by_role("button", name="New tab").click()
+        page.wait_for_timeout(600)
+        page.get_by_text("Files", exact=True).last.click()
+        try:
+            browser.first.wait_for(timeout=20000)
+        except Exception:
+            pass
     try:
         page.get_by_text("AGENTS.md").first.wait_for(timeout=20000)
     except Exception:
@@ -672,9 +790,24 @@ def desktop_tab(c):
     page.get_by_role("button", name="New tab").click()
     page.wait_for_timeout(600)
     page.get_by_text("Desktop", exact=True).last.click()
-    canvas = page.locator("canvas").first
+    # The desktop canvas lives in the panel iframe; hidden xterm canvases
+    # from the terminal tab must not match.
+    def desktop_canvas():
+        for fr in page.frames:
+            loc = fr.locator("canvas:not([class*='xterm'])")
+            for i in range(loc.count()):
+                if loc.nth(i).is_visible():
+                    return loc.nth(i)
+        return None
     try:
-        canvas.wait_for(timeout=60000)
+        canvas = None
+        for _ in range(60):
+            canvas = desktop_canvas()
+            if canvas is not None:
+                break
+            page.wait_for_timeout(1000)
+        if canvas is None:
+            raise RuntimeError("no visible non-xterm canvas in page or frames")
         page.wait_for_timeout(8000)
         png = canvas.screenshot()
         import zlib
@@ -683,7 +816,7 @@ def desktop_tab(c):
     except Exception as e:
         c.ok("Desktop tab shows a live desktop (canvas, non-blank)", False, "%s %s" % (e, L.shot(page, "07_desktop_fail")))
     # Kate launches in the shared desktop.
-    out = L.run_in(alice, "default", "p=$(pgrep -f xfce4-session | head -1); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); (nohup kate >/tmp/kate.log 2>&1 &); sleep 10; pgrep -a kate | head -2; tail -3 /tmp/kate.log")
+    out = L.run_in(alice, "default", "p=$(pgrep -o -x xfce4-session); export $(tr '\\0' '\\n' < /proc/$p/environ | grep -E '^(DISPLAY|XAUTHORITY)=' | xargs); (nohup kate >/tmp/kate.log 2>&1 &); sleep 10; pgrep -a kate | head -2; tail -3 /tmp/kate.log")
     c.ok("Kate launches on the desktop and keeps running", "kate" in out, out[:300])
     page.wait_for_timeout(3000)
     c.ok("screenshot with Kate open", bool(L.shot(page, "07_desktop_kate")), "")
@@ -694,18 +827,23 @@ def desktop_tab(c):
     L.native(alice, "default", "execute?wait=0", "POST", {"command": "cd /tmp && python3 -m http.server 3017 --bind 127.0.0.1"}, session="saved-chat")
     time.sleep(4)
     _, tok = fresh_page("alice")
-    code, d = L.owui("GET", "/api/v1/terminals/tp-default/ports", None, tok)
+    code, d = L.owui("GET", "/api/v1/machines/tp-default/ports", None, tok)
     c.ok("Open WebUI's /ports lists the running app", code == 200 and "3017" in json.dumps(d), "%s %s" % (code, str(d)[:200]))
-    code, d, _ = L.http("GET", L.CHAT + "/api/v1/terminals/tp-default/proxy/3017/", None, {"Authorization": "Bearer " + tok}, raw=True)
+    code, d, _ = L.http("GET", L.CHAT + "/api/v1/machines/tp-default/proxy/3017/", None, {"Authorization": "Bearer " + tok}, raw=True)
     c.ok("app preview through Open WebUI's proxy returns the page", code == 200 and b"preview-ok" in d, "%s %s" % (code, d[:150]))
 
 
 def cold_run(c, timeout_s, stress=False):
     """Restart every service as after a host reboot (no workspace containers), then the
-    first chat of a user with a terminal. Returns a dict of what was observed."""
+    first chat of a user with a terminal. Returns a dict of what was observed.
+    timeout_s is AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA, or "stock" to leave it unset
+    as a stock Open WebUI does (10 s tool-server data, 60 s terminal machine calls).
+    A number also sets the machine-call timeout, so "10" would test a setting that
+    neither a stock Open WebUI nor the documented deployment uses."""
     import datetime
     t_start = time.time()
     since = datetime.datetime.fromtimestamp(t_start - 2, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    tag = "%s%s" % (timeout_s if timeout_s == "stock" else "t%d" % timeout_s, "_stress" if stress else "")
     L.op("stack-restart", env={"OWUI_TOOL_TIMEOUT": str(timeout_s), "COLD_STRESS": "1" if stress else "0"})
     t_up = time.time()
     # The first user signs in (Keycloak may still be settling) and starts a chat.
@@ -726,17 +864,17 @@ def cold_run(c, timeout_s, stress=False):
     page = ctx.new_page()
     page.goto(L.CHAT + "/?models=stub")
     page.wait_for_selector("#chat-input", timeout=60000)
-    page.evaluate("localStorage.setItem('selectedTerminalId','tp-default')")
+    L.remember_terminal(page, "tp-default")
     page.goto(L.CHAT + "/?models=stub")
     page.wait_for_selector("#chat-input", timeout=60000)
     page.wait_for_timeout(800)
     t_chat0 = time.time()
     txt = L.send(page, run_cmd_script("echo COLD-OK-$((20+22))"), timeout=150)
     t_done = time.time()
-    img = L.shot(page, "04_cold_first_chat_t%d%s" % (timeout_s, "_stress" if stress else ""))
+    img = L.shot(page, "04_cold_first_chat_%s" % tag)
     gw = L.sh("docker logs -t --since %s %s-gateway-1 2>&1 | grep -E 'created|started|ensure|proxy|no longer' | tail -12" % (since, L.PROJECT))[1]
     ow = L.sh("docker logs -t --since %s tp-owui 2>&1 | grep -i -E 'terminal|timed out|Timeout|spec' | grep -v 'version.json' | tail -12" % since)[1]
-    open("%s/cold_t%d%s.log" % (L.OUT, timeout_s, "_stress" if stress else ""), "w").write("gateway:\n%s\n\nopen-webui:\n%s\n" % (gw, ow))
+    open("%s/cold_%s.log" % (L.OUT, tag), "w").write("gateway:\n%s\n\nopen-webui:\n%s\n" % (gw, ow))
     ctx.close()
     ok = "COLD-OK-42" in txt
     bad = re.findall(r"[^\n]*(?:unavailable|no available tools|not found|Failed|failed)[^\n]*", txt)
@@ -747,8 +885,9 @@ def cold_run(c, timeout_s, stress=False):
 @check("04_cold_start", "First chat after a cold stack: no 'Terminal unavailable'; spec-sandbox timing")
 def cold_start(c):
     res = {}
-    for t, stress in ((10, False), (60, False), (10, True), (60, True)):
-        label = "%ds%s" % (t, ", cold cache + busy CPUs" if stress else "")
+    # Stock Open WebUI timeouts and the documented deployment setting (60 s).
+    for t, stress in (("stock", False), (60, False), ("stock", True), (60, True)):
+        label = "%s%s" % ("stock Open WebUI timeouts" if t == "stock" else "%ds" % t, ", cold cache + busy CPUs" if stress else "")
         res[(t, stress)] = cold_run(c, t, stress)
         r = res[(t, stress)]
         c.note("[%s] stack restart %.1fs, SSO login %.1fs (Keycloak ready after %.1fs), first chat with terminal %.1fs, ok=%s, errors=%s" % (
@@ -770,7 +909,9 @@ def mcp_transport(c):
     import http.client as hc
     tok = L.kc_token("alice")
     ids = uid("alice")
-    bad, n, kinds = 0, 3000, {}
+    bad, n, kinds = 0, int(os.environ.get("TRANSPORT_N", "3000")), {}
+    since = L.sh("date -u +%Y-%m-%dT%H:%M:%S")[1].strip()
+    fails = []
     for i in range(n):
         try:
             con = hc.HTTPConnection("mcp-auth", 4180, timeout=30)
@@ -784,8 +925,204 @@ def mcp_transport(c):
         except Exception as e:
             bad += 1
             kinds[type(e).__name__] = kinds.get(type(e).__name__, 0) + 1
+            if len(fails) < 5:
+                fails.append("#%d %s: %s" % (i, type(e).__name__, e))
+    logs = ""
+    if bad:
+        # What the front, the proxy and the MCP server really logged during the loop.
+        logs = L.sh("for s in mcp-auth mcp-oidc mcp; do docker logs -t --since %s %s-$s-1 2>&1 | grep -i -E 'error|closed|broken|reset|EOF|panic|timeout' | tail -8 | sed \"s/^/$s: /\"; done" % (since, L.PROJECT))[1].strip()
     c.ok("%d sequential resources/read calls (16 KB) through mcp-auth all arrive complete" % n, bad == 0,
-         "%d of %d truncated %s; the proxy logs 'ReverseProxy read error during body copy: use of closed network connection'" % (bad, n, kinds))
+         "%d of %d truncated %s; %s; logs: %s" % (bad, n, kinds, "; ".join(fails), logs or "(none)"))
+
+
+CONSOLE_URL = "https://desk.test/ui/"
+
+
+def default_cid(alice):
+    """Docker id of alice's persistent default container ('' when none)."""
+    pc = [x for x in L.containers_of(alice) if x["policy"] == "default"]
+    return L.sh("docker inspect -f '{{.Id}}' %s" % pc[0]["name"])[1].strip() if pc else ""
+
+
+def console_default_session():
+    """Session id of alice's persistent default workspace as the console lists it."""
+    code, text = console_api("alice", "GET", "sessions")
+    try:
+        rows = as_list(json.loads(text), "sessions")
+    except ValueError:
+        return None
+    return next((x.get("session_id") for x in rows if x.get("workspace") == "default" and x.get("persistent")), None)
+
+
+def console_reload(sid):
+    """Reload the console; returns (page, alice's session card for sid)."""
+    page = console_page("alice")
+    page.goto(CONSOLE_URL)
+    card = page.locator('li.session-card[data-session="%s"]' % sid)
+    card.wait_for(timeout=30000)
+    page.wait_for_timeout(1000)
+    return page, card
+
+
+def console_dialog(page, accept=True):
+    """Answer the console's own dialog (ui/app.js ask(): a Cancel button and a submit button)."""
+    dlg = page.locator("dialog[open]")
+    dlg.wait_for(timeout=10000)
+    dlg.locator("button[type=submit]" if accept else "button:has-text('Cancel')").first.click()
+
+
+US_DATE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
+
+
+def console_shot(page, name):
+    """Full-page screenshot of the console (it scrolls), after the desktop previews had time to paint."""
+    try:
+        page.wait_for_function("""() => [...document.querySelectorAll('.desktop-preview')].every(
+            b => b.classList.contains('has-preview') || /Stopped|unavailable/.test(b.textContent))""", timeout=40000)
+    except Exception:
+        pass
+    page.evaluate("window.scrollTo(0, 0)")
+    black = page.evaluate("""() => [...document.querySelectorAll('.desktop-preview img')].filter(i => !i.hidden && i.complete && i.naturalWidth > 0).filter(i => {
+        const c = document.createElement('canvas'); c.width = Math.min(i.naturalWidth, 64); c.height = Math.min(i.naturalHeight, 40);
+        const x = c.getContext('2d'); x.drawImage(i, 0, 0, c.width, c.height);
+        const d = x.getImageData(0, 0, c.width, c.height).data; let bright = 0;
+        for (let k = 0; k < d.length; k += 4) if (d[k] > 16 || d[k + 1] > 16 || d[k + 2] > 16) bright++;
+        return bright * 100 < (d.length / 4) * 1; }).length""")
+    assert black == 0, "console_shot %s: %d desktop preview(s) are solid black" % (name, black)
+    return L.shot(page, name, full=True)
+
+
+def danger_confirm(page):
+    """True when the open dialog's submit button has the danger style (class and a red fill)."""
+    return page.evaluate("""() => { const b = document.querySelector('dialog[open] button[type=submit]');
+        if (!b) return false; const c = getComputedStyle(b).backgroundColor.match(/\\d+/g).map(Number);
+        return b.classList.contains('danger') && c[0] > c[1] + 50 && c[0] > c[2] + 50; }""")
+
+
+def is_home_remove(text, want):
+    return ('"home_remove":%s' % ("true" if want else "false")) in text.replace(" ", "")
+
+
+@check("14_console_actions", "Console Reset/Wipe-home buttons and the panel's console fallback after a failed Restart")
+def console_actions(c):
+    alice = uid("alice")
+    marker = "~/e2e-14-marker.txt"
+    L.mcp("alice", alice, "open_workspaces")  # links alice's sign-in to her Open WebUI id (the console needs it)
+    out = L.run_in(alice, "default", "echo keep-14 > %s && cat %s" % (marker, marker))
+    c.ok("a persistent default workspace is running with a marker file in the home", "keep-14" in out, out[:200])
+    sid = console_default_session()
+    c.ok("the console lists alice's persistent default session", bool(sid), sid)
+    if not sid:
+        return
+    try:
+        # 1. Console Reset (the console's restart: fresh container, home kept)
+        cid0 = default_cid(alice)
+        page, card = console_reload(sid)
+        reset = card.get_by_role("button", name="Reset", exact=True)
+        c.ok("the console offers Reset for the session", reset.count() == 1)
+        reset.click()
+        console_dialog(page)
+        try:
+            page.get_by_text("Reset Desktop.", exact=True).wait_for(timeout=120000)
+        except Exception:
+            pass
+        console_shot(page, "14_console_reset")
+        c.ok("console Reset shows 'Reset Desktop.' in the visible status", page.locator("#status").is_visible() and "Reset Desktop." in page.locator("#status").inner_text())
+        out = L.run_in(alice, "default", "cat %s" % marker)
+        cid1 = default_cid(alice)
+        c.ok("console Reset: new container, home marker survives", bool(cid0) and bool(cid1) and cid1 != cid0 and "keep-14" in out,
+             "%s -> %s; %s" % (cid0[:12], cid1[:12], out[:100]))
+
+        # 2. Wipe home: absent by default, offered with ALLOW_HOME_REMOVE=1 (never confirmed here; 03b wipes)
+        code, text = console_api("alice", "GET", "me")
+        page, card = console_reload(sid)
+        c.ok("default: /me says home_remove=false and the console has no Wipe home button",
+             is_home_remove(text, False) and card.get_by_role("button", name="Wipe home").count() == 0, text[:200])
+        code, text = console_api("alice", "POST", "sessions/%s/wipe-home" % sid)
+        c.ok("default: the wipe-home route is not there (404)", code == 404, "%s %s" % (code, text[:200]))
+        L.op("home-remove", "on")
+        try:
+            L.run_in(alice, "default", "echo keep-14 > %s; cat %s" % (marker, marker))
+            sid = console_default_session() or sid
+            code, text = console_api("alice", "GET", "me")
+            page, card = console_reload(sid)
+            wipe = card.get_by_role("button", name="Wipe home")
+            c.ok("opt-in: /me says home_remove=true and the console offers Wipe home", is_home_remove(text, True) and wipe.count() == 1, text[:200])
+            console_shot(page, "14_console_wipe_offered")
+            snaps0 = count_snaps(alice)
+            wipe.click()
+            page.locator("dialog[open]").wait_for(timeout=10000)
+            c.ok("the Wipe home dialog is titled 'Wipe home?' and its confirm button has the danger style",
+                 page.locator("dialog[open] h2").inner_text() == "Wipe home?" and danger_confirm(page))
+            console_dialog(page, accept=False)
+            page.wait_for_timeout(1500)
+            out = L.run_in(alice, "default", "cat %s" % marker)
+            snaps1 = count_snaps(alice)
+            c.ok("opt-in: cancelling the Wipe home dialog changes nothing (home intact, no snapshot)",
+                 "keep-14" in out and snaps1 == snaps0, "%s snapshots %s -> %s" % (out[:100], snaps0, snaps1))
+        finally:
+            L.op("home-remove", "off")
+        code, text = console_api("alice", "GET", "me")
+        c.ok("the stack is back to the default (home_remove=false)", is_home_remove(text, False), text[:200])
+
+        # 3. Panel: Restart fails in a host that masks the confirmation, and the panel points at the console
+        sid = console_default_session() or sid
+        L.run_in(alice, "default", "echo keep-14 > %s; cat %s" % (marker, marker))
+        cid2 = default_cid(alice)
+        page, txt, _ = chat("alice", "@@call open_workspaces {}")
+        f = panel_frame(page)
+        row = f.locator("div.row").filter(has=f.get_by_text("Desktop", exact=True))
+        # The label changes to "Confirm restart" once armed, so match both states.
+        restart = row.get_by_role("button", name=re.compile(r"^(confirm )?restart$", re.I)).first
+        restart.wait_for(timeout=20000)
+        restart.click()  # arm
+        page.wait_for_timeout(500)
+        armed = restart.inner_text()
+        c.ok("the panel's Restart arms first (label reads Confirm restart)", "confirm" in armed.lower(), armed)
+        restart.click()  # confirm in the panel
+        dlg = host_dialog(page)
+        c.ok("the host asks before the panel's Restart (Tool call dialog naming reset_workspace)", "reset_workspace" in dlg, dlg[-200:])
+        # The one Open console button of the panel header is the fallback; the
+        # status line says the chat cannot confirm when the host masked it.
+        masked = False
+        for _ in range(30):
+            if "management console" in f.locator("#status").inner_text():
+                masked = True
+                break
+            page.wait_for_timeout(1000)
+        fallback = f.get_by_role("button", name="Open console")
+        page.wait_for_timeout(2000)
+        L.shot(page, "14_panel_restart")
+        cid3 = default_cid(alice)
+        if masked:
+            c.ok("host masked the confirmation: the panel points at the console and offers Open console once",
+                 fallback.count() == 1 and "management console" in f.locator("#status").inner_text(), f.locator("#status").inner_text())
+            c.ok("nothing was restarted without a confirmation the server accepts", cid3 == cid2, "%s -> %s" % (cid2[:12], cid3[:12]))
+            try:
+                with page.expect_popup(timeout=10000) as pop:
+                    fallback.click()
+                tab = pop.value
+                tab.wait_for_url(re.compile(r"desk\.test|/realms/termiplus"), timeout=20000)
+                c.ok("'Open console' opens the console (desk.test, possibly through the sign-in)", True, tab.url)
+                tab.close()
+            except Exception as e:
+                c.note("the host opened no new tab for 'Open console' (%s); checking the URL the server gives the panel" % str(e)[:100])
+                code, res = L.mcp("alice", alice, "open_workspaces")
+                c.ok("the panel's console_url points at the console", isinstance(res, dict) and res.get("console_url") == CONSOLE_URL, str(res)[:200])
+            # following the link: the person confirms there and the action works
+            code, text = console_api("alice", "POST", "sessions/%s/reset" % sid)
+            out = L.run_in(alice, "default", "cat %s" % marker)
+            cid4 = default_cid(alice)
+            c.ok("the same action in the console works (new container, home kept)",
+                 code == 200 and cid4 != cid2 and "keep-14" in out, "%s %s -> %s %s" % (code, cid2[:12], cid4[:12], out[:80]))
+        else:
+            c.note("Open WebUI did not mask the panel's confirmation: Restart ran in the panel (the host passes _meta now)")
+            out = L.run_in(alice, "default", "cat %s" % marker)
+            c.ok("panel Restart succeeded: new container, home kept", cid3 != cid2 and "keep-14" in out,
+                 "%s -> %s %s %s" % (cid2[:12], cid3[:12], out[:80], f.locator("#status").inner_text()))
+        page.close()
+    finally:
+        L.run_in(alice, "default", "rm -f %s" % marker)
 
 
 def main():

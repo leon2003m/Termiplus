@@ -302,6 +302,8 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		methodNotAllowed(w, "GET")
 	case g.backups == nil:
 		httpError(w, http.StatusNotFound, errNoBackups.Error())
+	case !g.snapshotOwnerOK(w, r, userID, home, rest):
+		// Answered by snapshotOwnerOK.
 	case rest == "snapshots" && r.Method == http.MethodGet:
 		list, err := g.backups.list(kindSnapshot, volume)
 		if err != nil {
@@ -362,4 +364,25 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 	default:
 		httpError(w, http.StatusNotFound, "not found")
 	}
+}
+
+// snapshotOwnerOK refuses reading or deleting stored snapshots while the
+// home they are filed under belongs to another user. Taking and restoring a
+// snapshot check the owner themselves (snapshot, importHome).
+func (g *Gateway) snapshotOwnerOK(w http.ResponseWriter, r *http.Request, userID, home, rest string) bool {
+	if rest != "snapshots" && !strings.HasPrefix(rest, "snapshots/") {
+		return true
+	}
+	err := g.mgr.checkHomeOwner(r.Context(), userID, home)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errForeignHome):
+		log.Printf("snapshots %q/%q: %q", userID, home, err)
+		httpError(w, http.StatusNotFound, "not found")
+	default:
+		log.Printf("snapshots %q/%q: %q", userID, home, err)
+		httpError(w, http.StatusBadGateway, "could not check the home")
+	}
+	return false
 }

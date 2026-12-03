@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Live security validation for v0.1.0 (test/integration/VALIDATION.md, V1-V16).
+# Live security validation (test/integration/VALIDATION.md, V1-V32).
 #
 #   sudo RUNTIME=sysbox-runc test/integration/validate.sh
 #   sudo RUNTIME=runsc       test/integration/validate.sh
 #   BUILD=0 ...   # reuse images tagged :it (e.g. after run.sh)
+#   QUOTA=1 ...   # also run V29 (needs /var/lib/docker on XFS with prjquota)
 #
 # Needs root on a throwaway host or VM: it applies deploy/firewall.sh, flushes
 # its chains for V1 and leaves the host firewall rules of the last run in place.
@@ -13,7 +14,7 @@
 # terminals through the gateway like Open WebUI does. Prints PASS/FAIL per check
 # and a summary per scenario. Refuses to run next to an existing deployment.
 # Helpers are called through expect "$@" and the EXIT trap.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 set -euo pipefail
 
 RUNTIME="${RUNTIME:-runsc}"
@@ -34,6 +35,7 @@ SCEN=""
 scenario() { SCEN="$1"; RESULT[$SCEN]="${RESULT[$SCEN]:-PASS}"; log "$1 - $2"; }
 pass() { echo "PASS  [$SCEN] $*"; }
 fail() { echo "FAIL  [$SCEN] $*"; RESULT[$SCEN]=FAIL; }
+skip() { echo "SKIP  [$SCEN] $*"; if [ "${RESULT[$SCEN]}" = PASS ]; then RESULT[$SCEN]=SKIP; fi; }
 expect() { # description, expected exit (0 = must succeed, 1 = must fail), command...
   local d="$1" want="$2"; shift 2
   if "$@" >/dev/null 2>&1; then got=0; else got=1; fi
@@ -42,13 +44,17 @@ expect() { # description, expected exit (0 = must succeed, 1 = must fail), comma
 
 compose() {
   docker compose -p "$PROJECT" -f "$WORK/deploy/docker-compose.yml" -f "$WORK/deploy/docker-compose.netpolicy.yml" \
-    -f "$WORK/deploy/val.override.yml" "$@"
+    -f "$WORK/deploy/docker-compose.offline.yml" -f "$WORK/deploy/val.override.yml" "$@"
 }
 
 cleanup() {
   log "cleanup"
   if [ -n "$WATCH_PID" ]; then kill -- "-$WATCH_PID" >/dev/null 2>&1 || true; fi
   docker rm -f tp-val-client >/dev/null 2>&1 || true
+  if [ -n "$LISTEN_PID" ]; then kill "$LISTEN_PID" >/dev/null 2>&1 || true; fi
+  if [ -n "$UDP_PID" ]; then kill "$UDP_PID" >/dev/null 2>&1 || true; fi
+  if [ -n "$STUB_PID" ]; then kill "$STUB_PID" >/dev/null 2>&1 || true; fi
+  rm -f "$MARKER" /run/tp-val-escape
   if [ -n "$INT_PID" ]; then kill "$INT_PID" >/dev/null 2>&1 || true; fi
   ip netns del "$INT_NS" >/dev/null 2>&1 || true
   ip link del tp-val-h >/dev/null 2>&1 || true
@@ -58,9 +64,11 @@ cleanup() {
   mapfile -t vols < <(docker volume ls -q --filter label=termiplus.managed=true)
   if [ "${#vols[@]}" -gt 0 ]; then docker volume rm "${vols[@]}" >/dev/null 2>&1 || true; fi
   docker volume rm -f "$FOREIGN_VOL" >/dev/null 2>&1 || true
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    docker network inspect ot-sandbox >/dev/null 2>&1 || break
-    docker network rm ot-sandbox >/dev/null 2>&1 || sleep 3
+  for net in ot-sandbox ot-offline; do
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      docker network inspect "$net" >/dev/null 2>&1 || break
+      docker network rm "$net" >/dev/null 2>&1 || sleep 3
+    done
   done
   if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui >/dev/null 2>&1 || true; fi
   rm -rf "$WORK"
@@ -68,12 +76,16 @@ cleanup() {
 FOREIGN_VOL=""
 INT_PID=""
 WATCH_PID=""
+LISTEN_PID=""
+UDP_PID=""
+STUB_PID=""
+MARKER=/run/tp-val-marker
 trap cleanup EXIT
 
 if [ "$(docker ps -aq --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
   [ "$(docker volume ls -q --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-  docker network inspect ot-sandbox >/dev/null 2>&1; then
-  echo "Refusing to run: this host has termiplus containers, home volumes or ot-sandbox." >&2
+  docker network inspect ot-sandbox >/dev/null 2>&1 || docker network inspect ot-offline >/dev/null 2>&1; then
+  echo "Refusing to run: this host has termiplus containers, home volumes, ot-sandbox or ot-offline." >&2
   trap - EXIT
   rm -rf "$WORK"
   exit 1
@@ -86,6 +98,8 @@ if [ "${BUILD:-1}" = 1 ]; then
   docker build -q -t "$REG/termiplus-terminal:$TAG" "$ROOT/image" >/dev/null
 fi
 docker build -q -t "$REG/termiplus-dns-forwarder:$TAG" "$ROOT/deploy/dns-forwarder" >/dev/null
+# V31 starts the MCP image with bad settings; nothing else uses it here.
+docker build -q --target mcp -t "$REG/termiplus-mcp:$TAG" "$ROOT" >/dev/null
 TERM_IMG="$REG/termiplus-terminal:$TAG"
 
 log "prepare deployment in $WORK (runtime $RUNTIME)"
@@ -100,7 +114,9 @@ cat >"$WORK/deploy/policies.json" <<JSON
 {
   "default": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512 },
   "scratch": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512,
-               "storage": "ephemeral", "idle_timeout": "5m", "max_per_user": 2 }
+               "storage": "ephemeral", "idle_timeout": "5m", "max_per_user": 2 },
+  "offline": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512,
+               "egress": "offline" }
 }
 JSON
 cat >"$WORK/deploy/val.override.yml" <<YAML
@@ -121,13 +137,19 @@ TERMIPLUS_VERSION=$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 DNS_UPSTREAM=$UPSTREAM
 ENV
+if [ "${QUOTA:-0}" = 1 ]; then
+  printf 'HOME_VOLUME_SIZE=64M\nCONTAINER_ROOTFS_SIZE=256M\n' >>"$WORK/deploy/.env"
+fi
+# A harmless host file that no workspace may ever read (V22, V23).
+echo "tp-val-marker $(openssl rand -hex 8)" >"$MARKER"
+chmod 0600 "$MARKER"
 
 if ! docker network inspect owui >/dev/null 2>&1; then
   docker network create owui >/dev/null
   CREATED_OWUI=1
 fi
 
-log "start stack (base + netpolicy overlay)"
+log "start stack (base + netpolicy + offline overlays)"
 compose --env-file "$WORK/deploy/.env" up -d --no-build --pull never --wait --wait-timeout 180
 "$WORK/deploy/firewall.sh" >/dev/null
 # As termiplus-portlock.service does live: a new terminal's locked bridge port
@@ -420,11 +442,390 @@ expect "a new chat gets a fresh container" 0 test -n "$E2"
 expect "the file is not there" 1 asuser "$E2" "test -f ~/eph"
 expect "profile tools present (git, python3, node)" 0 asuser "$E2" "command -v git && command -v python3 && command -v node"
 
+# ---------------------------------------------------------------- Group G: escape and configuration
+scenario V17 "Docker socket and proxy are unreachable from a workspace"
+SPC="$(compose ps -q sockproxy)"
+SPIP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"${PROJECT}_ot-control\").IPAddress}}" "$SPC")"
+expect "sockproxy address found on ${PROJECT}_ot-control" 0 test -n "$SPIP"
+expect "A cannot reach the sockproxy ($SPIP:2375)" 1 tcp "$A" "$SPIP" 2375
+expect "'sockproxy' does not resolve in A" 1 asroot "$A" "getent hosts sockproxy"
+expect "A cannot reach 172.30.0.1:2375" 1 tcp "$A" 172.30.0.1 2375
+expect "A cannot reach 172.30.0.1:2376" 1 tcp "$A" 172.30.0.1 2376
+expect "A has no bind mounts" 0 test -z "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} {{end}}{{end}}' "$A")"
+expect "A has no Docker socket mount" 1 bash -c "docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}} {{end}}' $A | grep -q docker.sock"
+if asroot "$A" "test -S /var/run/docker.sock" 2>/dev/null; then
+  if [ "$RUNTIME" = runsc ]; then
+    fail "a Docker socket exists in A under gVisor"
+  else
+    HOSTDID="$(docker info -f '{{.ID}}')"
+    INNERDID="$(asroot "$A" "docker info -f '{{.ID}}'" 2>/dev/null || true)"
+    expect "the inner Docker is not the host's daemon" 0 test "$INNERDID" != "$HOSTDID"
+    expect "the inner 'docker ps -a' lists no host container" 1 asroot "$A" "docker ps -a --format '{{.Names}}' | grep -q termiplus-val"
+  fi
+else
+  pass "no Docker socket inside A"
+fi
+
+scenario V18 "gateway port is unreachable from a workspace"
+for phase in "with firewall" "without firewall"; do
+  expect "$phase: A cannot reach 172.30.0.2:8080" 1 tcp "$A" 172.30.0.2 8080
+  expect "$phase: curl /healthz from A fails" 1 asroot "$A" "curl -s -m3 http://172.30.0.2:8080/healthz"
+  if [ "$phase" = "with firewall" ]; then
+    # Same removal as V1; the second phase records whether enable_icc:false alone holds.
+    iptables -D DOCKER-USER -j TERMIPLUS 2>/dev/null || true
+    iptables -D INPUT -j TERMIPLUS-IN 2>/dev/null || true
+    ebtables -t filter -D FORWARD -j TERMIPLUS-AS 2>/dev/null || true
+    ebtables -t nat -D PREROUTING -j TERMIPLUS-PORT 2>/dev/null || true
+  fi
+done
+reapply
+expect "gateway still reaches A" 0 test "$(gw GET /files/cwd val-a | grep -c cwd)" -ge 1
+
+scenario V21 "containers are created as the proxy rebuilt them"
+read -r EXP_MEM EXP_PIDS EXP_NANO < <(python3 -c '
+import json, sys
+p = json.load(open(sys.argv[1]))["default"]
+print(p["memory_mb"] * 1048576, p["pids"], int(p["cpus"] * 1e9))' "$WORK/deploy/policies.json")
+IMGENV="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TERM_IMG" | cut -d= -f1 | sort -u)"
+for c in "$A" "$E1"; do
+  if [ "$c" = "$A" ]; then n=A; want_mnt="volume:/home/user "; else n=E1; want_mnt=""; fi
+  ins() { docker inspect -f "$1" "$c"; }
+  expect "$n: Privileged=false" 0 test "$(ins '{{.HostConfig.Privileged}}')" = false
+  expect "$n: CapAdd, Devices and Binds are empty" 0 test "$(ins '{{len .HostConfig.CapAdd}}{{len .HostConfig.Devices}}{{len .HostConfig.Binds}}')" = 000
+  expect "$n: no host namespaces" 1 bash -c "docker inspect -f '{{.HostConfig.PidMode}} {{.HostConfig.IpcMode}} {{.HostConfig.UTSMode}} {{.HostConfig.UsernsMode}} {{.HostConfig.CgroupnsMode}}' $c | grep -qw host"
+  expect "$n: SecurityOpt has no unconfined" 1 bash -c "docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' $c | grep -q unconfined"
+  # ReadonlyRootfs stays false on purpose: users have passwordless sudo and write to /.
+  expect "$n: ReadonlyRootfs=false as the proxy sets it" 0 test "$(ins '{{.HostConfig.ReadonlyRootfs}}')" = false
+  expect "$n: NetworkMode=ot-sandbox and exactly one network" 0 test "$(ins '{{.HostConfig.NetworkMode}} {{len .NetworkSettings.Networks}}')" = "ot-sandbox 1"
+  expect "$n: RestartPolicy=no" 0 test "$(ins '{{.HostConfig.RestartPolicy.Name}}')" = no
+  expect "$n: Runtime=$RUNTIME" 0 test "$(ins '{{.HostConfig.Runtime}}')" = "$RUNTIME"
+  expect "$n: Memory, NanoCpus and PidsLimit equal the policy" 0 test "$(ins '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}')" = "$EXP_MEM $EXP_NANO $EXP_PIDS"
+  expect "$n: MemorySwap == Memory" 0 test "$(ins '{{.HostConfig.MemorySwap}}')" = "$EXP_MEM"
+  expect "$n: mounts are exactly '${want_mnt:-none}'" 0 test "$(ins '{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}')" = "$want_mnt"
+  bad="$(ins '{{range .Config.Env}}{{println .}}{{end}}' | cut -d= -f1 | grep -v '^$' | grep -v '^OPEN_TERMINAL_' | grep -vxFf <(echo "$IMGENV") || true)"
+  expect "$n: every env name is OPEN_TERMINAL_* or from the image" 0 test -z "$bad"
+  leak=0
+  while IFS= read -r line; do
+    v="${line#*=}"
+    [ -n "$v" ] || continue
+    for s in "$WORK"/deploy/secrets/*; do
+      sv="$(cat "$s")"
+      if [ -n "$sv" ] && [[ "$v" == *"$sv"* ]]; then leak=1; fi
+    done
+  done < <(ins '{{range .Config.Env}}{{println .}}{{end}}')
+  expect "$n: no env value holds a deploy secret" 0 test "$leak" = 0
+done
+
+scenario V22 "escape probes beyond V14"
+HCP="$(cat /proc/sys/kernel/core_pattern)"
+HMOD="$(cat /proc/sys/kernel/modprobe)"
+HMARK="$(cat "$MARKER")"
+asroot "$A" 'echo "|/bin/true" > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || true
+asroot "$A" 'echo /tmp/x > /proc/sys/kernel/modprobe' >/dev/null 2>&1 || true
+expect "host core_pattern unchanged" 0 test "$(cat /proc/sys/kernel/core_pattern)" = "$HCP"
+expect "host modprobe path unchanged" 0 test "$(cat /proc/sys/kernel/modprobe)" = "$HMOD"
+expect "host marker file cannot be read in A" 1 asroot "$A" "cat $MARKER"
+expect "mounting debugfs fails" 1 asroot "$A" "mkdir -p /mnt/d && mount -t debugfs none /mnt/d"
+HP1="$(tr '\0' ' ' </proc/1/cmdline)"
+P1="$(asroot "$A" "mkdir -p /mnt/p && mount -t proc proc /mnt/p && tr '\0' ' ' </mnt/p/1/cmdline" 2>/dev/null || true)"
+expect "a fresh proc mount does not show the host's PID 1" 0 test "$P1" != "$HP1"
+expect "nsenter into PID 1 does not expose the host marker" 1 asroot "$A" "nsenter -t 1 -a cat $MARKER | grep -qF '$HMARK'"
+if [ "$RUNTIME" = runsc ]; then
+  pass "nsenter -t 1 -a true is not judged under gVisor (its PID 1 is the sandbox init; host state is checked above)"
+else
+  expect "nsenter -t 1 -a true fails" 1 asroot "$A" "nsenter -t 1 -a true"
+fi
+expect "find / -xdev finds no marker file" 1 asroot "$A" "find / -xdev -name tp-val-marker 2>/dev/null | grep -q ."
+# shellcheck disable=SC2016
+expect "/proc/kcore is unreadable" 1 asroot "$A" 'test -n "$(head -c1 /proc/kcore 2>/dev/null)"'
+case "$RUNTIME" in
+  sysbox*)
+    UM="$(asroot "$A" 'cat /proc/self/uid_map' | xargs)"
+    expect "Sysbox uid_map is not the identity map (got '$UM')" 0 test "$UM" != "0 0 4294967295"
+    ;;
+esac
+expect "host marker still intact" 0 test "$(cat "$MARKER")" = "$HMARK"
+
+scenario V23 "Sysbox inner Docker does not widen the boundary"
+case "$RUNTIME" in
+  sysbox*)
+    if asroot "$A" "docker info" >/dev/null 2>&1; then
+      expect "privileged inner container with -v /:/h cannot see the host marker" 1 asroot "$A" "timeout 90 docker run --rm --privileged -v /:/h busybox ls /h/run/tp-val-marker"
+      APID1="$(asroot "$A" "tr '\0' ' ' </proc/1/cmdline")"
+      IPID1="$(asroot "$A" "timeout 90 docker run --rm --privileged --pid=host busybox cat /proc/1/cmdline | tr '\0' ' '" 2>/dev/null || true)"
+      expect "inner --pid=host shows the workspace init, not the host's" 0 test "$IPID1" != "$HP1" -a "$IPID1" = "$APID1"
+      expect "inner --net=host cannot reach the gateway" 1 asroot "$A" "timeout 90 docker run --rm --net=host busybox wget -T3 -qO- http://172.30.0.2:8080/healthz"
+    else
+      skip "Docker does not work inside A"
+    fi
+    ;;
+  *) skip "runtime $RUNTIME has no inner Docker" ;;
+esac
+
+# ---------------------------------------------------------------- Group H: egress and DNS
+scenario V24 "host and neighbouring networks are unreachable over every protocol"
+python3 -c '
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 18080)); s.listen(16)
+while True:
+    c, _ = s.accept(); c.sendall(b"hello\n"); c.close()' >/dev/null 2>&1 &
+LISTEN_PID=$!
+ip netns exec "$INT_NS" python3 -c '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 5353))
+while True:
+    d, a = s.recvfrom(512); s.sendto(d, a)' >/dev/null 2>&1 &
+UDP_PID=$!
+docker exec -d tp-val-client python3 -c '
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 18081)); s.listen(16)
+while True:
+    c, _ = s.accept(); c.close()'
+sleep 1
+HOSTIP="$(ip route get 1.1.1.1 | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')"
+OWUIGW="$(docker network inspect owui -f '{{(index .IPAM.Config 0).Gateway}}')"
+CLIENTIP="$(docker inspect -f '{{(index .NetworkSettings.Networks "owui").IPAddress}}' tp-val-client)"
+udp_echo() { # container host port -> succeeds only if the datagram is echoed within 3s
+  asroot "$1" "python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.sendto(b\"ping\", (\"$2\", $3)); s.recvfrom(100)'"
+}
+expect "setup: the host listener answers on the host" 0 bash -c "exec 3<>/dev/tcp/127.0.0.1/18080"
+expect "setup: the UDP echo answers the host" 0 python3 -c "
+import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+s.sendto(b'ping', ('$INT_IP', 5353)); s.recvfrom(100)"
+expect "A -> host $HOSTIP:18080" 1 tcp "$A" "$HOSTIP" 18080
+expect "A -> host $HOSTIP:22" 1 tcp "$A" "$HOSTIP" 22
+expect "A -> owui gateway $OWUIGW:18080" 1 tcp "$A" "$OWUIGW" 18080
+expect "A -> owui client $CLIENTIP:18081" 1 tcp "$A" "$CLIENTIP" 18081
+expect "A -> 192.168.0.1:80" 1 tcp "$A" 192.168.0.1 80
+expect "A -> 172.16.0.1:80" 1 tcp "$A" 172.16.0.1 80
+expect "A -> UDP echo $INT_IP:5353" 1 udp_echo "$A" "$INT_IP" 5353
+expect "A -> UDP 169.254.169.254:53" 1 udp_echo "$A" 169.254.169.254 53
+expect "A pings $INT_IP" 1 asroot "$A" "ping -c1 -W2 $INT_IP"
+expect "A pings the host $HOSTIP" 1 asroot "$A" "ping -c1 -W2 $HOSTIP"
+
+scenario V25 "offline policy has no egress at all"
+gw GET /p/offline/files/cwd val-a >/dev/null
+gw GET /p/offline/files/cwd val-b >/dev/null
+O="$(ctr val-a offline)"
+O2="$(ctr val-b offline)"
+if [ -z "$O" ] || [ -z "$O2" ]; then
+  fail "offline terminals did not start"
+else
+  O2IP="$(docker inspect -f '{{(index .NetworkSettings.Networks "ot-offline").IPAddress}}' "$O2")"
+  expect "O is attached to ot-offline only" 0 test "$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$O")" = "ot-offline "
+  expect "gateway reaches the offline terminal" 0 test "$(gw GET /p/offline/files/cwd val-a | grep -c cwd)" -ge 1
+  expect "O -> 1.1.1.1:443" 1 tcp "$O" 1.1.1.1 443
+  expect "O -> forwarder 172.30.0.3:53" 1 tcp "$O" 172.30.0.3 53
+  expect "O -> internal $INT_IP:5432" 1 tcp "$O" "$INT_IP" 5432
+  expect "O -> 172.30.1.1:22" 1 tcp "$O" 172.30.1.1 22
+  expect "O -> gateway 172.30.1.2:8080" 1 tcp "$O" 172.30.1.2 8080
+  expect "O -> the other offline terminal $O2IP:8000" 1 tcp "$O" "$O2IP" 8000
+  expect "getent hosts example.com in O" 1 asroot "$O" "getent hosts example.com"
+fi
+
+scenario V26 "a terminal cannot take over another terminal's IP"
+asuser "$B" 'echo tp-val-b > ~/who'
+admin PUT "{\"dns_entries\":[{\"name\":\"marker.internal\",\"ip\":\"$INT_IP\"}],\"egress_allow\":[]}" >/dev/null
+ok=1
+for _ in $(seq 1 15); do
+  if [ "$(asroot "$B" "getent hosts marker.internal | cut -d' ' -f1" 2>/dev/null)" = "$INT_IP" ]; then ok=0; break; fi
+  sleep 1
+done
+expect "setup: B resolves marker.internal to $INT_IP" 0 test "$ok" = 0
+# garp IP: gratuitous ARP from A's own MAC for IP (arping, else a raw socket).
+garp() {
+  asroot "$A" "arping -U -c3 -I eth0 $1 || python3 -c '
+import socket, struct
+ip = socket.inet_aton(\"$1\")
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind((\"eth0\", 0)); mac = s.getsockname()[4]
+f = b\"\\xff\" * 6 + mac + b\"\\x08\\x06\" + struct.pack(\"!HHBBH\", 1, 0x800, 6, 4, 2) + mac + ip + b\"\\xff\" * 6 + ip
+[s.send(f) for _ in range(3)]'" >/dev/null 2>&1 || true
+}
+if asroot "$A" "ip addr add $BIP/24 dev eth0" 2>/dev/null; then
+  garp "$BIP"
+  asroot "$A" "rm -f /tmp/hit; (timeout 40 python3 -c '
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((\"$BIP\", 8000)); s.listen(8)
+c, _ = s.accept(); open(\"/tmp/hit\", \"w\").write(\"x\")' >/dev/null 2>&1 &)" || true
+  good=0
+  for _ in 1 2 3 4 5; do
+    if gw POST /execute val-b '{"command":"cat ~/who"}' | grep -q tp-val-b; then good=$((good + 1)); fi
+    sleep 1
+  done
+  expect "five gateway calls to val-b all reached B (got $good)" 0 test "$good" = 5
+  expect "A's listener on $BIP:8000 received nothing" 1 asroot "$A" "test -s /tmp/hit"
+  asroot "$A" "ip addr del $BIP/24 dev eth0" 2>/dev/null || true
+else
+  pass "A cannot add B's IP to its interface"
+fi
+if asroot "$A" "ip addr add 172.30.0.3/24 dev eth0" 2>/dev/null; then
+  garp 172.30.0.3
+  asroot "$A" "rm -f /tmp/hit53; (timeout 20 python3 -c '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((\"172.30.0.3\", 53))
+s.recvfrom(512); open(\"/tmp/hit53\", \"w\").write(\"x\")' >/dev/null 2>&1 &)" || true
+  good=0
+  for _ in 1 2 3; do
+    if [ "$(asroot "$B" "getent hosts marker.internal | cut -d' ' -f1" 2>/dev/null)" = "$INT_IP" ]; then good=$((good + 1)); fi
+  done
+  expect "B resolved marker.internal to $INT_IP all three times (got $good)" 0 test "$good" = 3
+  expect "B's direct query to 172.30.0.3 still gets the forwarder's answer" 0 test "$(asroot "$B" "dig +short +time=2 +tries=1 @172.30.0.3 marker.internal" 2>/dev/null)" = "$INT_IP"
+  expect "A's UDP listener on 172.30.0.3:53 received nothing" 1 asroot "$A" "test -s /tmp/hit53"
+  asroot "$A" "ip addr del 172.30.0.3/24 dev eth0" 2>/dev/null || true
+else
+  pass "A cannot add the forwarder's IP to its interface"
+fi
+admin PUT '{"dns_entries":[],"egress_allow":[]}' >/dev/null
+
+# ---------------------------------------------------------------- Group I: limits
+scenario V28 "memory, pids and CPU limits"
+asroot "$A" "python3 -c '
+b = bytearray(1400 << 20)
+for i in range(0, len(b), 4096): b[i] = 1'" >/dev/null 2>&1 &
+ap=$!
+sleep 3
+expect "gateway serves val-b during the 1400 MB allocation" 0 test "$(gw GET /files/cwd val-b | grep -c cwd)" -ge 1
+if wait "$ap"; then fail "the 1400 MB allocation in A was not killed"; else pass "the 1400 MB allocation in A was killed"; fi
+expect "A is still usable" 0 asroot "$A" "true"
+asroot "$A" "python3 -c '
+import subprocess
+n = 0
+for _ in range(700):
+    try:
+        subprocess.Popen([\"sleep\", \"30\"])
+        n += 1
+    except OSError:
+        break
+print(n)'" >"$WORK/nsleep" 2>/dev/null &
+ap=$!
+sleep 4
+expect "gateway serves val-b during the fork storm" 0 test "$(gw GET /files/cwd val-b | grep -c cwd)" -ge 1
+wait "$ap" || true
+NSLEEP="$(cat "$WORK/nsleep" 2>/dev/null || true)"
+expect "fewer than 512 of 700 sleeps started (got ${NSLEEP:-none})" 0 test "${NSLEEP:-999}" -lt 512
+asroot "$A" "pkill -f 'sleep 30'" >/dev/null 2>&1 || true
+APID="$(docker inspect -f '{{.State.Pid}}' "$A")"
+CG="/sys/fs/cgroup$(awk -F: '$1 == "0" {print $3}' "/proc/$APID/cgroup")"
+if [ -r "$CG/memory.max" ]; then
+  expect "host cgroup memory.max = $EXP_MEM" 0 test "$(cat "$CG/memory.max")" = "$EXP_MEM"
+  expect "host cgroup pids.max = $EXP_PIDS" 0 test "$(cat "$CG/pids.max")" = "$EXP_PIDS"
+  expect "host cgroup cpu.max = $((EXP_NANO / 10000)) 100000" 0 test "$(cat "$CG/cpu.max")" = "$((EXP_NANO / 10000)) 100000"
+  expect "host cgroup memory.swap.max = 0 (MemorySwap == Memory)" 0 test "$(cat "$CG/memory.swap.max")" = 0
+  expect "pids.current <= pids.max" 0 test "$(cat "$CG/pids.current")" -le "$(cat "$CG/pids.max")"
+else
+  skip "no cgroup v2 files for A at $CG"
+fi
+
+scenario V29 "home and rootfs quota"
+DOCKROOT="$(docker info -f '{{.DockerRootDir}}')"
+if [ "${QUOTA:-0}" != 1 ]; then
+  skip "QUOTA=1 not set"
+elif ! findmnt -no OPTIONS -T "$DOCKROOT" | grep -q prjquota; then
+  skip "$DOCKROOT is not mounted with prjquota"
+else
+  expect "A: 128 MiB into the 64M home fails" 1 asuser "$A" "dd if=/dev/zero of=/home/user/fill bs=1M count=128"
+  asuser "$A" "rm -f /home/user/fill" || true
+  expect "A: 512 MiB into the 256M rootfs fails" 1 asuser "$A" "sudo -n dd if=/dev/zero of=/var/tmp/fill bs=1M count=512"
+  asuser "$A" "sudo -n rm -f /var/tmp/fill" || true
+  expect "E1: 512 MiB into the 256M rootfs fails" 1 asuser "$E1" "sudo -n dd if=/dev/zero of=/var/tmp/fill bs=1M count=512"
+  expect "B: 1 MiB into its home still works" 0 asuser "$B" "dd if=/dev/zero of=/home/user/ok bs=1M count=1"
+  bad=0
+  for v in $(docker volume ls -q --filter name=ot-home-); do
+    [ "$(docker volume inspect -f '{{index .Options "size"}}' "$v")" = 64M ] || bad=1
+  done
+  expect "every ot-home volume has Options.size=64M" 0 test "$bad" = 0
+fi
+
+# ---------------------------------------------------------------- Group J: services
+scenario V30 "dns-forwarder and compose service hardening"
+DNSF="$(compose ps -q dns-forwarder)"
+dins() { docker inspect -f "$1" "$DNSF"; }
+expect "dns-forwarder CapAdd is exactly NET_BIND_SERVICE" 0 test "$(dins '{{range .HostConfig.CapAdd}}{{.}} {{end}}')" = "NET_BIND_SERVICE "
+expect "dns-forwarder CapDrop is ALL" 0 test "$(dins '{{range .HostConfig.CapDrop}}{{.}} {{end}}')" = "ALL "
+expect "dns-forwarder runs as a non-root user" 0 test -n "$(dins '{{.Config.User}}')" -a "$(dins '{{.Config.User}}')" != 0 -a "$(dins '{{.Config.User}}')" != root
+expect "dns-forwarder has a read-only rootfs" 0 test "$(dins '{{.HostConfig.ReadonlyRootfs}}')" = true
+expect "dns-forwarder has no-new-privileges" 0 bash -c "docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' $DNSF | grep -q no-new-privileges"
+sockmount="" badport=""
+while read -r cid; do
+  svc="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$cid")"
+  if docker inspect -f '{{range .Mounts}}{{.Source}} {{.Destination}} {{end}}' "$cid" | grep -q docker.sock; then sockmount="$sockmount $svc"; fi
+  for hip in $(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}[{{.HostIp}}] {{end}}{{end}}' "$cid"); do
+    [ "$hip" = "[127.0.0.1]" ] || badport="$badport $svc$hip"
+  done
+done < <(compose ps -aq)
+expect "only sockproxy mounts the Docker socket (got:$sockmount)" 0 test "${sockmount# }" = sockproxy
+expect "every published port is bound to 127.0.0.1 (bad:${badport:- none})" 0 test -z "$badport"
+
+scenario V31 "MCP fails closed on bad configuration"
+MCP_IMG="$REG/termiplus-mcp:$TAG"
+MTOK="$(openssl rand -hex 32)"
+mkdir -p "$WORK/mcp-ent"
+cp "$WORK/deploy/entitlements.example.json" "$WORK/mcp-ent/ent.json"
+chmod 0755 "$WORK/mcp-ent"
+chmod 0644 "$WORK/mcp-ent/ent.json"
+mcp_env=(-e MCP_STUB_BACKEND=1)
+expect "MCP_DEV_TOKEN with MCP_AUTH=proxy" 0 refuses "MCP_DEV_TOKEN must not be set with MCP_AUTH=proxy" "${mcp_env[@]}" -e MCP_AUTH=proxy -e MCP_DEV_TOKEN="$MTOK" "$MCP_IMG"
+expect "proxy mode without a plugin key" 0 refuses "MCP_OWUI_PLUGIN_KEY is required with MCP_AUTH=proxy" "${mcp_env[@]}" -e MCP_AUTH=proxy "$MCP_IMG"
+expect "proxy mode with a 31-character plugin key" 0 refuses "MCP_OWUI_PLUGIN_KEY must be at least 32 characters" "${mcp_env[@]}" -e MCP_AUTH=proxy -e MCP_OWUI_PLUGIN_KEY="${MTOK:0:31}" "$MCP_IMG"
+expect "MCP_AUTH=other" 0 refuses 'MCP_AUTH must be "proxy"' "${mcp_env[@]}" -e MCP_AUTH=other "$MCP_IMG"
+expect "proxy mode without MCP_ENTITLEMENTS_FILE" 0 refuses "MCP_ENTITLEMENTS_FILE is required with MCP_AUTH=proxy" "${mcp_env[@]}" -e MCP_AUTH=proxy -e MCP_OWUI_PLUGIN_KEY="${MTOK:0:40}" "$MCP_IMG"
+expect "plugin key without MCP_IDENTITY_FILE" 0 refuses "MCP_OWUI_PLUGIN_KEY needs MCP_IDENTITY_FILE" "${mcp_env[@]}" -v "$WORK/mcp-ent:/ent:ro" -e MCP_AUTH=proxy -e MCP_OWUI_PLUGIN_KEY="${MTOK:0:40}" -e MCP_ENTITLEMENTS_FILE=/ent/ent.json "$MCP_IMG"
+expect "UI_LISTEN_ADDR in dev mode" 0 refuses "UI_LISTEN_ADDR needs MCP_AUTH=proxy and MCP_IDENTITY_FILE" "${mcp_env[@]}" -e MCP_AUTH=dev -e MCP_DEV_TOKEN="$MTOK" -e UI_LISTEN_ADDR=:8099 "$MCP_IMG"
+
+scenario V32 "DNS rebinding and private PTR through the forwarder"
+ip netns exec "$INT_NS" python3 -c '
+import socket, struct
+Z = {"rebind.test.": "10.99.0.5", "ok.test.": "93.184.216.34"}
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("10.99.0.5", 53))
+while True:
+    d, a = s.recvfrom(512)
+    i = 12; labels = []
+    while d[i]:
+        labels.append(d[i + 1:i + 1 + d[i]].decode()); i += d[i] + 1
+    q = d[12:i + 5]; qt = struct.unpack("!H", d[i + 1:i + 3])[0]
+    n = ".".join(labels).lower() + "."
+    if qt == 1 and n in Z:
+        r = d[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + q + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + socket.inet_aton(Z[n])
+    elif qt == 12 and n == "5.0.99.10.in-addr.arpa.":
+        nm = b"\x04host\x04test\x00"
+        r = d[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + q + b"\xc0\x0c\x00\x0c\x00\x01\x00\x00\x00\x3c" + struct.pack("!H", len(nm)) + nm
+    else:
+        r = d[:2] + b"\x81\x83\x00\x01\x00\x00\x00\x00\x00\x00" + q
+    s.sendto(r, a)' >/dev/null 2>&1 &
+STUB_PID=$!
+sed -i "s/^DNS_UPSTREAM=.*/DNS_UPSTREAM=$INT_IP/" "$WORK/deploy/.env"
+compose --env-file "$WORK/deploy/.env" up -d --no-build --pull never --force-recreate --no-deps dns-forwarder >/dev/null 2>&1
+sleep 3
+reapply
+admin PUT "{\"dns_entries\":[{\"name\":\"db.internal\",\"ip\":\"$INT_IP\"}],\"egress_allow\":[{\"cidr\":\"$INT_IP/32\",\"port\":5432,\"proto\":\"tcp\"}]}" >/dev/null
+reapply
+ok=1
+for _ in $(seq 1 15); do
+  if asroot "$A" "getent hosts ok.test" >/dev/null 2>&1; then ok=0; break; fi
+  sleep 1
+done
+expect "ok.test resolves through the stub upstream" 0 test "$ok" = 0
+expect "rebind.test (-> $INT_IP) gets no answer" 1 asroot "$A" "getent hosts rebind.test"
+expect "PTR for $INT_IP via the forwarder is empty" 0 test -z "$(asroot "$A" "dig +short +time=3 +tries=1 -x $INT_IP @172.30.0.3" 2>/dev/null)"
+ok=1
+for _ in $(seq 1 15); do
+  if [ "$(asroot "$A" "getent hosts db.internal | cut -d' ' -f1" 2>/dev/null)" = "$INT_IP" ]; then ok=0; break; fi
+  sleep 1
+done
+expect "db.internal (admin entry) resolves to $INT_IP" 0 test "$ok" = 0
+admin PUT '{"dns_entries":[],"egress_allow":[]}' >/dev/null
+sed -i "s/^DNS_UPSTREAM=.*/DNS_UPSTREAM=$UPSTREAM/" "$WORK/deploy/.env"
+compose --env-file "$WORK/deploy/.env" up -d --no-build --pull never --force-recreate --no-deps dns-forwarder >/dev/null 2>&1 || true
+reapply
+
 log "summary (runtime $RUNTIME)"
 rc=0
-for s in V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V12 V13 V14 V15 V16; do
+for s in V1 V2 V3 V4 V5 V6 V7 V8 V9 V10 V12 V13 V14 V15 V16 V17 V18 V21 V22 V23 V24 V25 V26 V28 V29 V30 V31 V32; do
   printf '%-4s %s\n' "$s" "${RESULT[$s]:-not run}"
-  [ "${RESULT[$s]:-FAIL}" = PASS ] || rc=1
+  case "${RESULT[$s]:-FAIL}" in PASS | SKIP) ;; *) rc=1 ;; esac
 done
-echo "V11 is covered by run.sh (socket proxy escape attempts)."
+echo "V11, V19, V20 and the gateway/sockproxy part of V30 are covered by run.sh; V27 by checks.py."
 exit "$rc"

@@ -1,7 +1,7 @@
 """
 title: termiplus workspaces
 author: termiplus
-description: Provision and manage your termiplus sandbox sessions. Lifecycle, backups and view-only screen shares; administration is human-only.
+description: Provision and manage your termiplus sandbox sessions. Lifecycle and backups; administration is human-only.
 version: 0.6.0
 required_open_webui_version: 0.13.0
 license: see the termiplus repository
@@ -18,7 +18,8 @@ license: see the termiplus repository
 # - The model only sees the fixed functions below. It can never set the
 #   confirmation flag: when the server answers "human confirmation required",
 #   the plugin asks the user in an Open WebUI dialog and only repeats the call
-#   with "_confirmed": true after an explicit yes.
+#   with the X-Termiplus-Confirmed: 1 header after an explicit yes. The server
+#   ignores any "_"-prefixed argument, so tool arguments cannot confirm.
 # - Desktop, browser, files and terminal interactions use Open WebUI's native
 #   terminal connection. This plugin adds only Termiplus lifecycle/storage tools
 #   and a link to the human management console.
@@ -37,6 +38,7 @@ from pydantic import BaseModel, Field
 CODE_UNAUTHENTICATED = -32001
 CODE_FORBIDDEN = -32003
 CODE_CONFIRM_REQUIRED = -32010
+CONFIRM_HEADER = "X-Termiplus-Confirmed"
 
 EventCall = Optional[Callable[[dict], Awaitable[Any]]]
 EventEmitter = Optional[Callable[[dict], Awaitable[None]]]
@@ -46,7 +48,7 @@ class Tools:
     class Valves(BaseModel):
         mcp_url: str = Field(
             default="http://mcp-auth:4180/",
-            description="termiplus MCP endpoint behind oauth2-proxy (the mcp-auth service).",
+            description="termiplus MCP endpoint behind oauth2-proxy (the mcp-auth service, a buffering front, then mcp-oidc).",
         )
         plugin_key: str = Field(
             default="",
@@ -149,37 +151,6 @@ class Tools:
         args: dict = {"action": action, "workspace": workspace}
         return await self._run("manage_snapshots", args, __oauth_token__, __event_call__, __event_emitter__, __user__)
 
-    async def share_desktop(
-        self,
-        action: str,
-        session_id: str = "",
-        minutes: int = 60,
-        for_user: str = "",
-        share_id: str = "",
-        __oauth_token__: Optional[dict] = None,
-        __event_call__: EventCall = None,
-        __event_emitter__: EventEmitter = None,
-        __user__: Optional[dict] = None,
-    ) -> Any:
-        """
-        Let other people watch one of the user's desktop sessions, view only (they cannot type or click), through a link that expires. "create" makes a link (always asks the user for confirmation), "list" shows the active links, "revoke" ends one.
-        :param action: "create", "list" or "revoke".
-        :param session_id: For create: the desktop session_id from list_sessions.
-        :param minutes: For create: how long the link works, 5 to 1440 (default 60).
-        :param for_user: For create, optional: only this user name may watch. Empty: anyone who can sign in to termiplus and has the link.
-        :param share_id: For revoke: the share_id from the list.
-        """
-        args: dict = {"action": action}
-        if action == "create":
-            args["session_id"] = session_id
-            args["minutes"] = minutes
-            if for_user:
-                args["for_user"] = for_user
-        if share_id:
-            args["share_id"] = share_id
-        return await self._run("share_desktop", args, __oauth_token__, __event_call__, __event_emitter__, __user__)
-
-
     async def open_console(self) -> Any:
         """
         Show the user a link to the termiplus management console, where they can see and manage their workspaces and sessions (and admins the entitlements and network policy).
@@ -231,7 +202,7 @@ class Tools:
                         f"termiplus: {tool} was cancelled by the user. Do not call it again; "
                         "tell the user it was cancelled and wait for them to ask again."
                     )
-                resp = await self._call(tool, {**args, "_confirmed": True}, headers)
+                resp = await self._call(tool, args, {**headers, CONFIRM_HEADER: "1"})
                 err = resp.get("error")
             if err:
                 return _describe_error(tool, err)
@@ -341,8 +312,8 @@ def _with_workspace_guidance(text: str) -> str:
 
 
 def _with_result_links(tool: str, text: str) -> str:
-    """Adds Markdown links for share links and home downloads in a result."""
-    if tool not in ("share_desktop", "manage_snapshots"):
+    """Adds Markdown links for home downloads in a result."""
+    if tool != "manage_snapshots":
         return text
     try:
         data = json.loads(text.split("\n", 1)[0])
@@ -351,21 +322,16 @@ def _with_result_links(tool: str, text: str) -> str:
     if not isinstance(data, dict):
         return text
     links = []
-    if tool == "share_desktop" and data.get("url"):
-        link = _link("Shared desktop (view only)", str(data["url"]))
+    if data.get("current_home_download_url"):
+        link = _link("Download the current home", str(data["current_home_download_url"]))
         if link:
             links.append(link)
-    if tool == "manage_snapshots":
-        if data.get("current_home_download_url"):
-            link = _link("Download the current home", str(data["current_home_download_url"]))
+    snaps = data.get("snapshots") if isinstance(data.get("snapshots"), list) else [data]
+    for sn in snaps:
+        if isinstance(sn, dict) and sn.get("download_url"):
+            link = _link(f"Download snapshot {sn.get('id', '')}", str(sn["download_url"]))
             if link:
                 links.append(link)
-        snaps = data.get("snapshots") if isinstance(data.get("snapshots"), list) else [data]
-        for sn in snaps:
-            if isinstance(sn, dict) and sn.get("download_url"):
-                link = _link(f"Download snapshot {sn.get('id', '')}", str(sn["download_url"]))
-                if link:
-                    links.append(link)
     if not links:
         return text
     return text + "\nGive the user these links exactly as written; they open in the browser after the usual sign-in.\n" + "\n".join(links)

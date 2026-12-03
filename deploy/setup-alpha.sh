@@ -5,7 +5,6 @@
 #   WEBUI_URL=https://chat.example.com \
 #   KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 #   DESKTOP_PUBLIC_URL=https://desk.example.com \
-#   DESKTOP_STREAM_URL=https://desktops.example.com \
 #   deploy/setup-alpha.sh
 #
 # Secrets go to TERMIPLUS_SECRETS_DIR, an absolute path outside the source
@@ -45,19 +44,13 @@ esac
 : "${WEBUI_URL:?set WEBUI_URL (how browsers reach Open WebUI, https://...)}"
 : "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL (https://... in front of Keycloak)}"
 : "${DESKTOP_PUBLIC_URL:?set DESKTOP_PUBLIC_URL (https://... in front of desk-auth)}"
-: "${DESKTOP_STREAM_URL:?set DESKTOP_STREAM_URL (https://... in front of desk-stream-auth, its own origin)}"
-for u in "$WEBUI_URL" "$KEYCLOAK_PUBLIC_URL" "$DESKTOP_PUBLIC_URL" "$DESKTOP_STREAM_URL"; do
+for u in "$WEBUI_URL" "$KEYCLOAK_PUBLIC_URL" "$DESKTOP_PUBLIC_URL"; do
   case "$u" in
     https://*) ;;
     *) echo "setup-alpha: $u must be an https:// URL (cookies are Secure)" >&2; exit 1 ;;
   esac
   case "$u" in */) echo "setup-alpha: $u must not end with /" >&2; exit 1 ;; esac
 done
-
-if [ "${DESKTOP_STREAM_URL#https://}" = "${DESKTOP_PUBLIC_URL#https://}" ]; then
-  echo "setup-alpha: DESKTOP_STREAM_URL must be another origin than DESKTOP_PUBLIC_URL (desktop content must not run on the console's origin)" >&2
-  exit 1
-fi
 
 umask 077
 mkdir -p "$SECRETS"
@@ -83,14 +76,13 @@ secret mcp_oidc_cookie_secret 16
 secret mcp_kc_admin_client_secret 32
 secret desk_oidc_client_secret 32
 secret desk_oidc_cookie_secret 16
-secret dstream_oidc_cookie_secret 16
 secret owui_oidc_client_secret 32
 secret owui_oauth_session_key 32
 secret keycloak_db_password 32
 secret keycloak_admin_password 24
 
 # The services read these as non-root users.
-chmod 0644 "$SECRETS"/control_api_key "$SECRETS"/mcp_* "$SECRETS"/desk_* "$SECRETS"/dstream_* "$SECRETS"/keycloak_db_password
+chmod 0644 "$SECRETS"/control_api_key "$SECRETS"/mcp_* "$SECRETS"/desk_* "$SECRETS"/keycloak_db_password
 
 if [ -s "$SECRETS/keycloak.env" ]; then
   echo "keep     secrets/keycloak.env"
@@ -111,7 +103,6 @@ src, dst = sys.argv[1], sys.argv[2]
 values = {
     "__WEBUI_URL__": "$WEBUI_URL",
     "__DESKTOP_PUBLIC_URL__": "$DESKTOP_PUBLIC_URL",
-    "__DESKTOP_STREAM_URL__": "$DESKTOP_STREAM_URL",
     "__OWUI_CLIENT_SECRET__": open("$SECRETS/owui_oidc_client_secret").read(),
     "__MCP_CLIENT_SECRET__": open("$SECRETS/mcp_oidc_client_secret").read(),
     "__MCP_ADMIN_CLIENT_SECRET__": open("$SECRETS/mcp_kc_admin_client_secret").read(),
@@ -161,7 +152,6 @@ fi
   echo "MCP_OIDC_ISSUER_URL=$ISSUER"
   echo "KEYCLOAK_PUBLIC_URL=$KEYCLOAK_PUBLIC_URL"
   echo "DESKTOP_PUBLIC_URL=$DESKTOP_PUBLIC_URL"
-  echo "DESKTOP_STREAM_URL=$DESKTOP_STREAM_URL"
   [ -z "$SECRETS_SET" ] || echo "TERMIPLUS_SECRETS_DIR=$SECRETS"
 } >"$ENVFILE"
 [ "$ENVFILE" = /dev/stdout ] || echo "wrote    deploy/.env"
@@ -171,9 +161,8 @@ cat <<EOF
 Next steps
 ==========
 1. TLS reverse proxy: $KEYCLOAK_PUBLIC_URL -> 127.0.0.1:8180 (Keycloak),
-   $DESKTOP_PUBLIC_URL -> 127.0.0.1:4181 (desk-auth, console),
-   $DESKTOP_STREAM_URL -> 127.0.0.1:4183 (desk-stream-auth, screen shares).
-   Open WebUI and the oauth2-proxies must reach $ISSUER under that same URL.
+   $DESKTOP_PUBLIC_URL -> 127.0.0.1:4181 (desk-auth, console).
+   Open WebUI and the oauth2-proxies (mcp-oidc, desk-auth) must reach $ISSUER under that same URL.
 2. Start (TERMINAL_IMAGE = the complete desktop image; the
    mcp-users overlay enables human administration of group membership):
      docker compose -f docker-compose.yml -f docker-compose.mcp.yml \\

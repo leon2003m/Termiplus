@@ -117,10 +117,25 @@ for svc in gateway sockproxy; do
   user="$(docker inspect -f '{{.Config.User}}' "$id")"
   ro="$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$id")"
   caps="$(docker inspect -f '{{.HostConfig.CapDrop}}' "$id")"
-  echo "$svc: user=$user readonly=$ro capdrop=$caps"
+  capadd="$(docker inspect -f '{{len .HostConfig.CapAdd}}' "$id")"
+  secopt="$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$id")"
+  priv="$(docker inspect -f '{{.HostConfig.Privileged}}' "$id")"
+  sockmnt="$(docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$id" | grep -c 'docker.sock' || true)"
+  binds="$(docker inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}} {{end}}{{end}}' "$id")"
+  echo "$svc: user=$user readonly=$ro capdrop=$caps capadd=$capadd secopt=$secopt privileged=$priv docker.sock mounts=$sockmnt ports=[$binds]"
   if [ "$user" != "65534:65534" ] || [ "$ro" != true ] || [[ "$caps" != *ALL* ]]; then
     failed "$svc not hardened"
   fi
+  if [ "$capadd" != 0 ] || [ "$priv" != false ] || [[ "$secopt" != *no-new-privileges* ]]; then
+    failed "$svc has CapAdd, is privileged or lacks no-new-privileges"
+  fi
+  # Only the socket proxy may hold the Docker socket.
+  if { [ "$svc" = sockproxy ] && [ "$sockmnt" != 1 ]; } || { [ "$svc" != sockproxy ] && [ "$sockmnt" != 0 ]; }; then
+    failed "$svc docker.sock mounts: $sockmnt"
+  fi
+  for ip in $binds; do
+    [ "$ip" = 127.0.0.1 ] || failed "$svc publishes a port on $ip, not 127.0.0.1"
+  done
 done
 
 WATCH_PID=""
@@ -167,19 +182,104 @@ else
 fi
 
 log "socket proxy refuses escape attempts"
-docker run --rm --network "${PROJECT}_ot-control" -v "$WORK/deploy/secrets:/s:ro" \
-  "$TERMINAL_IMAGE" bash -c '
-    set -u; T="X-Proxy-Token: $(cat /s/proxy_token)"; P=http://sockproxy:2375; fail=0
-    expect() { want=$1; label=$2; shift 2; got=$(curl -s -o /dev/null -w "%{http_code}" "$@")
-      if [ "$got" = "$want" ]; then echo "ok   $want $label"; else echo "FAIL got $got want $want: $label"; fail=1; fi; }
-    expect 401 "no proxy token" $P/_ping
-    expect 403 "privileged container" -H "$T" -X POST -H "Content-Type: application/json" -d "{\"Image\":\"alpine\",\"HostConfig\":{\"Privileged\":true}}" "$P/containers/create?name=ot-u-0000000000000000-default"
-    expect 403 "bind mount via volume driver opts" -H "$T" -X POST -H "Content-Type: application/json" -d "{\"Name\":\"ot-home-0000000000000000-x\",\"DriverOpts\":{\"o\":\"bind\",\"device\":\"/\"}}" $P/volumes/create
-    expect 403 "image pull" -H "$T" -X POST "$P/images/create?fromImage=alpine"
-    expect 403 "image build" -H "$T" -X POST $P/build
-    expect 403 "inspect unmanaged container" -H "$T" $P/containers/termiplus-it-gateway-1/json
-    expect 403 "path traversal" -H "$T" --path-as-is $P/containers/../images/json
-    exit $fail' || failed "socket proxy escape attempts"
+# V19: besides the early probes, every create-request smuggling variant must be
+# refused by the proxy itself (the 403 body carries its prefix), and the
+# daemon must not have created any container for them.
+alice_c="$(docker ps -a --filter label=termiplus.user=alice-it --filter label=termiplus.storage=persistent --format '{{.Names}}' | head -1)"
+[ -n "$alice_c" ] || alice_c="ot-u-0000000000000000-default"
+docker ps -aq --no-trunc | sort > "$WORK/ctrs.before"
+cat > "$WORK/probes.sh" <<'PROBES'
+set -u
+T="X-Proxy-Token: $(cat /s/proxy_token)"; P=http://sockproxy:2375; fail=0
+J="Content-Type: application/json"
+N=ot-u-0000000000000000-default; V=ot-home-0000000000000000-default
+expect() { want=$1; label=$2; shift 2; got=$(curl -s -m 5 -o /tmp/body -w "%{http_code}" "$@")
+  if [ "$got" = "$want" ] && { [ "$want" != 403 ] || grep -q termiplus-sockproxy /tmp/body; }; then echo "ok   $want $label"
+  else echo "FAIL got $got want $want: $label"; fail=1; fi; }
+# An otherwise valid create body (real image and runtime) with one defect.
+# Arguments: extra top-level members, extra HostConfig members. IMG_, RT_,
+# NET_, MT_ and SRC_ override the image, runtime, network, mount type and source.
+mk() { printf '{%s"Image":"%s","HostConfig":{%s"Runtime":"%s","NetworkMode":"%s","Memory":536870912,"NanoCpus":500000000,"PidsLimit":100,"Mounts":[{"Type":"%s","Source":"%s","Target":"/home/user"}]}}' \
+  "$1" "${IMG_:-$IMG}" "$2" "${RT_:-$RT}" "${NET_:-ot-sandbox}" "${MT_:-volume}" "${SRC_:-$V}"; }
+create() { label=$1; shift; expect 403 "create: $label" -H "$T" -H "$J" -X POST -d "$1" "$P/containers/create?name=$N"; }
+expect 401 "no proxy token" $P/_ping
+expect 403 "privileged container" -H "$T" -X POST -H "$J" -d "{\"Image\":\"alpine\",\"HostConfig\":{\"Privileged\":true}}" "$P/containers/create?name=$N"
+expect 403 "bind mount via volume driver opts" -H "$T" -X POST -H "$J" -d "{\"Name\":\"ot-home-0000000000000000-x\",\"DriverOpts\":{\"o\":\"bind\",\"device\":\"/\"}}" $P/volumes/create
+expect 403 "image pull" -H "$T" -X POST "$P/images/create?fromImage=alpine"
+expect 403 "image build" -H "$T" -X POST $P/build
+expect 403 "inspect unmanaged container" -H "$T" $P/containers/termiplus-it-gateway-1/json
+expect 403 "path traversal" -H "$T" --path-as-is $P/containers/../images/json
+# V19: valid-looking bodies with one smuggled defect each.
+# With RUNTIME=runc (local smoke test) runc is explicitly allowed, so this
+# probe would rightly succeed; it only applies to isolated runtimes.
+if [ "$RT" != runc ]; then create "runtime runc" "$(RT_=runc mk '' '')"; fi
+create "NetworkMode host" "$(NET_=host mk '' '')"
+create "other managed network" "$(NET_=ot-control mk '' '')"
+create "Privileged:true" "$(mk '' '"Privileged":true,')"
+create "duplicate key Privileged false then true" "$(mk '' '"Privileged":false,"Privileged":true,')"
+create "Binds docker.sock" "$(mk '' '"Binds":["/var/run/docker.sock:/s"],')"
+create "host bind mount via Mounts" "$(MT_=bind SRC_=/ mk '' '')"
+create "CapAdd SYS_ADMIN" "$(mk '' '"CapAdd":["SYS_ADMIN"],')"
+create "PidMode host" "$(mk '' '"PidMode":"host",')"
+create "Devices /dev/sda" "$(mk '' '"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}],')"
+create "SecurityOpt unconfined" "$(mk '' '"SecurityOpt":["seccomp=unconfined"],')"
+create "foreign user volume" "$(SRC_=ot-home-1111111111111111-default mk '' '')"
+create "unknown image" "$(IMG_=alpine mk '' '')"
+create "env outside OPEN_TERMINAL_" "$(mk '"Env":["LD_PRELOAD=/x"],' '')"
+create "Dns other than the forwarder" "$(mk '' '"Dns":["8.8.8.8"],')"
+AC="$ALICE_C"
+expect 403 "exec in alice's container (versioned path)" -H "$T" -H "$J" -X POST -d "{\"Cmd\":[\"id\"]}" "$P/v1.47/containers/$AC/exec"
+expect 403 "update alice's container" -H "$T" -H "$J" -X POST -d "{\"Memory\":0}" "$P/containers/$AC/update"
+expect 403 "connect to ot-control" -H "$T" -H "$J" -X POST -d "{\"Container\":\"$AC\"}" "$P/networks/ot-control/connect"
+expect 403 "archive of a terminal (not a helper)" -H "$T" "$P/containers/$AC/archive?path=/home/user"
+exit $fail
+PROBES
+docker run --rm --network "${PROJECT}_ot-control" -v "$WORK/deploy/secrets:/s:ro" -v "$WORK/probes.sh:/probes.sh:ro" \
+  -e RT="$RUNTIME" -e IMG="$TERMINAL_IMAGE" -e ALICE_C="$alice_c" \
+  "$TERMINAL_IMAGE" bash /probes.sh || failed "socket proxy escape attempts"
+docker ps -aq --no-trunc | sort > "$WORK/ctrs.after"
+new_ctrs="$(comm -13 "$WORK/ctrs.before" "$WORK/ctrs.after" | wc -l)"
+echo "containers created by the probes: $new_ctrs"
+[ "$new_ctrs" = 0 ] || failed "socket proxy probes created $new_ctrs container(s)"
+[ -z "$(docker ps -aq --filter name=ot-u-0000000000000000)" ] || failed "socket proxy probe container exists"
+
+log "docker archive and create behaviour behind the proxy (V20)"
+# F1 (defence in depth): a tar with symlink l -> /run and a file l/tp-val-escape
+# copied into a stopped container must not appear in the host's /run.
+marker=/run/tp-val-escape
+if [ -e "$marker" ]; then
+  sudo -n rm -f "$marker" || failed "V20 F1 stale $marker (remove it)"
+fi
+python3 -I -B - "$WORK/f1.tar" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w") as t:
+    link = tarfile.TarInfo("l"); link.type = tarfile.SYMTYPE; link.linkname = "/run"; t.addfile(link)
+    f = tarfile.TarInfo("l/tp-val-escape"); data = b"escape\n"; f.size = len(data); t.addfile(f, io.BytesIO(data))
+PY
+docker create --name tp-it-f1 "$TERMINAL_IMAGE" true >/dev/null
+docker cp - tp-it-f1:/home/user < "$WORK/f1.tar" >/dev/null 2>&1 || true
+if [ -e "$marker" ]; then
+  failed "V20 F1: docker cp followed a symlink out of the container to $marker"
+  sudo -n rm -f "$marker" || true
+else
+  echo "ok   V20 F1: no file appeared in the host's /run"
+fi
+docker rm -f tp-it-f1 >/dev/null 2>&1 || true
+# F2: creating a terminal on a home volume that does not exist yet must be
+# refused; otherwise dockerd auto-creates it without the proxy's size quota.
+# The sockproxy check from PR #55 refuses it. Cleaned up below either way.
+f2_code="$(docker run --rm --network "${PROJECT}_ot-control" -v "$WORK/deploy/secrets:/s:ro" \
+  -e RT="$RUNTIME" -e IMG="$TERMINAL_IMAGE" "$TERMINAL_IMAGE" bash -c '
+    curl -s -m 10 -o /dev/null -w "%{http_code}" -H "X-Proxy-Token: $(cat /s/proxy_token)" -H "Content-Type: application/json" -X POST \
+      -d "{\"Image\":\"$IMG\",\"HostConfig\":{\"Runtime\":\"$RT\",\"NetworkMode\":\"ot-sandbox\",\"Memory\":536870912,\"NanoCpus\":500000000,\"PidsLimit\":100,\"Mounts\":[{\"Type\":\"volume\",\"Source\":\"ot-home-0000000000000000-new\",\"Target\":\"/home/user\"}]}}" \
+      "http://sockproxy:2375/containers/create?name=ot-u-0000000000000000-p"' || true)"
+echo "create on a nonexistent home volume: HTTP $f2_code"
+[ "$f2_code" = 403 ] || failed "V20 F2: create on a nonexistent home volume answered $f2_code, want 403"
+if docker volume inspect ot-home-0000000000000000-new >/dev/null 2>&1; then
+  failed "V20 F2: dockerd auto-created volume ot-home-0000000000000000-new"
+fi
+docker rm -f ot-u-0000000000000000-p >/dev/null 2>&1 || true
+docker volume rm ot-home-0000000000000000-new >/dev/null 2>&1 || true
 
 if [ "${#FAILED[@]}" -gt 0 ]; then
   log "${#FAILED[@]} stage(s) failed (runtime $RUNTIME):"

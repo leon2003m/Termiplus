@@ -17,7 +17,8 @@ import (
 
 // filterHomeTar copies the tar stream in to out, refusing anything but
 // regular files, directories, symlinks and hard links with clean relative
-// names. Extended attributes (file capabilities, ACLs) are dropped, as are
+// names; hard links may not point at or through a symlink from the same
+// archive. Extended attributes (file capabilities, ACLs) are dropped, as are
 // setuid/setgid bits. A refused entry ends the stream with a denial; entries
 // before it have already been passed on.
 func filterHomeTar(in io.Reader, out io.Writer) error {
@@ -66,6 +67,14 @@ func filterHomeTar(in io.Reader, out io.Writer) error {
 			target, ok := cleanTarName(h.Linkname)
 			if !ok {
 				return deny("archive hard link %q not allowed", h.Name)
+			}
+			// A hard link to (or through) an earlier symlink would give a
+			// second name for that symlink, which the check above does not
+			// track.
+			for t := target; t != "."; t = path.Dir(t) {
+				if symlinks[t] {
+					return deny("archive hard link %q points at a symlink", h.Name)
+				}
 			}
 			clean.Typeflag, clean.Linkname = tar.TypeLink, target
 		default:

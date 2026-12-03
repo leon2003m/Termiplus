@@ -4,6 +4,242 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- The console has a "Wipe home" button for persistent sessions (only when the
+  deployment allows home removal). Open WebUI 0.13.5 drops the confirmation of
+  the chat panel, so Restart and Wipe home fail there.
+  The panel now shows an "Open console" button next to a failed action. The
+  person confirms the action in the console.
+- Browser E2E check `14_console_actions` covers the console's Reset and
+  Wipe home buttons and the panel's "Open console" fallback.
+- Browser E2E check `08b_backup_restore` creates a home backup in the chat
+  panel, then restores, deletes and downloads backups in the console.
+- Forgejo CI runs three more jobs on the primary repository: govulncheck
+  (Go vulnerabilities), gitleaks (secret scan of all branches, tags and the full
+  history) and trivy (Go dependencies, Dockerfiles, compose files and secrets).
+  A short fuzz job (`make fuzz`) also runs on each push and pull request.
+  Updatecli keeps the new pins current.
+- Many new tests cover the trust boundaries: the gateway, the socket proxy
+  start-up refusals, the MCP clients, the destructive home tools, network
+  policy writes, config helpers, the MQTT TLS path, and fuzz targets for the
+  parsers. The CI allowlist accepts the fake test keys in `cmd/` test files.
+
+### Changed
+
+- The chat panel button "Reset (wipe home)" is now "Wipe home", the same name
+  as in the console.
+- Upgrade to Open Terminal 0.18.9 (`image/Dockerfile`) and Open WebUI 0.13.5.
+  Open WebUI 0.13.5 renamed terminal servers to Machines (`/api/v1/machines/`,
+  `/api/v1/configs/machines`); the test harness and the native tool contract
+  script use the new names. Not yet verified live with Docker.
+- The image turns Open Terminal coding agents off
+  (`OPEN_TERMINAL_ENABLE_AGENTS=false`). Open WebUI asks for them on every model
+  list, which would start agent CLIs in the user's container. Set
+  `OPEN_TERMINAL_ENABLE_AGENTS` and `OPEN_TERMINAL_AGENTS` to allow some. The
+  image also sets `OPEN_TERMINAL_MAX_SESSIONS=16`, the former default, because
+  Open Terminal 0.18 has no session limit by default.
+
+- Dependency updates: Go 1.27.4, staticcheck 2026.2.2, Keycloak 26.8.2,
+  oauth2-proxy v7.15.6, and new digests for `debian:trixie-slim` and
+  `postgres:17-alpine`. The integration test uses the same Keycloak version
+  as the deployment.
+
+### Removed
+
+- Removed: screen sharing (view-only share links and the screenshot stream). The
+  code is archived on branch `archive/screen-share`. The `share_desktop` tool,
+  the share listener, the `desk-stream-auth` container and its cookie secret
+  (`dstream_oidc_cookie_secret`) are gone. Operators can delete
+  `DESKTOP_STREAM_URL` and the dstream secret from their deployment. Old
+  `/share/` links return 404.
+
+### Fixed
+
+- The console no longer shows an empty black preview box. When a desktop is
+  younger than 2 minutes and its screen is still black, the gateway answers the
+  preview request with 503 and `X-Preview-State: starting`, and does not cache
+  the frame. The console shows "Starting…" and shows the image when the desktop
+  has painted. A black screen of an older desktop is still shown. The browser
+  E2E check fails when a black preview is visible in the console.
+- A console preview of a new desktop no longer shows a black taskbar for 30 s.
+  A preview frame captured in the first 2 minutes after a start stays valid
+  for 3 s only. This also applies to desktops that the gateway adopts after a
+  restart, and the console keeps the shorter cache time of the gateway.
+  When a desktop restarts outside the gateway, the console sees the new
+  start time and shows "Starting…" again.
+- MCP responses are no longer cut off now and then. Open WebUI sends a POST
+  with a Content-Length body. oauth2-proxy copies that body and then reads the
+  inbound body once more. When the MCP answer came first, that read failed,
+  oauth2-proxy dropped the upstream connection, and the client got a body that
+  stopped at about 4 KB. A new small front, `mcpfront` (service `mcp-auth`),
+  reads the request body and forwards it chunked, so the race cannot happen.
+  Open WebUI still calls `http://mcp-auth:4180/`.
+- A workspace start no longer stops when the client disconnects. After a cold
+  host start, a client with a short timeout could cancel the container start,
+  and the first chat failed. The start now runs to the end, within its time
+  limit, so the next request finds the workspace ready.
+- Console and chat panel UI review. A restarted Desktop showed a mostly
+  black preview. The console now shows "Starting…" for the first 25 seconds of
+  a Desktop and loads a fresh image until it is two minutes old. A stopped
+  Desktop has the same box size as a preview.
+- The console shows a clear message after every action (restore, delete,
+  backup, reset, wipe, remove) and after an error. The message stays at the
+  top of the page and is announced by screen readers.
+- Confirmation dialogs have a title for the action ("Restore backup?",
+  "Delete backup?", "Wipe home?"). The confirm button is red when the action
+  overwrites or deletes data. The restore text is shorter.
+- Buttons follow one scheme in the console and the panel: one green or blue
+  main action, neutral buttons for the rest, red only for data loss. "Wipe
+  home" is in its own red box with a short explanation.
+- The panel shows "Open console" once, in the header. The hint for actions
+  that the chat cannot confirm is one sentence. The backup count reads "0 of
+  5 backups". Sessions show their start time, so equal names can be told apart.
+  The panel ends with space above the input bar.
+- Dates read "2026-12-02 21:47" in local time in the console and the panel.
+  The console says "backup" everywhere and no longer uses "snapshot" or "tar
+  archive". It shows each session with its preview next to the details, uses
+  the page width, and works at phone width.
+- The browser E2E takes full-page console screenshots and checks the success
+  messages, the danger style of destructive dialogs, the date format and the
+  single "Open console" button.
+- The Desktop schema annotation found the Action schema by a fixed component
+  name. Open Terminal 0.18 defines an Action for the Desktop and one for the
+  Browser, so the name changes and models lost the pixel guidance. The gateway
+  now follows the request body of `/desktop/action`, and the screenshot and
+  action descriptions are edited even if the schema is not found.
+- The first WebSocket message is decoded with exact numbers. A large integer
+  field such as `cursor` is no longer rounded.
+- MCP callers no longer see a non-JSON error body (for example a router or
+  proxy page) from the gateway. Only the JSON detail of the gateway goes
+  through. Other bodies become the HTTP status text.
+- An incomplete network policy rollback no longer starts its error with
+  `<nil>`.
+- A flaky gateway test (recreate of a removed container) is now deterministic.
+- The chat panel shows backup sizes again, and its notes name a workspace by
+  its label (for example "Backup created for Desktop.") instead of its internal
+  name.
+- The chat panel shows "Use the management console" as a grey hint, not as a
+  red error. The console shows "Stopped" for a stopped terminal and "Stopped:
+  no preview" for a stopped desktop.
+
+### Notes
+
+- Shells in Open Terminal 0.18 survive a client disconnect, but the gateway idle
+  stop still ends an idle container and its shells.
+- A folder workspace in Open WebUI 0.13.5 sends the session id
+  `folder:<id>:<user>`. Under an ephemeral policy it gets its own sandbox,
+  separate from the chats in that folder.
+
+### Security
+
+- The new container `mcp-auth` joins the `owui` network. It does no
+  authentication, it passes all request headers through unchanged, and it
+  buffers at most 1 MiB per request (larger requests get 413). It has no
+  secrets and the same hardening as the other services.
+- oauth2-proxy (`mcp-oidc`) is still the only authentication point and still
+  strips `X-Forwarded-User` and `X-Forwarded-Groups`. `mcp` is still reachable
+  only from `mcp-oidc` (network `ot-mcp-auth`) and the gateway. The new
+  internal network `ot-mcp-front` connects only the front and `mcp-oidc`.
+- `GET /openapi.json` is now always served by the spec container, also when
+  the request names a user. Before, the tool schema came from that user's own
+  container. The user controls the processes there, and Open WebUI can cache
+  the schema for all users. One user could therefore change the tool
+  descriptions that other users see.
+- The Docker API client now escapes container and volume names in request
+  paths. It refuses an unclean path (empty name, `.` or `..`) before it sends
+  a request. All callers already pass validated names. This is defence in
+  depth.
+- The gateway now refuses a request that repeats `X-User-Id` or
+  `X-Session-Id` (400), or `Authorization` or `X-Admin-Key` (401), on the
+  terminal API, WebSocket upgrades, `/control/v1` and `/admin`. Before, it
+  used the first copy; a proxy in front that read a different copy could
+  disagree with the gateway about which user or key was meant. The control
+  key already had this check.
+
+- The gateway now checks the owner of a cached terminal before routing to it.
+  Before, a ready instance in the gateway's cache was returned by container
+  name alone; only a fresh Docker inspect compared the owner label. A 64-bit
+  name-hash collision or a corrupted cache entry could therefore route one
+  user's HTTP or WebSocket traffic to another user's terminal. A mismatch is
+  now refused, and the other user's instance is left untouched.
+- MCP tool errors and console home downloads no longer show the internal URL
+  and address of the gateway or Keycloak when one of them cannot be reached.
+  The caller now sees "backend unavailable, try again later"; the details go
+  to the MCP log and the audit log.
+- The console sign-in (`desk-auth`) now refreshes its session with Keycloak every 5 minutes and ends it after
+  8 hours. Before, oauth2-proxy's defaults kept a session for 7 days without
+  re-checking, so a user removed from a group or disabled in Keycloak kept
+  access until the cookie expired. The realm now caps a sign-in at 8 hours
+  (SSO Session Max). Keycloak imports the realm only on first start, so set
+  that value by hand on existing deployments (see `docs/deploy-alpha.md` §6).
+- The sockproxy home-archive filter now refuses a hard link that points at or
+  through a symlink earlier in the same archive. Such a link gave the symlink a
+  second name that the "nothing below a symlink" check did not track, so later
+  entries could be written through it. The effect stayed inside the throwaway
+  archive helper container; nothing reached the host.
+- MCP tool calls no longer accept a `_confirmed` argument as human
+  confirmation. A model writes tool arguments, so it could add
+  `"_confirmed": true` itself on a native MCP connection and skip the
+  confirmation dialog for destructive actions such as `destroy_session`,
+  `wipe_home` or persistent sessions. The server now ignores every argument
+  that starts with `_`. Confirmation comes only from the
+  `X-Termiplus-Confirmed: 1` header, which the Open WebUI plugin sends after
+  the user clicks yes, or from the MCP App panel's
+  `_meta["io.termiplus/confirmed"]` flag. Update the plugin together with the
+  MCP server. On a native MCP connection without the plugin or panel, gated
+  tools now always answer "human confirmation required"; use the management
+  console for those actions. Never configure the confirm header as a static
+  connection header.
+
+- The sockproxy now refuses to create a terminal or archive helper whose home
+  volume does not exist yet, is not labelled as managed, uses another driver or
+  carries a quota larger than `HOME_VOLUME_SIZE`. Before, Docker silently
+  created a missing named volume on its own, without the managed label and
+  without the quota, so a gateway that skipped the volume step could start a
+  terminal on an unbounded home. The volume check and the create run under one
+  lock with volume removal, so a home cannot disappear in between.
+
+### Upgrade notes
+
+- In `docker-compose.mcp.yml` the oauth2-proxy service is now called
+  `mcp-oidc`. The name `mcp-auth` now belongs to the new front. If you have a
+  local compose override that targets `mcp-auth` for the oauth2-proxy (for
+  example a CA bundle with `SSL_CERT_FILE`, or `OAUTH2_PROXY_*` settings), move
+  it to `mcp-oidc`. The Open WebUI URL does not change.
+- If `HOME_VOLUME_SIZE` is set now but was not when some homes were created,
+  those homes have no quota and their terminals no longer start ("does not
+  carry the configured quota"). Export such a home (the archive helper is
+  exempt from the quota check), remove it, let the terminal start once to
+  create a bounded home, then import the export; or remove `HOME_VOLUME_SIZE`.
+  Raising the size later is fine: existing homes keep their smaller quota and
+  still start.
+- The MCP console listener (`:8091`) now answers only connections from its
+  own sign-in proxy. Before, any container that could reach it, such as the
+  gateway, could send forged
+  `X-Forwarded-User` / `X-Forwarded-Groups` headers and act as any user,
+  including an admin. Deployments that rename the proxy service must set
+  `UI_TRUSTED_PEER` (default `desk-auth`), or the listener answers 401.
+- The gateway now refuses snapshot list, download, delete and restore requests
+  while the home volume exists with another user's owner label (404, logged).
+  Before, the snapshot directory was chosen by name alone. A failed volume check
+  answers 502. Snapshots of a home that no longer exists stay reachable.
+- The gateway no longer passes a terminal's `Location` header through as is.
+  A redirect to the terminal's own address becomes a path under the same
+  `/p/<policy>` prefix as the request; one to any other
+  host, a `//host` or backslash form, or a repeated header is dropped. Before,
+  a workspace could answer with a redirect to an internal address (cloud
+  metadata, other services) for the Open WebUI backend to follow.
+- Terminal HTTP requests no longer carry a client-sent `X-Control-Key` or
+  `X-Admin-Key` header to the workspace. Only `Cookie` and `X-Proxy-Token`
+  were removed before, so a client that sent a service key by mistake would
+  have handed it to a user-controlled container.
+- Refused tool calls are still audited, but no longer with their arguments,
+  and their error text is capped at 256 bytes. Before, any signed-in user could
+  send padded refused calls until real changes were rotated out of the audit log.
+
 ## [1.1.2] - 2026-11-16
 
 Bugfix release for Open WebUI 0.13.3. Open WebUI 0.13.3 added a terminal

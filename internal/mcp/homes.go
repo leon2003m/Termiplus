@@ -170,16 +170,9 @@ func (s *Server) homeBackend() (HomeBackend, error) {
 }
 
 // WithUIBase sets the browser-facing base URL of the management console
-// (STREAM_PUBLIC_URL), used for download links.
+// (CONSOLE_PUBLIC_URL), used for download links.
 func (s *Server) WithUIBase(u string) *Server {
 	s.uiBase = strings.TrimSuffix(u, "/")
-	return s
-}
-
-// WithDesktopBase sets the browser-facing base URL of the desktops' own
-// origin (STREAM_PUBLIC_URL), used for share links.
-func (s *Server) WithDesktopBase(u string) *Server {
-	s.desktopBase = strings.TrimSuffix(u, "/")
 	return s
 }
 
@@ -355,7 +348,7 @@ func (s *Server) homeTools() []tool {
 				if err != nil || argString(args, "action") != "create" {
 					return out, err
 				}
-				return s.panelResult(ctx, p, "Backup created for "+argString(args, "workspace")+".", out)
+				return s.panelResult(ctx, p, "Backup created for "+s.workspaceName(ctx, p, argString(args, "workspace"))+".", out)
 			},
 		},
 	}

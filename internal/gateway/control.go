@@ -114,8 +114,8 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 	}
 
 	// Everything below acts for one user.
-	userID := r.Header.Get("X-User-Id")
-	if !naming.UserID.MatchString(userID) || userID == specUser {
+	userID, ok := oneHeader(r.Header, "X-User-Id")
+	if !ok || !naming.UserID.MatchString(userID) || userID == specUser {
 		httpError(w, http.StatusBadRequest, "valid X-User-Id required")
 		return true
 	}
@@ -197,8 +197,6 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		}
 	case strings.HasPrefix(rest, "preview/"):
 		g.servePreview(w, r, userID, strings.TrimPrefix(rest, "preview/"))
-	case strings.HasPrefix(rest, "screen/"):
-		g.serveScreen(w, r, userID, strings.TrimPrefix(rest, "screen/"))
 	case rest == "sessions" && r.Method == http.MethodGet:
 		list, err := g.mgr.listUser(r.Context(), userID)
 		if err != nil {

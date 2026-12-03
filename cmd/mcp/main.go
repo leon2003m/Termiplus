@@ -10,7 +10,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -33,8 +32,7 @@ func main() {
 	stubMode := false
 	switch controlKey := config.Secret("CONTROL_API_KEY", false); {
 	case config.Get("MCP_STUB_BACKEND", "") == "1":
-		// Asked for explicitly; wins over CONTROL_API_KEY so that tests can
-		// combine it with the screen-share viewer, which needs the key.
+		// Asked for explicitly; wins over CONTROL_API_KEY.
 		log.Print("WARNING: using the in-memory stub backend (MCP_STUB_BACKEND=1); no real sessions are created")
 		backend = mcp.NewStubDevBackend(publicURL)
 		stubMode = true
@@ -87,26 +85,9 @@ func main() {
 
 	srv := mcp.NewServer(auth, backend, version).WithRoles(roles)
 	log.Printf("roles: %s", roles)
-	// Kill-switch: with MCP_SHARES=off (or a -tags noshare build) the share
-	// tool, store, console routes and stream listener are never wired up. A
-	// security switch must not fail open on a typo: every common "off" spelling
-	// disables, and an unrecognized value warns loudly instead of silently
-	// staying enabled. Empty/unset keeps the default (enabled).
-	switch v := strings.ToLower(strings.TrimSpace(config.Get("MCP_SHARES", ""))); v {
-	case "off", "false", "0", "no", "disable", "disabled":
-		srv.DisableSharing()
-	case "", "on", "true", "1", "yes", "enable", "enabled":
-		// default and explicit enable: sharing stays on
-	default:
-		log.Printf("WARNING: MCP_SHARES=%q is not recognized; sharing remains ENABLED (set MCP_SHARES=off to disable)", v)
-	}
 	// The factory reset needs ALLOW_HOME_REMOVE=1 on the socket proxy; the same
 	// variable (passed through compose) hides the panel action when it is off.
 	srv.WithHomeRemove(config.Get("ALLOW_HOME_REMOVE", "") == "1")
-	sharing := srv.SharingEnabled()
-	if !sharing {
-		log.Print("screen sharing disabled (MCP_SHARES=off)")
-	}
 	entDesc := "all workspaces open to every signed-in user (no MCP_ENTITLEMENTS_FILE)"
 	if f := config.Get("MCP_ENTITLEMENTS_FILE", ""); f != "" {
 		if _, err := srv.WithEntitlementsFile(f); err != nil {
@@ -140,18 +121,11 @@ func main() {
 		entDesc += ", audit log " + f
 	}
 
-	// Console links (downloads, "start this desktop") use the console's origin;
-	// desktop and share links use the desktops' own origin. They must differ:
-	// desktop content is user-controlled and must not run on the console's
-	// origin.
+	// Console links (downloads, "start this desktop") use the console's origin.
 	consoleURL := config.Get("CONSOLE_PUBLIC_URL", "")
-	desktopURL := config.Get("STREAM_PUBLIC_URL", "")
-	if consoleURL != "" && desktopURL != "" && sameOrigin(consoleURL, desktopURL) {
-		log.Fatal("STREAM_PUBLIC_URL (desktops) must be a different origin from CONSOLE_PUBLIC_URL (console)")
-	}
-	srv.WithUIBase(consoleURL).WithDesktopBase(desktopURL)
+	srv.WithUIBase(consoleURL)
 	if stubMode {
-		// In-memory shares, snapshots and links so every panel control works.
+		// In-memory snapshots and links so every panel control works.
 		if err := mcp.ConfigureStubServer(srv); err != nil {
 			log.Fatal(err)
 		}
@@ -198,39 +172,11 @@ func main() {
 			// proxy the request itself cannot tell it.
 			log.Fatal("UI_LISTEN_ADDR needs CONSOLE_PUBLIC_URL (the console's https:// origin)")
 		}
-		if sharing {
-			// View-only desktop share links (share_desktop).
-			shares, err := mcp.OpenShareStore(config.Get("MCP_SHARES_FILE", ""))
-			if err != nil {
-				log.Fatal(err)
-			}
-			srv.WithShares(shares)
-		}
-		ui := &http.Server{Addr: uiAddr, Handler: mcp.NewUI(srv, ids), ReadHeaderTimeout: 10 * time.Second}
+		// Only desk-auth may set the identity headers this listener trusts.
+		peer := config.Get("UI_TRUSTED_PEER", "desk-auth")
+		ui := &http.Server{Addr: uiAddr, Handler: mcp.OnlyFrom(peer, mcp.NewUI(srv, ids)), ReadHeaderTimeout: 10 * time.Second}
 		go func() { log.Fatal(ui.ListenAndServe()) }()
-		log.Printf("management UI listening on %s", uiAddr)
-	}
-
-	// Image-only screen shares: own listener, own origin, own sign-in proxy
-	// (desk-stream-auth), never the console's.
-	// With MCP_SHARES=off the handler and listener are never constructed.
-	if streamAddr := config.Get("STREAM_LISTEN_ADDR", ""); streamAddr != "" && !sharing {
-		log.Print("WARNING: STREAM_LISTEN_ADDR is ignored because MCP_SHARES=off")
-	} else if streamAddr != "" {
-		controlKey := config.Secret("CONTROL_API_KEY", false)
-		if config.Get("MCP_AUTH", "") != "proxy" || ids == nil || controlKey == "" {
-			log.Fatal("STREAM_LISTEN_ADDR needs MCP_AUTH=proxy, MCP_IDENTITY_FILE and CONTROL_API_KEY")
-		}
-		if consoleURL == "" || desktopURL == "" {
-			log.Fatal("STREAM_LISTEN_ADDR needs CONSOLE_PUBLIC_URL and STREAM_PUBLIC_URL (two different origins)")
-		}
-		h, err := mcp.NewDesktopHandler(srv, ids, gatewayURL, controlKey)
-		if err != nil {
-			log.Fatal(err)
-		}
-		ds := &http.Server{Addr: streamAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
-		go func() { log.Fatal(ds.ListenAndServe()) }()
-		log.Printf("screen shares listening on %s", streamAddr)
+		log.Printf("management UI listening on %s, only for %s", uiAddr, peer)
 	}
 
 	log.Printf("termiplus mcp %s listening on %s, gateway %s, auth: %s, %s", version, addr, gatewayURL, authDesc, entDesc)
@@ -246,23 +192,4 @@ func splitRoles(s string) []string {
 		}
 	}
 	return out
-}
-
-// sameOrigin reports whether two URLs share scheme, host and port (a missing
-// port is the scheme's default). Unparsable URLs count as the same, so a
-// typo cannot slip past the check.
-func sameOrigin(a, b string) bool {
-	ua, err1 := url.Parse(a)
-	ub, err2 := url.Parse(b)
-	if err1 != nil || err2 != nil {
-		return true
-	}
-	origin := func(u *url.URL) string {
-		port := u.Port()
-		if port == "" {
-			port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(u.Scheme)]
-		}
-		return strings.ToLower(u.Scheme) + "://" + strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")) + ":" + port
-	}
-	return origin(ua) == origin(ub)
 }

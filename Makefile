@@ -3,7 +3,7 @@ REVISION  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 REGISTRY  ?= ghcr.io/leon2003m
 BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall cover lint check map build scan clean
+.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lint check map build scan clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -28,11 +28,33 @@ test-plugin: ## Open WebUI plugin tests against the real mcp binary (needs pytho
 	  TERMIPLUS_MCP_BIN="$$bin" python3 -I -B integrations/openwebui/test_termiplus_workspaces.py; \
 	  rc=$$?; rm -rf "$$(dirname "$$bin")"; exit $$rc
 
-test-firewall: ## Unprivileged source identity and transactional firewall regressions
+test-firewall: ## Unprivileged source identity, firewall and compose hardening regressions
 	python3 -I -B test/firewall/test_source_pins.py
 	python3 -I -B test/firewall/test_units.py
 	python3 -I -B test/firewall/test_policy.py
 	python3 -I -B test/firewall/test_dns_forwarder.py
+	python3 -I -B test/firewall/test_compose.py
+	python3 -I -B test/firewall/test_oidc_cookies.py
+
+FUZZTIME ?= 20s
+# One target per package per run (go test -fuzz takes a single match).
+FUZZ_TARGETS = \
+	FuzzReadPacket:./internal/mqtt \
+	FuzzParseSize:./internal/config \
+	FuzzValidate:./internal/netpolicy \
+	FuzzValidateCreate:./internal/sockproxy \
+	FuzzValidateVolume:./internal/sockproxy \
+	FuzzFilterHomeTar:./internal/sockproxy \
+	FuzzTerminalRedirect:./internal/gateway \
+	FuzzSplitPolicy:./internal/gateway \
+	FuzzReadClientTextFrame:./internal/gateway
+
+fuzz: ## Fuzz every target for FUZZTIME (default 20s) each
+	@for t in $(FUZZ_TARGETS); do \
+	  name="$${t%%:*}"; pkg="$${t#*:}"; \
+	  echo "== $$name ($$pkg, $(FUZZTIME))"; \
+	  go test -run='^$$' -fuzz="^$$name$$" -fuzztime=$(FUZZTIME) "$$pkg" || exit 1; \
+	done
 
 cover: ## Tests with coverage report
 	go test -race -count=1 -coverprofile=coverage.out ./...
