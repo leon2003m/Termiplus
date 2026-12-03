@@ -158,7 +158,10 @@ type fakeDocker struct {
 	ctrs    map[string]*fakeCtr          // by name
 	volumes map[string]map[string]string // name -> labels
 	creates int
-	stops   int // container stop requests received
+	starts  int           // container start requests received
+	gate    chan struct{} // when set, a start request blocks until it is closed
+	inStart chan struct{} // when set, receives one value per blocked start request
+	stops   int           // container stop requests received
 	addrs   map[string]string
 	seen    []string                     // raw create bodies received from the proxy
 	image   string                       // ID testImage currently points to; "" = no such image
@@ -228,6 +231,7 @@ type fakeCtr struct {
 	body    map[string]any
 	image   string // image ID at create time
 	running bool
+	started string // State.StartedAt, RFC 3339
 	srv     *httptest.Server
 	// extraNets are networks attached after create (docker network connect).
 	extraNets []string
@@ -248,6 +252,10 @@ func (c *fakeCtr) networks() map[string]any {
 }
 
 func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if d.gate != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start") {
+		d.inStart <- struct{}{}
+		<-d.gate // read-only after test setup; waits without holding d.mu
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := r.URL.Path
@@ -347,7 +355,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case len(parts) == 2 && parts[1] == "json":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.id, "Name": "/" + c.name, "Image": c.image,
-				"State":           map[string]any{"Running": c.running},
+				"State":           map[string]any{"Running": c.running, "StartedAt": c.started},
 				"Config":          map[string]any{"Image": c.body["Image"], "Labels": c.body["Labels"]},
 				"HostConfig":      c.body["HostConfig"],
 				"NetworkSettings": map[string]any{"Networks": c.networks()},
@@ -355,11 +363,13 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case len(parts) == 2 && parts[1] == "archive":
 			d.archive(w, r, c)
 		case len(parts) == 2 && parts[1] == "start":
+			d.starts++
 			if !c.running {
 				key := strings.TrimPrefix(c.body["Env"].([]any)[0].(string), "OPEN_TERMINAL_API_KEY=")
 				c.srv = fakeTerminal(d.t, key)
 				d.addrs[c.name] = strings.TrimPrefix(c.srv.URL, "http://")
 				c.running = true
+				c.started = time.Now().UTC().Format(time.RFC3339Nano)
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case len(parts) == 2 && parts[1] == "stop":
@@ -575,6 +585,26 @@ func TestUserlessSpecRequests(t *testing.T) {
 	// user-less requests to anything else are refused
 	if code, _ := h.get(t, "/files/cwd", "", testAPIKey); code != 400 {
 		t.Fatalf("user-less files: %d", code)
+	}
+}
+
+func TestOpenAPIAlwaysFromSpecContainer(t *testing.T) {
+	h := newHarness(t)
+	// A user's container is under that user's control; the shared tool
+	// schema must not come from it, even when the request names the user.
+	code, body := h.get(t, "/openapi.json", "alice", testAPIKey)
+	if code != 200 || !strings.Contains(body, "openapi") {
+		t.Fatalf("openapi: %d %s", code, body)
+	}
+	if h.ctr(naming.Container("alice", "default")) != nil {
+		t.Fatal("openapi with X-User-Id must not start the user's container")
+	}
+	if h.ctr(naming.Container(specUser, "default")) == nil {
+		t.Fatal("openapi with X-User-Id must use the spec container")
+	}
+	// The spec identity itself stays unusable as a header value.
+	if code, _ := h.get(t, "/openapi.json", specUser, testAPIKey); code != 400 {
+		t.Fatalf("spec user header: %d, want 400", code)
 	}
 }
 
@@ -1037,9 +1067,18 @@ func TestRemovedContainerIsRecreated(t *testing.T) {
 	c.srv.Close()
 	delete(h.docker.ctrs, name)
 	h.docker.mu.Unlock()
+	// The closed port can be reused at once by a parallel test's fake
+	// terminal, whose unauthenticated /health would answer 200 and keep the
+	// stale instance. Point the cached instance at a server that stays open
+	// for this test and refuses /health, so the probe always fails.
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer dead.Close()
 	// make the cached instance look idle so the next request probes it
 	h.g.mgr.mu.Lock()
 	h.g.mgr.instances[name].lastUsed = time.Now().Add(-time.Minute)
+	h.g.mgr.instances[name].addr = strings.TrimPrefix(dead.URL, "http://")
 	h.g.mgr.mu.Unlock()
 
 	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != 200 {

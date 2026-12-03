@@ -8,11 +8,10 @@
 #
 # Brings up base + mcp + desktop + keycloak overlays exactly as shipped (with
 # secrets and realm from deploy/setup-alpha.sh), puts Caddy with an internal CA
-# in front as the TLS reverse proxy (sso.test, desk.test console, stream.test
-# screen shares on their own origin), creates test users
-# in Keycloak, then plays Open WebUI (plugin calls with a real access token and
-# the plugin key) and a browser (sign-in through Keycloak, console, desktop
-# shares through desk-stream-auth and the native desktop in a real sandbox).
+# in front as the TLS reverse proxy (sso.test, desk.test console), creates test
+# users in Keycloak, then plays Open WebUI (plugin calls with a real access
+# token and the plugin key) and a browser (sign-in through Keycloak, console and
+# the native desktop in a real sandbox).
 # Refuses to run next to an existing deployment.
 
 # Helpers are called through check and the EXIT trap.
@@ -95,7 +94,7 @@ for s in proxy_token gateway_api_key key_secret; do
 done
 chmod 0644 "$WORK"/deploy/secrets/*
 WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
-  DESKTOP_STREAM_URL=https://stream.test "$WORK/deploy/setup-alpha.sh" >/dev/null
+  "$WORK/deploy/setup-alpha.sh" >/dev/null
 check "setup-alpha.sh starts closed (entitlements deny all)" \
   "$(has "$(cat "$WORK/deploy/mcp-data/entitlements.json")" '"default": "deny"')" "$(cat "$WORK/deploy/mcp-data/entitlements.json" 2>&1)"
 # Test-only: every workspace open, so the scenarios below need no admin step
@@ -121,13 +120,10 @@ services:
   sockproxy:
     environment:
       ALLOWED_RUNTIMES: "$RUNTIME"
-  mcp-auth:
+  mcp-oidc:
     environment: { SSL_CERT_FILE: /etc/a2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/a2e/root.crt:ro"]
   desk-auth:
-    environment: { SSL_CERT_FILE: /etc/a2e/root.crt }
-    volumes: ["$WORK/edge-root.crt:/etc/a2e/root.crt:ro"]
-  desk-stream-auth:
     environment: { SSL_CERT_FILE: /etc/a2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/a2e/root.crt:ro"]
 YAML
@@ -148,12 +144,8 @@ desk.test {
   tls internal
   reverse_proxy desk-auth:4180
 }
-stream.test {
-  tls internal
-  reverse_proxy desk-stream-auth:4180
-}
 CADDY
-docker run -d --name tp-a2e-edge --network owui --network-alias sso.test --network-alias desk.test --network-alias stream.test \
+docker run -d --name tp-a2e-edge --network owui --network-alias sso.test --network-alias desk.test \
   -p "127.0.0.1:$EDGE_PORT:443" -v "$WORK/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" >/dev/null
 for _ in $(seq 1 30); do
   docker cp tp-a2e-edge:/data/caddy/pki/authorities/local/root.crt "$WORK/edge-root.crt" 2>/dev/null && break
@@ -164,8 +156,7 @@ chmod 0644 "$WORK/edge-root.crt"
 # The "browser": all names resolve to the published edge, Caddy's CA is trusted.
 browser() {
   curl -s -m 20 --cacert "$WORK/edge-root.crt" \
-    --connect-to "sso.test:443:127.0.0.1:$EDGE_PORT" --connect-to "desk.test:443:127.0.0.1:$EDGE_PORT" \
-    --connect-to "stream.test:443:127.0.0.1:$EDGE_PORT" "$@"
+    --connect-to "sso.test:443:127.0.0.1:$EDGE_PORT" --connect-to "desk.test:443:127.0.0.1:$EDGE_PORT" "$@"
 }
 for _ in $(seq 1 60); do
   browser -f https://sso.test/realms/termiplus/.well-known/openid-configuration >/dev/null && break
@@ -210,7 +201,7 @@ WATCH_PID=$!
 # V30 (VALIDATION.md): the control-plane services and their sign-in proxies are
 # hardened like gateway/sockproxy in run.sh. None of them may hold the socket.
 log "service hardening (mcp and the sign-in proxies)"
-for svc in mcp mcp-auth desk-auth desk-stream-auth; do
+for svc in mcp mcp-auth mcp-oidc desk-auth; do
   id="$(compose ps -q "$svc")"
   [ -n "$id" ] || { fail "$svc is not running"; continue; }
   user="$(docker inspect -f '{{.Config.User}}' "$id")"
@@ -255,7 +246,7 @@ if d.get("error"): print("ERROR", d["error"]["code"])
 else: print(d.get("result", {}).get("content", [{}])[0].get("text", ""))'
 }
 
-log "Open WebUI plugin path (mcp-auth with a real token)"
+log "Open WebUI plugin path (mcp-auth front and mcp-oidc with a real token)"
 TA="$(token alice)"
 TB="$(token bob)"
 out="$(mcp "$TA" owui-alice list_workspaces '{}')"
@@ -274,7 +265,7 @@ out="$(docker exec tp-a2e-client curl -s -m 10 -H "Authorization: Bearer $TA" -H
   http://mcp-auth:4180/)"
 check "without the plugin key the call is unauthenticated" "$(has "$out" '-32001')" "$out"
 
-log "browser path (desk-auth console, desk-stream-auth desktop stream)"
+log "browser path (desk-auth console)"
 login() { # jar user [start-url]
   local form action
   form="$(browser -L -c "$1" -b "$1" "${3:-https://desk.test/ui/}")"
@@ -284,7 +275,7 @@ m = re.search(r"<form[^>]*id=\"kc-form-login\"[^>]*action=\"([^\"]+)\"", sys.std
 print(html.unescape(m.group(1)) if m else "")' <<<"$form")"
   [ -n "$action" ] || return 1
   browser -L -c "$1" -b "$1" -o /dev/null --data-urlencode "username=$2" --data-urlencode "password=$2-pw-a2e" "$action"
-  grep -qE '_termiplus_(desk|dstream)' "$1"
+  grep -q '_termiplus_desk' "$1"
 }
 JA="$WORK/jar-alice"
 if login "$JA" alice; then pass "alice signs in through Keycloak (TLS, PKCE)"; else fail "alice browser sign-in"; fi
@@ -308,26 +299,12 @@ check "native execute starts a local app" "$(has "$out" id)" "$out"
 code="$(native owui-alice proxy/3017/ -o /dev/null -w '%{http_code}')"
 check "native app preview replaces port forwarding" "$(is "$code" 200)" "$code"
 
-log "image-only signed-in screen shares"
-shared="$(browser -b "$JA" -X POST -H 'X-Termiplus-UI: 1' -H 'Origin: https://desk.test' -H 'Content-Type: application/json' \
-  -d "{\"session_id\":\"$SID\",\"minutes\":10}" https://desk.test/ui/api/shares)"
-SHARE_URL="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["url"])' "$shared")"
-SHARE_ID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["share_id"])' "$shared")"
-code="$(browser -o /dev/null -w '%{http_code}' "$SHARE_URL")"
-check "share without sign-in goes to the IdP" "$(is "$code" 302)" "$code"
-JAS="$WORK/jar-alice-share"
-login "$JAS" alice "$SHARE_URL" || fail "alice share sign-in"
-code="$(browser -b "$JAS" -o /dev/null -w '%{http_code}' "${SHARE_URL}screen.png")"
-check "signed-in share relays native screen pixels" "$(is "$code" 200)" "$code"
-for path in websockify desktop/action clipboard; do
-  code="$(browser -b "$JAS" -o /dev/null -w '%{http_code}' "${SHARE_URL}$path")"
-  check "share does not expose $path" "$(is "$code" 404)" "$code"
+log "screen sharing is gone"
+for route in "GET shares" "POST shares" "GET desktops/$SID/people?q=alice"; do
+  code="$(browser -b "$JA" -X "${route%% *}" -H 'X-Termiplus-UI: 1' -H 'Origin: https://desk.test' -H 'Content-Type: application/json' \
+    -d '{}' -o /dev/null -w '%{http_code}' "https://desk.test/ui/api/${route#* }")"
+  check "former console route ${route#* } is absent" "$(is "$code" 404)" "$code"
 done
-code="$(browser -b "$JAS" -X POST -o /dev/null -w '%{http_code}' "${SHARE_URL}screen.png")"
-check "share cannot submit input" "$(is "$code" 403)" "$code"
-browser -b "$JA" -X DELETE -H 'X-Termiplus-UI: 1' -H 'Origin: https://desk.test' "https://desk.test/ui/api/shares/$SHARE_ID" >/dev/null
-code="$(browser -b "$JAS" -o /dev/null -w '%{http_code}' "${SHARE_URL}screen.png")"
-check "revoked share cannot retrieve more pixels" "$(is "$code" 404)" "$code"
 code="$(browser -b "$JA" -o /dev/null -w '%{http_code}' "https://desk.test/stream/$SID/")"
 check "legacy owner stream route is absent" "$(is "$code" 404)" "$code"
 

@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HERE="$ROOT/test/integration/oidc"
 P="tp-oidc-it"
-KC_IMAGE="quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85"
+KC_IMAGE="quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
 MCP_IMAGE="termiplus-mcp:oidc-it"
 ISSUER="http://keycloak:8080/realms/termiplus"
 WORK="$(mktemp -d)"
@@ -37,11 +37,11 @@ if [ "${BUILD:-1}" = 1 ]; then
 fi
 
 # The proxy image and command come from the deployment overlay itself. Only
-# mcp-auth is read, so the base file's required variables get placeholders.
+# mcp-oidc is read, so the base file's required variables get placeholders.
 cfg="$(cd "$ROOT/deploy" && MCP_OIDC_ISSUER_URL="$ISSUER" TERMINAL_IMAGE=unused DOCKER_GID=0 \
   docker compose -p "$P" -f docker-compose.yml -f docker-compose.mcp.yml config --format json)"
-PROXY_IMAGE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["mcp-auth"]["image"])' <<<"$cfg")"
-mapfile -t PROXY_ARGS < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["services"]["mcp-auth"]["command"]))' <<<"$cfg")
+PROXY_IMAGE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["mcp-oidc"]["image"])' <<<"$cfg")"
+mapfile -t PROXY_ARGS < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["services"]["mcp-oidc"]["command"]))' <<<"$cfg")
 
 printf 'mcp-secret-it' >"$WORK/client_secret"
 openssl rand -hex 16 | tr -d '\n' >"$WORK/cookie_secret"

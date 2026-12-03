@@ -105,7 +105,7 @@ def admin_token():
 
 
 PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
-POLICIES = (("default", "Desktop"), ("scratch", "Temporary desktop"), ("i18n", "German desktop"))
+POLICIES = (("default", "Desktop"), ("scratch", "Temporary desktop"))
 
 
 def register_connections(tok, mcp=True):
@@ -113,7 +113,7 @@ def register_connections(tok, mcp=True):
     conns = [{"id": "tp-" + p, "name": n, "enabled": True, "url": "http://gateway:8080/p/" + p,
               "path": "/openapi.json", "key": GW_KEY, "auth_type": "bearer", "config": {"access_grants": PUBLIC}}
              for p, n in POLICIES]
-    code, d = owui("POST", "/api/v1/configs/terminal_servers", {"TERMINAL_SERVER_CONNECTIONS": conns}, tok)
+    code, d = owui("POST", "/api/v1/configs/machines", {"MACHINE_CONNECTIONS": conns}, tok)
     if code != 200:
         raise RuntimeError("terminal connections: %s %s" % (code, redact(d)))
     if mcp:
@@ -223,11 +223,11 @@ def gw_log(since="10m"):
 
 # ---- browser helpers
 
-def shot(page, name):
+def shot(page, name, full=False):
     os.makedirs(SHOTS, exist_ok=True)
     path = os.path.join(SHOTS, re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ".png")
     try:
-        page.screenshot(path=path)
+        page.screenshot(path=path, full_page=full)
     except Exception as e:  # a screenshot must never fail a check
         return "screenshot failed: %s" % e
     return "shots/" + os.path.basename(path)
@@ -260,23 +260,65 @@ def open_chat(page, terminal=None, tools=True, model="stub"):
     page.wait_for_selector("#chat-input", timeout=60000)
     page.wait_for_timeout(800)
     if terminal:
-        page.get_by_role("button", name="Terminal").click()
-        page.get_by_text(terminal, exact=True).first.click()
-        page.wait_for_timeout(500)
+        pick_terminal(page, terminal)
 
 
-def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_before=None):
+# The picker button: "Terminal" up to Open WebUI 0.13.3, "Machine" from 0.13.5.
+PICKER = re.compile(r"^(Terminal|Machine)$")
+# The remembered selection: selectedTerminalId up to 0.13.3, selectedMachineId from 0.13.5.
+SELECTION_KEYS = ("selectedTerminalId", "selectedMachineId")
+
+
+def pick_terminal(page, terminal):
+    """Select a terminal in the chat's picker (the button names it before 0.13.5 and after)."""
+    page.get_by_role("button", name=PICKER).first.click()
+    page.get_by_text(terminal, exact=True).first.click()
+    page.wait_for_timeout(500)
+
+
+def remember_terminal(page, terminal_id):
+    """Set or clear the selection Open WebUI restores on load, under both key names."""
+    page.evaluate("([ks, v]) => ks.forEach(k => v ? localStorage.setItem(k, v) : localStorage.removeItem(k))",
+                  [list(SELECTION_KEYS), terminal_id])
+
+
+def wait_composer_idle(page, timeout=30000):
+    """Wait until the response has stopped streaming (best effort).
+
+    While Open WebUI 0.13.5 streams, the composer shows a stop button in place
+    of the voice and send buttons. A screenshot taken then shows a busy chat."""
+    try:
+        page.locator("#voice-input-button:visible, #send-message-button:visible").first.wait_for(timeout=timeout)
+    except Exception:
+        pass
+
+
+def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_before=None, fenced=True):
     """Type a script (one or more @@call lines) and wait for the stub's final text.
+
+    The script is sent inside a fenced code block (fenced=True): Open WebUI shows
+    a code block and does not read "$...$" in a command as math. The stub ignores
+    the fence lines. The send button is clicked, not Enter, because Enter inside
+    a code block of the editor may add a line instead of sending.
 
     Returns the text of the last assistant message ('' on timeout)."""
     box = page.locator("#chat-input")
     box.click()
+    if fenced:
+        # The editor turns a typed "```" line into a code block, which it closes
+        # itself. A typed closing fence would show as text inside the block.
+        script = "```\n" + script
     lines = script.split("\n")
     for i, line in enumerate(lines):
         page.keyboard.insert_text(line)
         if i < len(lines) - 1:
             page.keyboard.press("Shift+Enter")
-    page.keyboard.press("Enter")
+    button = page.locator("#send-message-button")
+    page.wait_for_timeout(300)
+    if fenced and button.count():
+        button.first.click()
+    else:
+        page.keyboard.press("Enter")
     deadline = time.time() + timeout
     while time.time() < deadline:
         page.wait_for_timeout(1000)
@@ -286,7 +328,8 @@ def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_bef
             continue
         # The user's own text contains none of the markers.
         if any(m in txt.split("@@call")[-1] for m in done) or any(m in txt for m in done):
-            return txt
+            wait_composer_idle(page)
+            return page.locator("#messages-container").inner_text()
     try:
         return page.locator("#messages-container").inner_text()
     except Exception:

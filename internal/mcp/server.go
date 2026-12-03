@@ -33,10 +33,7 @@ type Server struct {
 	groupPrefix string
 	auditLog    *AuditLog // nil: calls are not recorded (WithAuditLog)
 	uiBase      string    // browser-facing console base URL, for download links
-	desktopBase string    // browser-facing desktop origin, for share links
-	shares      *ShareStore
-	noSharing   bool // DisableSharing: no share tool, store, console route or panel button
-	homeRemove  bool // WithHomeRemove: the deployment allows the factory reset (ALLOW_HOME_REMOVE=1); only the panel button follows it
+	homeRemove  bool      // WithHomeRemove: the deployment allows the factory reset (ALLOW_HOME_REMOVE=1); only the panel button follows it
 	departed    *departed
 	roles       *RoleMap // nil: exact group names (WithRoles)
 }
@@ -44,33 +41,17 @@ type Server struct {
 // NewServer builds the server with its fixed tool surface.
 func NewServer(auth Authenticator, backend Backend, version string) *Server {
 	s := &Server{auth: auth, backend: backend, version: version}
-	s.noSharing = !sharingCompiled
 	s.assembleTools()
 	return s
 }
 
-// assembleTools builds the tool list. share_desktop is registered only when
-// sharing is enabled, so a disabled server cannot invoke or list it.
+// assembleTools builds the tool list.
 func (s *Server) assembleTools() {
 	s.tools = s.buildTools()
-	extras := [][]tool{s.homeTools()}
-	if !s.noSharing {
-		extras = append(extras, s.shareTools())
-	}
-	extras = append(extras, s.departedTools(), []tool{s.appTool()})
+	extras := [][]tool{s.homeTools(), s.departedTools(), []tool{s.appTool()}}
 	for _, extra := range extras {
 		s.tools = append(s.tools, extra...)
 	}
-}
-
-// DisableSharing is the screen-sharing kill-switch (MCP_SHARES=off). It
-// unregisters share_desktop and makes WithShares a no-op. Call it before
-// serving and before WithShares.
-func (s *Server) DisableSharing() *Server {
-	s.noSharing = true
-	s.shares = nil
-	s.assembleTools()
-	return s
 }
 
 // WithHomeRemove tells the panel whether the deployment allows the factory
@@ -81,9 +62,6 @@ func (s *Server) WithHomeRemove(on bool) *Server {
 	s.homeRemove = on
 	return s
 }
-
-// SharingEnabled reports whether the share subsystem is wired into s.
-func (s *Server) SharingEnabled() bool { return !s.noSharing }
 
 // WithRoles maps the organisation's groups onto termiplus's roles for the
 // management UI, desktop and port-forward handlers. The MCP endpoint's own
@@ -468,12 +446,10 @@ func wireConfirmed(r *http.Request, meta map[string]any) bool {
 }
 
 // modelTool is deliberately an allowlist. New console operations are never
-// exposed to models automatically, even for an administrator's chat. The
-// list is only an upper bound: with sharing disabled share_desktop is not in
-// s.tools at all, which is the real gate.
+// exposed to models automatically, even for an administrator's chat.
 func modelTool(name string) bool {
 	switch name {
-	case "list_workspaces", "list_sessions", "request_session", "destroy_session", "reset_workspace", "wipe_home", "manage_snapshots", "share_desktop", appToolName:
+	case "list_workspaces", "list_sessions", "request_session", "destroy_session", "reset_workspace", "wipe_home", "manage_snapshots", appToolName:
 		return true
 	}
 	return false
@@ -559,15 +535,19 @@ func (s *Server) write(w http.ResponseWriter, resp *rpcResponse) {
 	writeBody(w, http.StatusOK, b)
 }
 
-// writeBody sends a complete JSON body with a Content-Length. Streaming a
-// large body leaves it chunked, and a reverse proxy in front (oauth2-proxy)
-// was seen to truncate such responses now and then; a known length lets the
-// client detect a short body and keeps the proxy from re-framing it.
+// writeBody sends a complete JSON body with a Content-Length, so a client can
+// detect a short body.
 //
-// The headers are flushed on their own, before the body: when both reach
-// oauth2-proxy in one TCP write, a kept-alive POST is cut off after its first
-// 4 KB about once in 3000 times (0 of 60000 with this split, for any proxy
-// version from v7.6 to v7.15.5).
+// The headers are flushed on their own, before the body. This does NOT fix
+// the truncation that was seen through oauth2-proxy; it only changes timing.
+// The real cause is a race in oauth2-proxy's reverse proxy for a POST with a
+// Content-Length body: its transport copies the body with a limit reader and
+// then reads the inbound body once more. If this response arrives first,
+// net/http has already closed the inbound body, that read fails with
+// ErrBodyReadAfterClose, the transport drops the upstream connection and the
+// client gets a body cut in the middle (about 4 KB). A chunked request cannot
+// race, because the transport reads to EOF first. The fix is the mcpfront hop
+// (cmd/mcpfront, service mcp-auth), which forwards every request chunked.
 func writeBody(w http.ResponseWriter, status int, b []byte) {
 	b = append(b, '\n')
 	w.Header().Set("Content-Type", "application/json")

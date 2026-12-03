@@ -189,3 +189,31 @@ func TestNativeHTTPRoutesKeepIdentityAndContext(t *testing.T) {
 		}
 	}
 }
+
+// Open WebUI 0.13.5 sends resume fields such as cursor in the first frame. An
+// integer above 2^53 must reach the terminal unchanged.
+func TestNativeFirstFrameKeepsLargeIntegers(t *testing.T) {
+	h := nativeHarness(t)
+	conn, br, code := nativeDial(t, h.gw.URL, "/api/terminals/user", "alice", "", "ignored-header")
+	if code != 101 {
+		t.Fatalf("upgrade: %d", code)
+	}
+	raw := `{"type":"auth","token":"` + testAPIKey + `","chat_id":"saved-chat","resume":true,"cursor":9007199254740993,"flow_control":1.5}`
+	if err := writeMaskedText(conn, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMaskedText(conn, []byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	if op, payload := readServerFrame(t, br); op != 2 || string(payload) != "alice:ping" {
+		t.Fatalf("session not established: %d %q", op, payload)
+	}
+	terminalSeen.mu.Lock()
+	defer terminalSeen.mu.Unlock()
+	for _, dump := range terminalSeen.dumps {
+		if strings.HasPrefix(dump, "frame ") && strings.Contains(dump, `"cursor":9007199254740993`) {
+			return
+		}
+	}
+	t.Fatal("cursor changed on the way to the terminal")
+}

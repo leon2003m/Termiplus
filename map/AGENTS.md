@@ -25,7 +25,7 @@ verification dates. Lines may move; cited symbols are the stable anchor.
 
 1. **gateway** (`cmd/gateway`, `internal/gateway`) is what Open WebUI talks to as a terminal: `/p/<policy>/...` with the gateway API key. It starts one container per user and policy (or per chat) and proxies to it.
 2. **sockproxy** (`cmd/sockproxy`, `internal/sockproxy`) is the only holder of the Docker socket. It allows a handful of endpoints and rebuilds every create request. The gateway never reaches Docker directly.
-3. **mcp** (`cmd/mcp`, `internal/mcp`) is the alpha control plane: limited MCP lifecycle/storage tools for chat, a human management console and expiring image-only screen shares. It calls the gateway's `/control/v1/` API; it never touches Docker.
+3. **mcp** (`cmd/mcp`, `internal/mcp`) is the alpha control plane: limited MCP lifecycle/storage tools for chat, and a human management console. It calls the gateway's `/control/v1/` API; it never touches Docker.
 4. **netpolicy** (`internal/netpolicy`) plus `deploy/firewall.sh` and `deploy/dns-forwarder` decide what a terminal may reach. Public egress is allowed, internal is denied except admin-set entries.
 5. **deploy/** is compose files (base plus overlays), host firewall and systemd units. **image/** is the terminal and desktop images. Image digests, pinned CI tools and the Go toolchain are kept current by weekly Updatecli pull requests (`updatecli.d/`, `.forgejo/workflows/updatecli.yml`), not by hand.
 
@@ -44,7 +44,6 @@ verification dates. Lines may move; cited symbols are the stable anchor.
 | **persist**, `termiplus-persist` | an MCP role (Keycloak group) needed to *request* a persistent session; which workspaces a user sees is Entitlements | [Principal](objects/identity/principal.md) |
 | **policy** (sandbox network) | `netpolicy.Policy`: DNS entries and egress allows, not a terminal Policy | [Network policy](objects/sandbox/network-policy.md) |
 | **key** | six different secrets (gateway, control, admin, proxy token, key secret, plugin key); never interchangeable | [Service keys](objects/identity/service-keys.md) |
-| **share** | an expiring view-only link to someone's desktop, not a file share | [Share](objects/control-plane/share.md) |
 
 ## Sandbox source identity (2026-11-05)
 
@@ -76,18 +75,17 @@ and [backup](objects/storage/backup.md).
 
 ## Native workspace integration (2026-11-04)
 
-Open WebUI 0.13 + Open Terminal 0.16 own interactive Desktop, Browser, Git,
+Open WebUI 0.13.5 + Open Terminal 0.18.9 own interactive Desktop, Browser, Git,
 files, terminals, events and app previews. Termiplus owns container isolation,
 user/policy/chat routing, homes, backups, entitlements and human administration.
 See [native Desktop](processes/desktop-stream.md),
 [native app preview](processes/port-forward.md),
 [model tool boundary](objects/control-plane/mcp-tools.md) and
 [migration](../docs/native-integration.md). No AI administration or snapshot
-pruning is exposed. Shared viewing is image-only at five-second intervals.
-Image responses have socket deadlines; share revocation/expiry interrupts writes.
-MCP admits four image responses, one per viewer and two per owner; gateway admits
-eight, four per user. Workspace fetches have a separate three-second deadline. Only decoding/encoding holds the image slot; workspace waits and cache hits
-do not. Image writes get two to four seconds. See the share card.
+pruning is exposed. Console previews have socket deadlines. The gateway admits
+eight image responses, four per user. Workspace fetches have a separate
+three-second deadline. Only decoding/encoding holds the image slot; workspace
+waits and cache hits do not. Image writes get two to four seconds.
 The native image smoke test runs under Sysbox, including Chromium with its
 sandbox enabled. The desktop CI job installs a checksum-pinned Sysbox package;
 ordinary Docker is insufficient for that browser sandbox test on the live host.
@@ -111,8 +109,8 @@ unknown-key warnings into failed native actions with partial-batch progress.
 Native schema guidance
 uses the Linux display's 1280×800 pixel size; smoke tests verify that contract.
 
-`.github/scripts/native-tool-contract.py` resolves Open WebUI's actual terminal
-callables and deterministically tests every published model tool, parameter and
+`.github/scripts/native-tool-contract.py` resolves Open WebUI's actual machine
+callables (`get_machine_tools`; terminal servers are called Machines since 0.13.5) and deterministically tests every published model tool, parameter and
 Desktop/Browser action against a disposable scratch chat. Its independent DOM
 oracle is `.github/scripts/native-tool-fixture.py`; results and scope are in
 [tool validation](../docs/native-tool-validation.md). Inventory drift fails coverage;
@@ -122,7 +120,7 @@ authored and executed native HTTP/PTY proof, with its scope and remaining visual
 limits distinguished from the actual Open WebUI callable suite.
 
 [Supported tools and adaptations](../docs/tool-support.md) is the explicit
-23-native/8-plugin inventory and integration boundary: no core Open WebUI fork,
+23-native/7-plugin inventory and integration boundary: no core Open WebUI fork,
 but intentional OpenAPI description rewriting and image command/default wrappers.
 The [frontend acceptance](../docs/reviews/2026-11-05-frontend-acceptance.md)
 records real viewer rendering, model-to-viewer delivery, download and native

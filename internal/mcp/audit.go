@@ -174,7 +174,7 @@ func auditArgs(args map[string]any) map[string]any {
 }
 
 // readActions are the read-only actions of tools that can also write.
-var readActions = map[string]string{"manage_user": "show", "manage_snapshots": "list", "share_desktop": "list", "manage_departed": "list"}
+var readActions = map[string]string{"manage_user": "show", "manage_snapshots": "list", "manage_departed": "list"}
 
 // audited reports whether a call to t with args can change something.
 func audited(t *tool, args map[string]any) bool {

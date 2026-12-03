@@ -5,41 +5,43 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>termiplus workspaces</title>
 <style>
-:root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e6;--accent:#2f6fde;--danger:#c4372d;--chip:#f2f2f4}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1c1c1e;--fg:#f2f2f4;--muted:#a0a0a6;--line:#38383c;--accent:#6b9cff;--danger:#ff6b5f;--chip:#2a2a2d}}
-:root[data-theme=dark]{--bg:#1c1c1e;--fg:#f2f2f4;--muted:#a0a0a6;--line:#38383c;--accent:#6b9cff;--danger:#ff6b5f;--chip:#2a2a2d}
+:root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#e3e3e6;--accent:#2f6fde;--accent-fg:#fff;--danger:#c4372d;--chip:#f2f2f4;--zone:#fdf3f2}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1c1c1e;--fg:#f2f2f4;--muted:#a0a0a6;--line:#38383c;--accent:#4a82ee;--accent-fg:#fff;--danger:#ff6b5f;--chip:#2a2a2d;--zone:#2a1a1a}}
+:root[data-theme=dark]{--bg:#1c1c1e;--fg:#f2f2f4;--muted:#a0a0a6;--line:#38383c;--accent:#4a82ee;--accent-fg:#fff;--danger:#ff6b5f;--chip:#2a2a2d;--zone:#2a1a1a}
 *{box-sizing:border-box}
-body{margin:0;padding:12px 16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+body{margin:0;padding:12px 16px 32px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:16px 0 6px}
+header+#status+h2{margin-top:8px}
 header{display:flex;align-items:center;gap:8px}
 header strong{flex:1;font-size:15px}
+header button{white-space:nowrap}
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 0;border-top:1px solid var(--line)}
 .row .name{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
 .chip{background:var(--chip);border-radius:10px;padding:1px 8px;font-size:12px;color:var(--muted)}
+/* One button system: neutral by default, .primary for the main safe action,
+   .danger (red) only for actions that erase data. An armed button is solid red. */
 button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:6px;padding:3px 10px;cursor:pointer}
-button:hover{border-color:var(--accent)}
-button.armed{border-color:var(--danger);color:var(--danger)}
-button.danger{color:var(--danger);border-color:var(--danger)}
-button.danger.armed{background:var(--danger);color:#fff;border-color:var(--danger)}
+button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+button.armed,button.danger{color:var(--danger);border-color:var(--danger)}
+button.armed{background:var(--danger);color:#fff}
 button:disabled{opacity:.5;cursor:default}
+.zone{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 10px;border:1px solid var(--danger);border-radius:6px;background:var(--zone);font-size:12px;color:var(--muted)}
+.zone span{flex:1 1 200px}
 .empty,.note{color:var(--muted);font-size:13px;padding:4px 0}
-#status{min-height:1.4em;font-size:13px;margin-top:6px}
+#status{font-size:13px;margin-top:6px}
+#status:empty{display:none}
+#status.ok{color:var(--fg)}
 #status.err{color:var(--danger)}
-#newshare:empty{display:none}
-#newshare{border:1px solid var(--accent);border-radius:8px;padding:8px 10px;margin-top:8px}
-#newshare .hint{color:var(--muted);font-size:12px;margin:0 0 6px}
-#newshare .line{display:flex;gap:6px;align-items:center}
-#newshare input{flex:1;min-width:0;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--bg);color:var(--fg)}
+#status.hint{color:var(--muted)}
 </style>
 </head>
 <body>
-<header><strong>Workspaces</strong><button id="refresh" type="button">Refresh</button></header>
+<header><strong>Workspaces</strong><button id="open-console" type="button" hidden>Open console</button><button id="refresh" type="button">Refresh</button></header>
 <div id="status" role="status"></div>
-<div id="newshare"></div>
 <h2>Sessions</h2><div id="sessions"></div>
-<h2>Home backups</h2><div id="backups"></div>
+<h2>Home backups</h2><p class="note" id="backups-help">A backup is a copy of all files in your home folder.</p><div id="backups"></div>
 <div id="restore-hint" class="note"></div>
-<section id="shares-section"><h2>Screen-share links</h2><div id="shares"></div></section>
 <h2>Workspaces you can use</h2><div id="workspaces"></div>
 <p class="note">Commands, files, Desktop and Browser run in the chat's native terminal connection. All administration stays in the termiplus console.</p>
 <script>
@@ -48,6 +50,8 @@ button:disabled{opacity:.5;cursor:default}
 // JSON-RPC postMessage. Data is rendered with textContent only, never as HTML.
 (function () {
   var nextId = 1, pending = {}, host = window.parent;
+  // Shown when an action needs a confirmation that the chat cannot give.
+  var CONSOLE_MSG = "The chat cannot ask you to confirm this, so please do it in the management console.";
   function send(msg) { host.postMessage(msg, "*"); }
   function request(method, params) {
     var id = nextId++;
@@ -63,7 +67,7 @@ button:disabled{opacity:.5;cursor:default}
     if (m.id != null && pending[m.id] && (("result" in m) || ("error" in m))) {
       var p = pending[m.id]; delete pending[m.id];
       // -32010: the host dropped the confirmation in _meta; the console still works.
-      if (m.error) p.reject(new Error(m.error.code === -32010 ? "This chat app did not pass the confirmation on. Use the management console for this action." : (m.error.message || "request failed")));
+      if (m.error) p.reject(new Error(m.error.code === -32010 ? CONSOLE_MSG : (m.error.message || "request failed")));
       else p.resolve(m.result);
       return;
     }
@@ -85,40 +89,37 @@ button:disabled{opacity:.5;cursor:default}
   }
 
   var statusEl = document.getElementById("status");
-  function status(text, err) { statusEl.textContent = text || ""; statusEl.className = err ? "err" : ""; resize(); }
-  function resize() { notify("ui/notifications/size-changed", { height: document.documentElement.scrollHeight }); }
+  // err: true marks a failure, "hint" a plain pointer (no error colour).
+  function status(text, err) { statusEl.textContent = text || ""; statusEl.className = err === "hint" ? "hint" : err ? "err" : text ? "ok" : ""; resize(); }
+  // The reported height includes the body's bottom padding so the panel ends
+  // cleanly above the host's input bar. It is also re-sent whenever the layout changes.
+  function resize() {
+    var b = document.body.getBoundingClientRect();
+    notify("ui/notifications/size-changed", { height: Math.ceil(Math.max(document.documentElement.scrollHeight, b.bottom + window.scrollY)) });
+  }
+  if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(document.body);
+  // One date format: "2026-12-02 21:47", local time. Today's times can be short ("21:40").
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function fmtDate(v) {
+    var d = new Date(v);
+    if (!v || isNaN(d)) return String(v || "");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function fmtStarted(v) {
+    var d = new Date(v), now = new Date();
+    if (!v || isNaN(d)) return "";
+    var same = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return same ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : fmtDate(v);
+  }
 
   function el(tag, text, cls) { var n = document.createElement(tag); if (text != null) n.textContent = String(text); if (cls) n.className = cls; return n; }
   function chip(text) { return el("span", text, "chip"); }
-  function safeURL(u) { try { var x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : null; } catch (_) { return null; } }
-  // showNewShare shows a just-created screen-share URL once, as text in a
-  // read-only field (never HTML), with a copy control. The server keeps only
-  // the token hash, so the URL cannot be shown again after it is dismissed.
-  function showNewShare(url) {
-    var box = document.getElementById("newshare"); box.textContent = "";
-    var href = safeURL(url); if (!href) { resize(); return; }
-    box.appendChild(el("p", "New screen-share link. It is shown only now; copy it before dismissing.", "hint"));
-    var line = el("div", null, "line");
-    var inp = el("input"); inp.type = "text"; inp.readOnly = true; inp.value = href; inp.id = "newshare-url";
-    inp.setAttribute("aria-label", "Screen-share link");
-    inp.onfocus = function () { inp.select(); };
-    line.appendChild(inp);
-    var copy = el("button", "Copy"); copy.type = "button";
-    copy.onclick = function () {
-      var ok = function () { copy.textContent = "Copied"; };
-      var fallback = function () {
-        inp.focus(); inp.select();
-        var done = false; try { done = document.execCommand("copy"); } catch (_) {}
-        if (done) ok(); else copy.textContent = "Select and copy";
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(href).then(ok, fallback); else fallback();
-    };
-    line.appendChild(copy);
-    var close = el("button", "Dismiss"); close.type = "button";
-    close.onclick = function () { box.textContent = ""; resize(); };
-    line.appendChild(close);
-    box.appendChild(line); resize();
+  function sizeText(n) {
+    if (n >= 1 << 30) return (n / (1 << 30)).toFixed(1) + " GiB";
+    if (n >= 1 << 20) return (n / (1 << 20)).toFixed(1) + " MiB";
+    return Math.max(1, Math.round(n / 1024)) + " KiB";
   }
+  function safeURL(u) { try { var x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : null; } catch (_) { return null; } }
   function linkButton(label, url) {
     var href = safeURL(url); if (!href) return null;
     var b = el("button", label); b.type = "button";
@@ -139,7 +140,15 @@ button:disabled{opacity:.5;cursor:default}
     var done = function () { clearTimeout(timer); };
     var p = Promise.race([request("tools/call", confirmed ? { name: name, arguments: args, _meta: { "io.termiplus/confirmed": true } } : { name: name, arguments: args }), limit]);
     p.then(done, done);
-    return p.then(parseResult);
+    if (!confirmed) return p.then(parseResult);
+    // Some hosts (Open WebUI 0.13.5) drop _meta and mask the server's -32010
+    // as a generic failure. Point at the console, which always works.
+    return p.then(parseResult, function (e) {
+      var msg = (e && e.message) || "request failed";
+      if (msg.indexOf("management console") >= 0 || msg.indexOf("No answer from the host") === 0) throw e;
+      // The host's own message ("MCP app request failed") means nothing to a user.
+      throw new Error(CONSOLE_MSG);
+    });
   }
   function isState(r) { return !!r && typeof r === "object" && (Array.isArray(r.sessions) || Array.isArray(r.workspaces)); }
   function action(label, run, destructive) {
@@ -152,17 +161,23 @@ button:disabled{opacity:.5;cursor:default}
         return;
       }
       clearTimeout(timer); b.disabled = true;
-      document.getElementById("newshare").textContent = "";
       // The action tools return the rebuilt panel state with a note, so one
       // round trip updates the panel. Only a reply without state (an older
       // server) falls back to a separate open_workspaces call.
       run().then(function (r) {
         var note = (r && (r.note || r.message)) || "Done.";
-        if (r && typeof r.url === "string") showNewShare(r.url);
+        setConsoleHint(false);
         if (isState(r)) { render(r); if (!(r.errors && Object.keys(r.errors).length)) status(note); return; }
         status(note); return refresh(true);
       })
-        .catch(function (e) { status(e.message, true); })
+        .catch(function (e) {
+          // "Use the management console" is a pointer, not a failure.
+          status(e.message, e.message.indexOf("management console") >= 0 ? "hint" : true);
+          // A confirmed action that failed can be finished in the console,
+          // where the person confirms. The confirmation is never sent any
+          // other way. The one Open console button in the header is emphasised.
+          if (destructive) setConsoleHint(true);
+        })
         .then(function () { b.disabled = false; armed = false; b.textContent = label; b.classList.remove("armed"); });
     };
     return b;
@@ -171,14 +186,31 @@ button:disabled{opacity:.5;cursor:default}
   // same first-click arming, styled red so it is never mistaken for Restart.
   function dangerAction(label, run) { var b = action(label, run, true); b.classList.add("danger"); return b; }
 
+  // wipeZone sets the factory reset apart from Restart in its own red-edged box.
+  function wipeZone(btn) {
+    var z = el("div", null, "zone");
+    z.appendChild(el("span", "Erases all files in the home folder. A backup is made first."));
+    z.appendChild(btn);
+    return z;
+  }
+
   function list(id, items, row, emptyText) {
     var box = document.getElementById(id); box.textContent = "";
     if (!items || !items.length) { box.appendChild(el("div", emptyText, "empty")); return; }
     items.forEach(function (it) { box.appendChild(row(it)); });
   }
 
+  var consoleURL = null;
+  var consoleBtn = document.getElementById("open-console");
+  consoleBtn.onclick = function () {
+    var href = safeURL(consoleURL); if (!href) return;
+    request("ui/open-link", { url: href }).catch(function (e) { status(e.message, true); });
+  };
+  function setConsoleHint(on) { consoleBtn.className = on ? "primary" : ""; }
   function render(state) {
     state = state || {};
+    if (state.console_url) consoleURL = state.console_url;
+    consoleBtn.hidden = !safeURL(consoleURL);
     var names = {};
     (state.workspaces || []).forEach(function (w) { if (w.label) names[w.name] = w.label; });
     function wsName(n) { return names[n] || n; }
@@ -188,17 +220,16 @@ button:disabled{opacity:.5;cursor:default}
       r.appendChild(chip(s.persistent ? "persistent home" : "temporary"));
       if (s.desktop) r.appendChild(chip("desktop"));
       if (!s.running) r.appendChild(chip("stopped"));
+      // Sessions of one workspace have the same name; the start time tells them apart.
+      if (s.running && s.started_at && fmtStarted(s.started_at)) r.appendChild(chip("started " + fmtStarted(s.started_at)));
       // Restart (reset_workspace) gives a persistent session a fresh container
       // with its home kept. On a temporary session the backend just removes it
       // (no replacement), so "Restart" would be a lie there — offer it only for
-      // persistent sessions, like Reset below.
+      // persistent sessions, like Wipe home below.
       if (s.persistent) r.appendChild(action("Restart", function () { return call("reset_workspace", { session_id: s.session_id }, true); }, true));
       // Factory reset wipes /home; only a persistent workspace has one. A
       // snapshot is always taken first (the server refuses the wipe otherwise).
-      if (s.persistent && state.home_remove !== false) r.appendChild(dangerAction("Reset (wipe home)", function () { return call("wipe_home", { session_id: s.session_id }, true); }));
-      if (s.desktop && state.sharing !== false) r.appendChild(action("Share screen (1 h)", function () {
-        return call("share_desktop", { action: "create", session_id: s.session_id, minutes: 60 }, true);
-      }, true));
+      if (s.persistent && state.home_remove !== false) r.appendChild(wipeZone(dangerAction("Wipe home", function () { return call("wipe_home", { session_id: s.session_id }, true); })));
       return r;
     }, "No sessions. Open the native terminal in this chat to start one.");
 
@@ -212,35 +243,26 @@ button:disabled{opacity:.5;cursor:default}
       var r = el("div", null, "row");
       if (x.head) {
         r.appendChild(el("strong", wsName(x.ws), "name"));
-        var keep = x.b.keep ? (x.b.snapshots || []).length + " of " + x.b.keep : null;
+        var keep = x.b.keep ? (x.b.snapshots || []).length + " of " + x.b.keep + " backups" : null;
         if (keep) r.appendChild(chip(keep));
         // At capacity the server refuses create (it never prunes over MCP);
         // removing an old backup happens in the termiplus console.
         if (x.b.keep > 0 && (x.b.snapshots || []).length >= x.b.keep) r.appendChild(chip("full: free space in the console"));
-        else r.appendChild(action("Back up now", function () { return call("manage_snapshots", { action: "create", workspace: x.ws }); }, false));
+        else { var bk = action("Back up now", function () { return call("manage_snapshots", { action: "create", workspace: x.ws }); }, false); bk.classList.add("primary"); r.appendChild(bk); }
         var cur = linkButton("Download home", x.b.current_home_download_url); if (cur) r.appendChild(cur);
       } else {
-        r.appendChild(el("span", x.snap.created ? new Date(x.snap.created).toLocaleString() : x.snap.id, "name"));
-        if (x.snap.size) r.appendChild(chip(Math.max(1, Math.round(x.snap.size / 1048576)) + " MiB"));
+        r.appendChild(el("span", x.snap.created ? fmtDate(x.snap.created) : "Backup", "name"));
+        if (x.snap.size) r.appendChild(chip(sizeText(x.snap.size)));
         var dl = linkButton("Download", x.snap.download_url); if (dl) r.appendChild(dl);
       }
       return r;
     }, "No persistent homes in use.");
 
-    // Restoring is deliberately not a chat tool: point to the console.
-    var hint = document.getElementById("restore-hint"); hint.textContent = "";
-    hint.appendChild(document.createTextNode("To restore or delete a backup, open the termiplus console. "));
-    var con = linkButton("Open console", state.console_url); if (con) hint.appendChild(con);
-
-    document.getElementById("shares-section").hidden = state.sharing === false;
-    list("shares", state.shares, function (sh) {
-      var r = el("div", null, "row");
-      r.appendChild(el("span", sh.workspace ? wsName(sh.workspace) : (sh.session_id || sh.share_id), "name"));
-      if (sh.for_user) r.appendChild(chip("only " + sh.for_user));
-      if (sh.expires) r.appendChild(chip("until " + new Date(sh.expires).toLocaleString()));
-      r.appendChild(action("Revoke", function () { return call("share_desktop", { action: "revoke", share_id: sh.share_id }); }, true));
-      return r;
-    }, "No active links.");
+    // Restoring is deliberately not a chat tool: point to the console (one
+    // Open console button, in the header).
+    document.getElementById("restore-hint").textContent = safeURL(consoleURL)
+      ? "To restore or delete a backup, use the console button at the top of this panel."
+      : "To restore or delete a backup, use the termiplus console.";
 
     list("workspaces", state.workspaces, function (w) {
       var r = el("div", null, "row");

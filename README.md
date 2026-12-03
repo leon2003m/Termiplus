@@ -5,29 +5,56 @@
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 > [!WARNING]
-> **Experimental. Do not use in production.** termiplus is a personal project and test environment. Most of the code was written with AI assistance and has not been independently security reviewed, so expect serious security bugs. It runs untrusted code and controls Docker on the host, so one such bug can expose the host, other users' files or your network. Run it only on a machine you can wipe, keep it off the public internet, and keep real users and real data away from it. Found a problem? See [SECURITY.md](SECURITY.md).
+> **Experimental. Do not use in production.** termiplus is a personal project and a test environment. Most of the code was written with AI assistance. No independent party has reviewed the security of the code. Expect serious security bugs. termiplus runs untrusted code and controls Docker on the host. One bug can expose the host, the files of other users or your network. Run termiplus only on a machine that you can wipe. Keep it off the public internet. Keep real users and real data away from it. Did you find a problem? See [SECURITY.md](SECURITY.md).
 
-Per-user Open Terminal containers for Open WebUI. Every user gets an isolated desktop workspace with browser, files and terminal, started on demand and stopped when idle. Users can pick a **persistent** desktop (home directory survives) or a **temporary desktop** per chat. A GPL-3.0 alternative to the Open WebUI "Terminals" orchestrator, see [how they compare](#compared-with-open-webui-terminals).
+termiplus gives each Open WebUI user a private Open Terminal container. Each user gets an isolated desktop workspace with a browser, files and a terminal. The gateway starts the workspace on demand. The gateway stops the workspace when it is idle. The user can choose a **persistent** desktop. The home directory of a persistent desktop stays when the workspace stops. The user can also choose a **temporary desktop** for each chat. termiplus is a GPL-3.0 alternative to the "Terminals" orchestrator of Open WebUI. See [how they compare](#compared-with-open-webui-terminals).
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Open WebUI | The chat web application of your users. It connects to the gateway as a terminal server |
+| Orchestrator | A service that starts, stops and routes terminal containers for many users |
+| Gateway | The termiplus service that Open WebUI connects to. It checks keys, sends each request to the container of the user, and starts and stops containers |
+| Socket proxy | The termiplus service (`sockproxy`) between the gateway and the Docker socket. It refuses every Docker call that it does not allow |
+| Workspace | The container of one user. It runs Open Terminal and the desktop |
+| Terminal | The Open Terminal server in a workspace. A "terminal connection" is the connection that Open WebUI makes to the gateway |
+| Persistent workspace | A workspace with a home volume. The files stay after the workspace stops or is recreated |
+| Sandbox | An ephemeral workspace. It has no volume. Its files are lost when the sandbox is deleted |
+| Policy | One entry of `deploy/policies.json`. It sets the runtime, the limits and the storage of a workspace. Each policy has its own URL prefix |
+| Home | The directory `/home/user` of a workspace. In a persistent workspace it is a Docker volume |
+| Desktop | The graphical desktop in a workspace (XFCE). Open WebUI shows it natively |
+| Connection key | The key that Open WebUI sends to the gateway. It is the gateway key |
+| Container key | The key of one workspace. The gateway derives it with HMAC from `KEY_SECRET` and the container name |
+| Runtime | The Docker runtime that runs a workspace: gVisor (`runsc`) or Sysbox (`sysbox-runc`). gVisor puts its own user-space kernel between the workspace and the host kernel. Sysbox uses the host kernel directly and isolates the workspace with user namespaces. Sysbox also lets a workspace run its own Docker |
+| Egress | Network traffic that leaves a workspace |
+| Overlay | An extra Compose file that you add to the base Compose files to turn on one feature |
+| Netpolicy | The admin network policy. It sets custom DNS entries and internal egress rules at runtime |
+| Admin API | The HTTP API on the gateway that is protected by `ADMIN_API_KEY`. It manages the network policy and the homes |
+| MCP server | The termiplus service `cmd/mcp`. It offers workspace lifecycle and storage tools and the management console |
+| Management console | The web page for humans that manages backups, lifecycle and access |
+| Snapshot | A stored backup copy of one home. To prune snapshots means to delete old ones |
+| Spec container | A shared workspace that answers the requests of Open WebUI that come without a user |
+| MQTT | A message protocol. A broker receives the messages that the gateway publishes |
+| MAC address, ARP | The hardware address of a network port, and the message that links an IP address to that address. To pin an address means to accept it only from one fixed bridge port. An unresolved port is a port whose MAC is not known yet |
+| Archive helper | A short-lived container that mounts one home volume. The gateway creates it but never starts it. Docker can read and write the files of a created container that does not run. The gateway uses this to read or write the home |
 
 ## Focus since Open WebUI 0.13
 
-Open WebUI's native workspace now provides Desktop, Browser, files, Git,
-terminals and app previews through Open Terminal 0.16. Termiplus focuses on
-isolating and routing each user's workspace, its lifecycle, persistent homes,
-backups and access management. **KasmVNC and our separate interactive desktop
-player and port-forwarding UI have been removed.**
+The native workspace of Open WebUI now gives Desktop, Browser, files, Git, terminals and app previews. It does this through Open Terminal 0.18. Termiplus focuses on these areas:
 
-Choose **Desktop** or **Temporary desktop** in Open WebUI; both include the same
-native desktop support. The human management console and expiring view-only
-screen shares remain. See [native integration](docs/native-integration.md) and
-[tool validation](docs/native-tool-validation.md).
+- isolation of the workspace of each user
+- routing of requests to that workspace
+- the lifecycle of the workspace
+- persistent homes
+- backups
+- access management
 
-Termiplus plugs into a normal terminal-server connection without an Open WebUI
-core fork. It supports **23 native model tools**, plus **8 optional Workspaces
-plugin methods** (seven backed by MCP, one console link). The gateway does
-annotate Desktop descriptions in `/openapi.json`, and the workspace image has
-desktop/input wrappers. See [supported tools and maintained adaptations](docs/tool-support.md)
-for the exact names, prerequisites and integration boundaries.
+**We removed KasmVNC, the earlier remote-desktop service of termiplus. We also removed our separate interactive desktop player and our port-forwarding UI.**
+
+In Open WebUI, choose **Desktop** or **Temporary desktop**. Both include the same native desktop support. The management console for humans remains. See [native integration](docs/native-integration.md) and [tool validation](docs/native-tool-validation.md).
+
+Termiplus works through a normal terminal-server connection. It does not need a fork of the Open WebUI core. It supports **23 native model tools**. These are the tools that Open WebUI offers to its models. It also supports **7 optional Workspaces plugin methods**. These are calls of the termiplus plugin for Open WebUI. Six of these methods use the MCP server. One method is a console link. The gateway annotates the Desktop descriptions in `/openapi.json`. The workspace image has desktop and input wrappers. See [supported tools and maintained adaptations](docs/tool-support.md). That page lists the exact names, the prerequisites and the integration boundaries.
 
 ```
                         Bearer key + X-User-Id (+ X-Session-Id)
@@ -42,45 +69,43 @@ Open WebUI backend ────────────────────�
 
 | Component | What it does |
 |---|---|
-| `cmd/gateway` | Checks Open WebUI's key, routes each request to that user's container (creating or starting it), proxies HTTP and the interactive terminal WebSocket, stops or deletes idle containers |
-| `cmd/sockproxy` | Deny-by-default filter in front of the Docker socket. Only lets the gateway create and manage terminal containers, nothing else |
-| `image/` | Base image: Debian, common dev tools, passwordless sudo, Open Terminal server |
-| `image/desktop/` | Complete default workspace: XFCE, Chromium, Dolphin, office tools, Python/notebooks and Docker inside Sysbox |
-| `cmd/mcp` | Workspace lifecycle/storage tools, human management console and view-only screen shares |
-| `deploy/` | Compose file, policies, Docker runtime config, firewall script |
+| `cmd/gateway` | Checks the key of Open WebUI. Sends each request to the container of that user and creates or starts the container. Proxies HTTP and the interactive terminal WebSocket. Stops or deletes idle containers |
+| `cmd/sockproxy` | A deny-by-default filter in front of the Docker socket. It lets the gateway create and manage terminal containers. It allows nothing else |
+| `image/` | The base image: Debian, common development tools, passwordless sudo and the Open Terminal server |
+| `image/desktop/` | The complete default workspace: XFCE, Chromium, Dolphin, office tools, Python and notebooks, and Docker inside Sysbox |
+| `cmd/mcp` | Workspace lifecycle tools and storage tools, the management console for humans |
+| `deploy/` | The Compose file, the policies, the Docker runtime configuration and the firewall script |
 
-Go standard library only, no third-party modules.
+termiplus uses only the Go standard library. It has no third-party modules.
 
 ## Compared with Open WebUI Terminals
 
-Open WebUI's own orchestrator, [Terminals](https://github.com/open-webui/terminals),
-also hands out per-user terminals since 0.4. This comparison is based on reading
-the source of Terminals 0.4.4 and Open Terminal 0.17.20 (2026-11-19), not on
-running them. Check upstream for changes since then.
+Open WebUI has its own orchestrator, [Terminals](https://github.com/open-webui/terminals). Since version 0.4, Terminals also gives each user a terminal. This comparison is based on the source code of Terminals 0.4.4 and Open Terminal 0.17.20 (2026-11-19). We did not run them. Check upstream for changes since that date.
 
-**What both do:** per-user terminals (Terminals also per chat or per model),
-CPU, memory and storage limits, idle stop and maximum lifetime, an image
-allowlist and admin-defined network settings. Both trust Open WebUI's shared key
-plus `X-User-Id`.
+**What both do:**
+
+- Both give each user a terminal. Terminals can also give a terminal for each chat or each model.
+- Both set CPU, memory and storage limits.
+- Both stop idle terminals and set a maximum lifetime.
+- Both use an image allowlist and network settings that the admin defines.
+- Both trust the shared key of Open WebUI plus `X-User-Id`.
 
 **Where they differ:**
 
 | | termiplus | Terminals 0.4.4 |
 |---|---|---|
-| License | GPL-3.0 | Open WebUI Enterprise License: free for personal, non-commercial use; organizations need a license |
+| License | GPL-3.0 | Open WebUI Enterprise License. It is free for personal, non-commercial use. Organizations need a license |
 | Docker access | Through `sockproxy`, a deny-by-default filter | Direct socket access (`aiodocker`) |
-| Runtime | gVisor or Sysbox; the socket proxy refuses other runtimes by default (`ALLOWED_RUNTIMES`) | Default Docker runtime |
-| Egress filtering | Enforced on the host (`deploy/firewall.sh`), outside the container | Optional, inside the container: its entrypoint sets iptables/dnsmasq rules (needs `NET_ADMIN`) when `OPEN_TERMINAL_ALLOWED_DOMAINS` is set |
-| Ports | Terminals stay on the internal `ot-sandbox` network | Without a network setting, container ports are published on the host (`PublishAllPorts`) |
-| Homes | Backup, restore and delete through the admin API | Persistent storage, no backup or restore |
-| Access | Keycloak/OIDC groups and per-workspace entitlements | Access to the terminal connection in Open WebUI |
-| Outside Open WebUI | MCP server, management console, view-only screen shares | None |
+| Runtime | gVisor or Sysbox. The socket proxy refuses other runtimes by default (`ALLOWED_RUNTIMES`) | The default Docker runtime |
+| Egress filtering | The host enforces it (`deploy/firewall.sh`), outside the container | Optional, inside the container. The entrypoint sets iptables/dnsmasq rules when `OPEN_TERMINAL_ALLOWED_DOMAINS` is set. The rules need `NET_ADMIN` |
+| Ports | Terminals stay on the internal `ot-sandbox` network | Without a network setting, Docker publishes the container ports on the host (`PublishAllPorts`) |
+| Homes | Backup, restore and delete through the admin API | Persistent storage. No backup and no restore |
+| Access | Keycloak/OIDC groups and entitlements for each workspace | Access to the terminal connection in Open WebUI |
+| Outside Open WebUI | MCP server, management console | None |
 | Kubernetes | No | Yes |
-| Setup | Compose files and `deploy/.env` | Configured in the Open WebUI admin UI |
+| Setup | Compose files and `deploy/.env` | The Open WebUI admin UI |
 
-Pick Terminals for the simplest setup inside Open WebUI or for Kubernetes.
-Termiplus aims at stronger isolation on a single Docker host and at use outside
-Open WebUI, but it is still experimental (see the warning above).
+Choose Terminals for the simplest setup inside Open WebUI or for Kubernetes. Termiplus aims at stronger isolation on a single Docker host. It also aims at use outside Open WebUI. But termiplus is still experimental (see the warning above).
 
 ## Layout
 
@@ -90,7 +115,7 @@ cmd/sockproxy/main.go       socket proxy entrypoint (env config)
 internal/gateway/           routing, lifecycle, idle reaper, WebSocket proxy, e2e tests
 internal/sockproxy/         request filter and body validation, escape-attempt tests
 cmd/mcp/main.go            MCP control plane entrypoint
-internal/mcp/              tools, identity, entitlements, console and screen shares
+internal/mcp/              tools, identity, entitlements and console
 internal/dockerapi/         minimal Docker API client used by the gateway
 internal/naming/            container/volume naming shared by gateway and proxy
 internal/config/            env and *_FILE secret helpers
@@ -110,27 +135,32 @@ internal/netpolicy/         admin network policy: validation, persistence, confi
 
 ## Release images
 
-The current stable release is **1.1.2** on `main`, a bugfix release targeting Open WebUI 0.13.3
-and Open Terminal 0.17.8. See [the changelog](CHANGELOG.md#112---2026-11-16)
-and [deployment guide](docs/deploy-alpha.md) for installation and upgrade notes.
-The project security warning above continues to apply.
+The current stable release is **1.2.0** on `main`. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9, adds the workspace panel in the chat and removes screen sharing. See [the changelog](CHANGELOG.md#120---2026-12-02) and the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
 
-For an installation using the published images, set these in `deploy/.env`:
+To use the published images, set these values in `deploy/.env`:
 
 ```dotenv
 TERMIPLUS_VERSION=1.1.2
 TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.1.2
 ```
 
-Pin images to the digest references attached to the release for reproducible
-rollouts. The complete desktop requires amd64 and Sysbox; service and base
-terminal images also support arm64. Use Compose with `--no-build` when deploying
-published images. The local builds below are an alternative for development.
+Follow these rules for published images:
+
+- Pin the images to the digest references that are attached to the release. This gives reproducible rollouts.
+- The complete desktop needs amd64 and Sysbox.
+- The service images and the base terminal images also support arm64.
+- Use Compose with `--no-build` to deploy published images.
+
+The local builds below are an alternative for development.
 
 ## Quick start (dedicated VM)
 
-Requirements: Linux VM, Docker 25+ and Sysbox for the bundled desktop policies.
-Use Open WebUI 0.13+ and Open Terminal 0.17.8. Go 1.24+ is needed for Go checks.
+Requirements:
+
+- A Linux VM
+- Docker 25+ and Sysbox for the bundled desktop policies
+- Open WebUI 0.13.5+ and Open Terminal 0.18.9
+- Go 1.24+ for the Go checks
 
 ```bash
 # 1. Runtime: install Sysbox for the bundled desktop policies, then
@@ -144,8 +174,8 @@ docker info | grep -i runtimes                       # must list sysbox-runc for
 #    terminals resolve with or without it.
 
 # 2. Build the base and complete workspace (pin your deployed image by digest)
-docker build -t ot-terminal:0.17.8 image/
-docker build --build-arg BASE=ot-terminal:0.17.8 -t ot-desktop:0.17.8 image/desktop
+docker build -t ot-terminal:0.18.9 image/
+docker build --build-arg BASE=ot-terminal:0.18.9 -t ot-desktop:0.18.9 image/desktop
 
 # 3. Secrets, each 64 hex chars. gateway and sockproxy run as uid/gid 65534 and
 #    read them through Compose's file secrets, which keep the host file mode:
@@ -160,7 +190,7 @@ done
 
 # 4. Settings for compose (deploy/.env is gitignored)
 cat > deploy/.env <<ENV
-TERMINAL_IMAGE=ot-desktop:0.17.8
+TERMINAL_IMAGE=ot-desktop:0.18.9
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV
 
@@ -188,63 +218,68 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now termiplus-portlock.service
 ```
 
-7. Open WebUI → Admin Settings → Integrations → Open Terminal → add a connection:
-   - URL `http://gateway:8080`, auth type **Bearer**, key = contents of `deploy/secrets/gateway_api_key`
-   - Optionally a second one, `http://gateway:8080/p/scratch`, named "Temporary desktop"
-   - Restrict who sees which with access grants
+7. In Open WebUI, go to Admin Settings → Integrations → Open Terminal. Add a connection:
+   - Set the URL to `http://gateway:8080`. Set the auth type to **Bearer**. Set the key to the contents of `deploy/secrets/gateway_api_key`.
+   - Optionally, add a second connection with the URL `http://gateway:8080/p/scratch`. Name it "Temporary desktop".
+   - Use access grants to restrict who sees which connection.
 
-With 5a, Open WebUI must run in the `owui` network. With 5b the gateway speaks plain HTTP on `GATEWAY_BIND`: put it on a private interface (VLAN, WireGuard) or behind a TLS reverse proxy, and allow only the Open WebUI host in the VM and Proxmox firewalls. Never expose the gateway key to browsers.
+With 5a, Open WebUI must run in the `owui` network. With 5b, the gateway speaks plain HTTP on `GATEWAY_BIND`. Put `GATEWAY_BIND` on a private interface (VLAN, WireGuard) or behind a TLS reverse proxy. Allow only the Open WebUI host in the VM firewalls and the Proxmox firewalls. Never show the gateway key to browsers.
 
 ### Container hardening
 
 | Service | User | Filesystem | Capabilities | Other |
 |---|---|---|---|---|
-| gateway | 65534 (nobody) | read-only, image is `scratch` with one static binary | all dropped | `no-new-privileges`, memory/CPU/PID limits, healthcheck |
-| sockproxy | 65534 plus the socket's group (`DOCKER_GID`), not root | read-only, `scratch` | all dropped | `no-new-privileges`, limits, internal network only |
-| terminals | 1000 with sudo inside the sandbox (gVisor: needs `--allow-suid`, root of the sandbox kernel only) | writable | Docker defaults | gVisor or Sysbox, default seccomp/AppArmor (overrides refused by the proxy), memory/CPU/PID limits, no ports, sandbox network behind `firewall.sh` |
+| gateway | 65534 (nobody) | Read-only. The image is `scratch` with one static binary | All dropped | `no-new-privileges`, memory/CPU/PID limits, healthcheck |
+| sockproxy | 65534 plus the group of the socket (`DOCKER_GID`). Not root | Read-only, `scratch` | All dropped | `no-new-privileges`, limits, internal network only |
+| terminals | 1000 with sudo inside the sandbox. In gVisor, sudo needs `--allow-suid` and is root only of the sandbox kernel | Writable | Docker defaults | gVisor or Sysbox, default seccomp/AppArmor (the proxy refuses overrides), memory/CPU/PID limits, no ports, sandbox network behind `firewall.sh` |
 
 ## How it works with Open WebUI
 
-Open WebUI's admin terminal connection already sends who the user is:
+The admin terminal connection of Open WebUI already sends the user id:
 
-- HTTP: `Authorization: Bearer <connection key>` and `X-User-Id`, plus `X-Session-Id` (the chat) when there is one
-- PTY/Desktop/events WebSocket: identity/context headers, then a first message `{"type":"auth","token":"<connection key>"}`; native chat-scoping fields are checked consistently
-- Native Browser capability WebSocket: connection bearer and identity/context headers; application frames pass through without an injected Desktop auth message
+- HTTP: `Authorization: Bearer <connection key>` and `X-User-Id`. When a chat exists, Open WebUI also sends `X-Session-Id` (the chat).
+- PTY/Desktop/events WebSocket: Open WebUI sends identity and context headers. Then it sends a first message `{"type":"auth","token":"<connection key>"}`. The gateway checks that the chat fields in the headers and in the first message match.
+- Native Browser capability WebSocket: Open WebUI sends the connection bearer and the identity and context headers. Application frames pass through. The gateway does not inject a Desktop auth message.
 
-The gateway verifies the connection key, then calls the user's container with that container's own key (HMAC of `KEY_SECRET` and the container name). For first-frame-authenticated WebSockets it reads the auth message, checks it, and resends it upstream with the container key. Browser capability relays use the matching upstream header-authentication protocol. No container is started before authentication succeeds.
+The gateway verifies the connection key. Then it calls the container of the user with the own key of that container (HMAC of `KEY_SECRET` and the container name). For WebSockets that authenticate in the first frame, the gateway reads the auth message and checks it. Then it sends the message again upstream with the container key. Browser capability relays use the matching upstream header-authentication protocol. The gateway starts no container before authentication succeeds.
 
-Open WebUI also sends a few requests without a user (connection check, OpenAPI spec, system prompt). Those go to a "spec" container shared only by policies with the same runtime, image, egress and Desktop/Browser flags, and only `GET /openapi.json`, `/api/config` and `/system` are allowed. `/health` is answered by the gateway. `/api/v1/*` returns 404, so Open WebUI treats the gateway as a normal terminal, not as an orchestrator. Desktop descriptions in the returned OpenAPI schema are annotated as documented in the [integration contract](docs/tool-support.md).
+Open WebUI also sends a few requests without a user: a connection check, the OpenAPI spec and the system prompt. The gateway sends these requests to a spec container. Only policies with the same runtime, image, egress and Desktop/Browser flags share a spec container. The gateway allows only `GET /openapi.json`, `/api/config` and `/system` there. `GET /openapi.json` always comes from the spec container, also when the request names a user. A user therefore cannot change the tool schema that Open WebUI shows to other users. The gateway itself answers `/health`. `/api/v1/*` returns 404. So Open WebUI treats the gateway as a normal terminal and not as an orchestrator. The gateway annotates the Desktop descriptions in the returned OpenAPI schema. The [integration contract](docs/tool-support.md) describes this.
 
 ## Native Desktop and Browser
 
-Use Open WebUI **0.13+** and the bundled Open Terminal **0.17.8** image. Native
-terminal connections provide Desktop, Browser, files, Git, events and local app
-previews. Termiplus supplies isolation, user/chat routing, homes and lifecycle.
-Both shipped policies include desktop and browser support. Select the workspace's connection in the chat; human and assistant then use
-the same native display and tools. MCP provisioning does not switch connections.
+Use Open WebUI **0.13.5+** and the bundled Open Terminal **0.18.9** image. Native machine connections give Desktop, Browser, files, Git, events and local app previews. Before Open WebUI 0.13.5, these were called terminal servers. Termiplus gives isolation, routing by user and chat, homes and lifecycle.
 
-The human console retains backups, lifecycle, access and expiring image-only
-screen shares. AI tools cannot administer network policy/users/groups or delete,
-restore or prune snapshots. The legacy Kasm player and separate port-forwarding
-service are removed. See [native integration](docs/native-integration.md),
-[deployment](docs/deploy-alpha.md) and [MCP](docs/mcp.md).
+Open WebUI 0.13.5 renamed "Terminals" to "Machines" (admin API `/api/v1/configs/machines`, proxy `/api/v1/machines/<id>/`). The gateway URL and key are unchanged.
+
+These are the Open Terminal 0.18 settings in the image:
+
+- Coding agents are off (`OPEN_TERMINAL_ENABLE_AGENTS=false`). Open WebUI asks for them on every model list. That would start agent CLIs as the user. To allow some, set `OPEN_TERMINAL_ENABLE_AGENTS=true` in the container environment. Optionally, also set `OPEN_TERMINAL_AGENTS=claude-code,codex`.
+- Each container has at most 16 terminal sessions (`OPEN_TERMINAL_MAX_SESSIONS=16`). Open Terminal 0.18 has no limit by default.
+- Shells survive a client disconnect. The idle timeout of the gateway still stops an idle container. That ends its shells and background jobs.
+- A folder workspace sends the session id `folder:<id>:<user>`. Under an ephemeral policy it gets its own sandbox. It does not get the sandbox of a chat in that folder.
+
+Both shipped policies include desktop and browser support. In the chat, select the connection of the workspace. Then the human and the assistant use the same native display and tools. MCP provisioning does not switch connections.
+
+The management console for humans keeps backups, lifecycle and access. AI tools cannot administer the network policy, the users or the groups. AI tools cannot delete, restore or prune snapshots (delete old ones to make room). We removed the legacy Kasm player and the separate port-forwarding service. Screen sharing is also removed. See [native integration](docs/native-integration.md), [deployment](docs/deploy-alpha.md) and [MCP](docs/mcp.md).
 
 ## Policies and storage profiles
 
-`deploy/policies.json` defines environments. Each policy has its own URL prefix and becomes one connection in Open WebUI:
+`deploy/policies.json` defines the environments. Each policy has its own URL prefix. Each policy becomes one connection in Open WebUI:
 
 | URL | Policy | User gets |
 |---|---|---|
 | `http://gateway:8080` | `default` | **Desktop**, persistent home, Sysbox |
-| `http://gateway:8080/p/scratch` | `scratch` | **Temporary desktop**, a fresh workspace per chat, Sysbox |
+| `http://gateway:8080/p/scratch` | `scratch` | **Temporary desktop**, a fresh workspace for each chat, Sysbox |
 
-Both include XFCE, Dolphin, Chromium, Kate, the Termiplus theme and wallpaper,
-and Chromium for native Browser automation. Docker, Compose and Buildx are
-preinstalled; Sysbox runs a private Docker daemon inside each workspace.
-Scientific Python, Jupyter, LibreOffice, PDF/media converters and standard CLI
-utilities are included too; see the [image comparison](docs/open-terminal-image-review.md).
-The base `image/` is a build dependency; deploy the complete `image/desktop` image.
-There are no separate terminal-only choices in the shipped configuration.
+Both policies include these items:
+
+- XFCE, Dolphin, Chromium and Kate
+- the Termiplus theme and wallpaper
+- Chromium for native Browser automation
+- Docker, Compose and Buildx. Sysbox runs a private Docker daemon inside each workspace.
+- Scientific Python, Jupyter, LibreOffice, PDF/media converters and standard CLI utilities. See the [image comparison](docs/open-terminal-image-review.md).
+
+The base `image/` is a build dependency. Deploy the complete `image/desktop` image. The shipped configuration has no separate terminal-only choices.
 
 ```json
 {
@@ -257,49 +292,89 @@ There are no separate terminal-only choices in the shipped configuration.
 
 | Field | Meaning |
 |---|---|
-| `runtime`, `memory_mb`, `cpus`, `pids` | Required. Must stay within the proxy's caps |
-| `label`, `description` | Optional. Name and short help text shown in the console and by `list_workspaces` (at most 60 and 300 bytes, one line). Changing them does not recreate containers |
-| `desktop` | Enables native Desktop and Browser; true in both shipped policies |
+| `runtime`, `memory_mb`, `cpus`, `pids` | Required. The values must stay within the caps of the proxy |
+| `label`, `description` | Optional. The name and the short help text. The console and `list_workspaces` show them. Each is at most 60 and 300 bytes, on one line. A change does not recreate containers |
+| `desktop` | Turns on native Desktop and Browser. It is true in both shipped policies |
 | `storage` | `persistent` (default) or `ephemeral` |
-| `home` | Persistent only. Policies with the same `home` share the user's volume |
-| `idle_timeout` | Overrides `IDLE_TIMEOUT` for this policy, minimum `1m` |
-| `max_per_user` | Ephemeral only. Concurrent sandboxes per user, default 3 |
-| `locale` | Optional. `LANG` in the workspace, e.g. `de_DE.UTF-8` (default `C.UTF-8`) |
-| `keyboard` | Desktop only. XKB layout of the desktop, e.g. `de` |
-| `record` | Desktop only. `true` records the desktop at 2 fps into `~/recordings`, kept for 2 days, so the user can review what a model did |
-| `image` | Optional. Runs this policy on another image than `TERMINAL_IMAGE`, e.g. a Python or Node image. The socket proxy must list it in `EXTRA_IMAGES` |
-| `egress` | `internet` (default) or `offline`: no internet, no LAN, no DNS. Needs the offline overlay, see *Offline workspaces* |
+| `home` | Persistent only. Policies with the same `home` share the volume of the user |
+| `idle_timeout` | Replaces `IDLE_TIMEOUT` for this policy. The minimum is `1m` |
+| `max_per_user` | Ephemeral only. The number of concurrent sandboxes for each user. The default is 3 |
+| `locale` | Optional. Sets `LANG` in the workspace, for example `de_DE.UTF-8`. The default is `C.UTF-8` |
+| `keyboard` | Desktop only. Sets the XKB layout of the desktop, for example `de` |
+| `record` | Desktop only. `true` records the desktop at 2 fps into `~/recordings`. The recordings stay for 2 days. The user can review what a model did |
+| `image` | Optional. Runs this policy on another image than `TERMINAL_IMAGE`, for example a Python or Node image. The socket proxy must list the image in `EXTRA_IMAGES` |
+| `egress` | `internet` (default) or `offline`. Offline means no internet, no LAN and no DNS. It needs the offline overlay. See *Offline workspaces* |
 
-**Persistent.** One container per user and policy (`ot-u-<user>-<policy>`) with a volume (`ot-home-<user>-<home>`) at `/home/user`. Idle containers are stopped, not deleted, and start again on the next request. Changing the image reference, a policy or `KEY_SECRET` recreates the container on its next use; the volume stays. A new image under the same tag (after a pull or rebuild) is picked up when a stopped workspace starts again: it is recreated on the new image with the same volume. A running workspace is never recreated for that. Anything installed outside `/home/user` is lost on recreation.
+**Persistent.** A persistent policy uses one container for each user and policy (`ot-u-<user>-<policy>`). The container has a volume (`ot-home-<user>-<home>`) at `/home/user`.
 
-**Ephemeral.** One container per user, chat and policy (`ot-e-<user>-<chat>-<policy>`), no volume. Files live in the container and disappear with it. Docker deletes it as soon as it stops (`AutoRemove`, forced by the proxy). The same chat keeps its sandbox until it goes idle, then gets a fresh one. At `max_per_user`, the user's least recently used sandbox without an open terminal is deleted; if all are in use, the request gets 429. Requests without a chat id share one `nochat` sandbox per user. Open WebUI's file browser sends the chat id only once the chat is saved (after the first message): in a new chat it shows the `nochat` sandbox, while the model's first tool call already gets the chat's own sandbox.
+- The gateway stops idle containers. It does not delete them. They start again on the next request.
+- A change to the image reference, a policy or `KEY_SECRET` recreates the container on its next use. The volume stays.
+- A new image under the same tag (after a pull or a rebuild) is used when a stopped workspace starts again. The gateway recreates the workspace on the new image with the same volume.
+- The gateway never recreates a running workspace for this reason.
+- Anything that you install outside `/home/user` is lost on recreation.
+
+**Ephemeral.** An ephemeral policy uses one container for each user, chat and policy (`ot-e-<user>-<chat>-<policy>`). It has no volume.
+
+- The files live in the container. They disappear with the container.
+- Docker deletes the container as soon as it stops (`AutoRemove`, forced by the proxy).
+- The same chat keeps its sandbox until the sandbox goes idle. Then the chat gets a fresh sandbox.
+- At `max_per_user`, the gateway deletes the least recently used sandbox of the user that has no open terminal. If all sandboxes are in use, the request fails with HTTP 429 (too many requests).
+- Requests without a chat id share one `nochat` sandbox for each user.
+- The file browser of Open WebUI sends the chat id only after the chat is saved (after the first message). In a new chat, the file browser shows the `nochat` sandbox. The first tool call of the model already gets the own sandbox of the chat.
 
 ### More than one image
 
-Each policy may name its own `image`, for example a data-science image next to the default terminal:
+Each policy can name its own `image`. For example, use a data-science image next to the default terminal:
 
 ```json
 "python": { "runtime": "runsc", "memory_mb": 4096, "cpus": 2, "pids": 512,
             "home": "default", "image": "ghcr.io/you/termiplus-python:1.0" }
 ```
 
-List every such image in the socket proxy's `EXTRA_IMAGES` (comma-separated, exact references, ideally pinned by digest); the proxy refuses any other. Build them `FROM` the termiplus terminal image (`image/Dockerfile`) so Open Terminal, the start script and the user stay the same. Policies with the same `home` share the user's files across images. Changing a policy's image recreates its containers on their next use; the home stays. Policies without `image` keep using `TERMINAL_IMAGE` and are not recreated by this feature.
+Follow these rules:
+
+- List every such image in `EXTRA_IMAGES` of the socket proxy. Use a comma-separated list with exact references. Pin the images by digest if possible. The proxy refuses any other image.
+- Build the images `FROM` the termiplus terminal image (`image/Dockerfile`). Then Open Terminal, the start script and the user stay the same.
+- Policies with the same `home` share the files of the user across images.
+- A change to the image of a policy recreates its containers on their next use. The home stays.
+- Policies without `image` keep using `TERMINAL_IMAGE`. This feature does not recreate them.
 
 ### Offline workspaces
 
-A policy with `"egress": "offline"` runs its terminals on a second network, `ot-offline`, that has no route out at all: no internet, no LAN, no DNS, no host services. Only the gateway can reach them, so Open WebUI, the file browser and the console keep working. Useful for untrusted code or data that must not leave the machine. Docker's embedded resolver (127.0.0.11) does not forward outside names on an internal network: a lookup there returns SERVFAIL, so DNS cannot be used as a side channel either.
+A policy with `"egress": "offline"` runs its terminals on a second network, `ot-offline`. That network has no route out. It has no internet, no LAN, no DNS and no host services. Only the gateway can reach the terminals. So Open WebUI, the file browser and the console keep working. Use it for untrusted code or for data that must not leave the machine.
+
+Docker's embedded resolver (127.0.0.11) does not forward outside names on an internal network. A lookup there fails with SERVFAIL (a DNS server error). So an attacker cannot send data out through DNS lookups.
 
 ```json
 "offline": { "runtime": "runsc", "memory_mb": 2048, "cpus": 2, "pids": 512, "egress": "offline" }
 ```
 
-Add `deploy/docker-compose.offline.yml` (after `docker-compose.separate-vm.yml` if you use it) and re-run `deploy/firewall.sh`. The network is a Docker internal network with `enable_icc:false`; `firewall.sh` drops everything on its bridge except gateway → terminal, with the gateway's address pinned to its MAC and its bridge port. Root inside a sandbox can forge its IP or MAC but cannot move its container to another bridge. Without the overlay, a policy with `"egress": "offline"` stops the gateway from starting; it never falls back to the internet. Switching a policy between `internet` and `offline` recreates its containers on their next use (the home stays), and a container found on the wrong network, or on any extra one, is recreated instead of reused; a running one that gains an extra network (`docker network connect` on the host) is removed within a minute. Installing packages in an offline workspace does not work; build them into an image (`image`) instead.
+To turn it on, follow these steps:
+
+1. Add `deploy/docker-compose.offline.yml`. If you use `docker-compose.separate-vm.yml`, add it after that file.
+2. Run `deploy/firewall.sh` again.
+
+How the isolation works:
+
+- The network is a Docker internal network with `enable_icc:false`.
+- `firewall.sh` drops everything on its bridge except gateway → terminal. The address of the gateway is pinned to its MAC and its bridge port.
+- Root inside a sandbox can forge its IP or MAC. But root cannot move its container to another bridge.
+- Without the overlay, a policy with `"egress": "offline"` makes the gateway refuse to start. The gateway never falls back to the internet.
+
+What happens when something changes:
+
+- If you switch a policy between `internet` and `offline`, the gateway recreates its containers on their next use. The home stays.
+- A container is on the wrong network when it has a network that its policy does not allow. The gateway deletes such a container and creates it again on its next use. The home stays.
+- If a running container gains an extra network (`docker network connect` on the host), the gateway removes it within a minute.
+- Installing packages in an offline workspace does not work. Build the packages into an image (`image`) instead.
 
 ### Disk quota for home volumes
 
-Set `HOME_VOLUME_SIZE` on the socket proxy (for example `20G`; units `M`, `G`, `T`, at least `64M`) and every **new** home volume gets that hard limit. A full home then fails with "No space left on device" inside the workspace instead of filling the host. Verified under gVisor, Sysbox and runc. The proxy adds the limit itself, so the gateway cannot ask for a different size or other driver options.
+Set `HOME_VOLUME_SIZE` on the socket proxy. For example, set `20G`. The units are `M`, `G` and `T`. The minimum is `64M`. Every **new** home volume then gets that hard limit. When a home is full, the workspace shows "No space left on device". The full home does not fill the host. We verified this under gVisor, Sysbox and runc. The proxy adds the limit itself. So the gateway cannot ask for a different size or other driver options.
 
-Docker enforces it with XFS project quotas, so `/var/lib/docker/volumes` must be on XFS mounted with `prjquota`. Docker checks this when it starts. Without it, Docker refuses to create the volume and the workspace does not start ("quota size requested but no quota support"); the limit is never skipped silently. If the host is not on XFS, a loopback file works on any filesystem (sparse, so it only uses what is written):
+Docker enforces the limit with XFS project quotas. So `/var/lib/docker/volumes` must be on XFS that is mounted with `prjquota`. Docker checks this when it starts. Without it, Docker refuses to create the volume and the workspace does not start ("quota size requested but no quota support"). The limit is never skipped silently.
+
+If the host is not on XFS, a loopback file works on any filesystem. The file is sparse, so it uses only what is written:
 
 ```bash
 sudo systemctl stop docker.socket docker
@@ -315,74 +390,97 @@ sudo cp -a /var/lib/docker/volumes.old/. /var/lib/docker/volumes/
 sudo systemctl start docker
 ```
 
-This moves **all** Docker volumes on the host, not only termiplus ones. Remove `volumes.old` once everything works.
+This moves **all** Docker volumes on the host, not only termiplus volumes. Remove `volumes.old` when everything works.
 
 Limits:
 
-- Existing volumes keep no limit: Docker sets the quota only when it creates a volume. To limit an existing home, copy its contents into a new volume (remove the workspace container first, then the old volume).
-- Ephemeral sandboxes and the container layer of persistent workspaces (everything outside `/home/user`) are not covered.
+- Existing volumes keep no limit. Docker sets the quota only when it creates a volume. To limit an existing home, copy its contents into a new volume. First remove the workspace container. Then remove the old volume.
+- The limit does not cover ephemeral sandboxes. It does not cover the container layer of persistent workspaces (everything outside `/home/user`).
 - `df` inside the workspace shows the whole filesystem, not the quota.
 
 ### Disk quota for everything else (container layer)
 
-`CONTAINER_ROOTFS_SIZE` (same format, e.g. `10G`) caps each terminal's writable container layer: everything outside `/home/user`, and all of an ephemeral sandbox. The proxy forces it as `HostConfig.StorageOpt` on every container it creates. Docker supports this with the `overlay2` storage driver when its data root (`/var/lib/docker`) is on XFS mounted with `pquota`; otherwise it refuses to create the container, so again nothing runs without the limit. The loopback-XFS recipe above works for the whole data root too (mount it at `/var/lib/docker` instead of `/var/lib/docker/volumes`, with `pquota`), but it moves all images and containers, and Docker installations that use the containerd image store may not support the option at all.
+`CONTAINER_ROOTFS_SIZE` has the same format, for example `10G`. It caps the writable container layer of each terminal. This layer holds everything outside `/home/user`, and all of an ephemeral sandbox. The proxy forces the value as `HostConfig.StorageOpt` on every container that it creates.
 
-Verified in a VM with Docker 26 and `overlay2` on XFS: writes stop at the limit with "No space left on device" under gVisor (its root overlay is file-backed, `overlay2=root:self`), Sysbox and in ephemeral sandboxes. Changing the setting applies to containers created afterwards.
+- Docker supports this with the `overlay2` storage driver. The data root of Docker (`/var/lib/docker`) must be on XFS that is mounted with `pquota`.
+- Otherwise Docker refuses to create the container. So nothing runs without the limit.
+- The loopback-XFS recipe above also works for the whole data root. Mount it at `/var/lib/docker` instead of `/var/lib/docker/volumes`, with `pquota`.
+- This moves all images and containers.
+- Docker installations that use the containerd image store may not support the option at all.
+
+We verified this in a VM with Docker 26 and `overlay2` on XFS. Writes stop at the limit with "No space left on device". This holds under gVisor (its root overlay is file-backed, `overlay2=root:self`), under Sysbox and in ephemeral sandboxes. A change of the setting applies to containers that Docker creates afterwards.
 
 ## What the socket proxy allows
 
-Everything not listed is 403.
+The proxy answers 403 to everything that this table does not list.
 
 | Call | Restriction |
 |---|---|
-| `GET /_ping`, `/version` | none |
-| `GET /containers/json` | label filter forced to termiplus containers |
-| `POST /containers/create` | Name must be `ot-u-...` or `ot-e-...`. Body decoded strictly (unknown fields rejected) and rebuilt from checked values. Only the configured image, a runtime from the allowlist (runc refused), the sandbox network, capped memory/CPU/PIDs. Persistent: exactly one volume at `/home/user` belonging to the same user. Ephemeral: no mounts, `AutoRemove` forced. Env only `OPEN_TERMINAL_*`. `Privileged:false` forced. No ports, binds, capabilities, devices, security options, namespaces |
-| `POST /volumes/create` | Name `ot-home-...`, local driver, no driver options from the caller (blocks `o=bind,device=/`). With `HOME_VOLUME_SIZE` the proxy adds exactly `size=<that value>` |
-| `GET /volumes/<name>` | termiplus volumes only |
-| `DELETE /volumes/<name>` | Only with `ALLOW_HOME_REMOVE=1` (off by default), `ot-home-...` only, never forced: Docker refuses a volume any container still uses |
-| `GET /images/<image>/json` | exactly `TERMINAL_IMAGE` or an `EXTRA_IMAGES` entry, no query. The proxy answers with the image ID only; labels, environment and history are not passed on |
-| `GET .../json`, `POST .../start`, `POST .../stop`, `DELETE` | Target resolved by the daemon first, must carry the termiplus label and name, then addressed by full ID. `DELETE` without `v` |
-| `GET`/`PUT .../archive?path=/home/user` | Only on archive helpers (`ot-a-...`): containers that mount exactly one home of the same user and that the proxy never starts. Exactly that path. Uploaded tars are rewritten entry by entry: only files, directories, symlinks and hard links with clean relative names, nothing below a symlink of the same archive, no device files, no extended attributes or setuid bits |
-| `GET /termiplus/stats` | The proxy's own allowed/denied/failed counters (for the gateway's metrics) |
+| `GET /_ping`, `/version` | None |
+| `GET /containers/json` | The proxy forces a label filter for termiplus containers |
+| `POST /containers/create` | The name must be `ot-u-...` or `ot-e-...`. The proxy decodes the body strictly (it rejects unknown fields) and rebuilds it from checked values. It allows only the configured image, a runtime from the allowlist (runc is refused), the sandbox network, and capped memory/CPU/PIDs. Persistent: exactly one volume at `/home/user` that belongs to the same user. Ephemeral: no mounts, `AutoRemove` forced. Env only `OPEN_TERMINAL_*`. `Privileged:false` forced. No ports, binds, capabilities, devices, security options or namespaces |
+| `POST /volumes/create` | The name is `ot-home-...`. The driver is local. The caller gives no driver options (this blocks `o=bind,device=/`). With `HOME_VOLUME_SIZE`, the proxy adds exactly `size=<that value>` |
+| `GET /volumes/<name>` | Termiplus volumes only |
+| `DELETE /volumes/<name>` | Only with `ALLOW_HOME_REMOVE=1` (off by default). Only `ot-home-...`. Never forced: Docker refuses a volume that a container still uses |
+| `GET /images/<image>/json` | Exactly `TERMINAL_IMAGE` or an `EXTRA_IMAGES` entry, with no query. The proxy answers with the image ID only. It does not pass on labels, environment or history |
+| `GET .../json`, `POST .../start`, `POST .../stop`, `DELETE` | The daemon resolves the target first. The target must carry the termiplus label and name. Then the proxy addresses it by full ID. `DELETE` without `v` |
+| `GET`/`PUT .../archive?path=/home/user` | Only on archive helpers (`ot-a-...`). These are containers that mount exactly one home of the same user. The proxy never starts them. Exactly that path. The proxy rewrites uploaded tars entry by entry. It allows only files, directories, symlinks and hard links with clean relative names. It allows nothing below a symlink of the same archive. It allows no device files, no extended attributes and no setuid bits |
+| `GET /termiplus/stats` | The own counters of the proxy: allowed, denied and failed (for the metrics of the gateway) |
 
-Containers are created with the configured image(s) only; `CONTAINER_ROOTFS_SIZE` adds a forced `StorageOpt` size. Archive helpers are created like persistent terminals but must mount the home they are named after.
+The proxy creates containers with the configured images only. `CONTAINER_ROOTFS_SIZE` adds a forced `StorageOpt` size. The proxy creates archive helpers like persistent terminals. But they must mount the home that gives them their name.
 
-Also rejected: `exec`, `attach`, any other image call, image pulls, builds, connection upgrades, encoded paths, `..`, `//`, missing or duplicate `X-Proxy-Token`.
+The proxy also rejects:
+
+- `exec`, `attach` and any other image call
+- image pulls and builds
+- connection upgrades
+- encoded paths, `..` and `//`
+- a missing or duplicate `X-Proxy-Token`
 
 ## Network isolation
 
 `deploy/firewall.sh` adds iptables rules for the `ot-sandbox` bridge (172.30.0.0/24):
 
-- terminals reach the internet
-- terminals cannot reach each other, private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16) or the VM itself
-- the gateway (172.30.0.2) can reach every terminal
-- every container on `ot-sandbox` and `ot-offline` is bound to its Docker-assigned
-  bridge port, MAC and IPv4/ARP sender address before bridge learning; unknown
-  ports are denied, preventing one workspace from claiming another's address
-- no IPv6: v6 is dropped on FORWARD, INPUT and (via the v6 bridge-netfilter sysctl) container-to-container, so terminals have no IPv6 to each other, the host or beyond
+- Terminals can reach the internet.
+- Terminals cannot reach each other. They cannot reach private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16). They cannot reach the VM itself.
+- The gateway (172.30.0.2) can reach every terminal.
+- Every container on `ot-sandbox` and `ot-offline` is bound to its bridge port, MAC and IPv4/ARP sender address. Docker assigns the bridge port. The binding exists before the bridge can learn addresses by itself. The firewall denies unknown ports. So one workspace cannot claim the address of another workspace.
+- There is no IPv6. The firewall drops v6 on FORWARD and INPUT. It also drops v6 between containers (through the v6 bridge-netfilter sysctl). So terminals have no IPv6 to each other, to the host or beyond.
 
-The source guards require the host script and both firewall/port watcher services;
-container image updates alone do not install them. See the
-[host source-identity update](docs/deploy-alpha.md#host-source-identity-update).
+The source guards need the host script and both firewall/port watcher services. Updates of the container image alone do not install them. See the [host source-identity update](docs/deploy-alpha.md#host-source-identity-update).
 
-Host-wide effect: the script loads `br_netfilter` and sets `net.bridge.bridge-nf-call-iptables=1`, so traffic on **every** Linux bridge of the host (VM bridges, LAN bridges) passes iptables `FORWARD` from then on, not only `ot-sandbox`. That is why termiplus expects a dedicated VM. On a shared host check your `FORWARD` policy and other bridges first.
+Host-wide effect: the script loads `br_netfilter` and sets `net.bridge.bridge-nf-call-iptables=1`. From then on, traffic on **every** Linux bridge of the host passes iptables `FORWARD`. This includes VM bridges and LAN bridges, not only `ot-sandbox`. This is why termiplus expects a dedicated VM. On a shared host, first check your `FORWARD` policy and your other bridges.
 
 ## Custom DNS and internal egress (admin network policy)
 
-An optional, opt-in feature lets an operator set, at runtime and without a redeploy:
+This feature is optional. It is opt-in. An operator can set these items at runtime, without a redeploy:
 
-- **custom DNS entries** (internal names, split-horizon) resolvable inside terminals, and
-- **per-destination internal egress**: allow a terminal to reach one internal service (e.g. a database at `10.0.0.5:5432`).
+- **custom DNS entries** (internal names, split-horizon) that terminals can resolve
+- **per-destination internal egress**: allow a terminal to reach one internal service (for example a database at `10.0.0.5:5432`)
 
-The egress model is unchanged for the internet and tightened for everything else: **public egress stays allowed by default; private/internal destinations are denied by default** and opened only by an explicit entry. A **fixed deny-list can never be opened** by any entry — loopback, link-local including the metadata address `169.254.169.254`, the CGNAT range, the sandbox subnet itself (other terminals, the gateway, the forwarder, the host bridge) and the offline subnet `172.30.1.0/24`.
+The egress model for the internet does not change. The model is tighter for everything else. **Public egress stays allowed by default. Private and internal destinations are denied by default.** Only an explicit entry opens them. **No entry can open anything on the fixed deny-list.** The deny-list holds these items:
 
-How it fits together:
+- loopback
+- link-local, including the metadata address `169.254.169.254`
+- the CGNAT range
+- the sandbox subnet itself (other terminals, the gateway, the forwarder, the host bridge)
+- the offline subnet `172.30.1.0/24`
 
-- An internal **DNS forwarder** (`dnsmasq`) forwards to *your* resolver (`DNS_UPSTREAM`, never a hardcoded public one) and serves the custom records. The gateway renders the records into the forwarder's watched `hostsdir`, which reloads automatically. Terminals are pinned to this forwarder via `HostConfig.Dns`; the socket proxy accepts no other resolver address. This is also what gives terminals a working resolver under gVisor. The forwarder runs with `--bogus-priv` and `--stop-dns-rebind`: reverse lookups of private ranges are answered `NXDOMAIN` and upstream answers in private ranges are dropped, so terminals cannot resolve private addresses or private PTRs. Internal names therefore do not resolve in terminals unless you set them as DNS entries (which are local data and always resolve), or opt a domain in with `DNS_REBIND_OK_DOMAINS` (only sensible if netpolicy also allows egress to those hosts). Names inside zones listed in `DNS_LOCAL_ZONES` are never forwarded upstream (everything not set as a DNS entry is `NXDOMAIN`), so they cannot be enumerated; names in other internal zones may still be distinguishable (for example a blocked answer versus `NXDOMAIN`, or SRV records), so list your internal zones there.
-- The gateway renders the egress allowances into `deploy/netpolicy/egress.rules`; `firewall.sh` turns each validated line into a `RETURN` rule placed **after** the fixed deny-list drops, so no entry can reach a never-allowed range. `termiplus-firewall.path` starts the repeatable `termiplus-firewall-reload.service` when the file changes; the boot service may already be active.
+How the parts work together:
 
-Enable it (adds the overlay to either base compose):
+- An internal **DNS forwarder** (`dnsmasq`) forwards to *your* resolver (`DNS_UPSTREAM`). It never uses a hardcoded public resolver. It also serves the custom records.
+  - The gateway renders the records into the watched `hostsdir` of the forwarder. The forwarder reloads it automatically.
+  - `HostConfig.Dns` pins the terminals to this forwarder. The socket proxy accepts no other resolver address.
+  - The forwarder also gives terminals a working resolver under gVisor.
+  - The forwarder runs with `--bogus-priv` and `--stop-dns-rebind`. It answers reverse lookups of private ranges with `NXDOMAIN`. It drops upstream answers in private ranges. So terminals cannot resolve private addresses or private PTRs.
+  - So internal names do not resolve in terminals. You have two ways to change this. Set the names as DNS entries (these are local data and always resolve). Or opt a domain in with `DNS_REBIND_OK_DOMAINS`. Do this only if netpolicy also allows egress to those hosts.
+  - The forwarder never sends names inside zones in `DNS_LOCAL_ZONES` upstream. Everything that is not a DNS entry gets `NXDOMAIN`. So nobody can enumerate these names.
+  - In other internal zones, a terminal can still tell which names exist. For example, a blocked answer differs from `NXDOMAIN`, or SRV records exist. So list your internal zones in `DNS_LOCAL_ZONES`.
+- The gateway renders the egress allowances into `deploy/netpolicy/egress.rules`.
+  - `firewall.sh` turns each validated line into a `RETURN` rule. The rule comes **after** the drops of the fixed deny-list. So no entry can reach a never-allowed range.
+  - `termiplus-firewall.path` starts the repeatable `termiplus-firewall-reload.service` when the file changes. The boot service can already be active.
+
+To turn it on, add the overlay to either base Compose file:
 
 ```sh
 # in deploy/
@@ -398,7 +496,7 @@ sudo systemctl enable --now termiplus-firewall.path
 sudo systemctl restart termiplus-firewall.path   # reload an existing installation's target
 ```
 
-The admin API lives on the gateway and is gated by `ADMIN_API_KEY` on the `X-Admin-Key` header (never the connection key; it must differ). It returns 404 unless the key and store are configured.
+The admin API lives on the gateway. The `X-Admin-Key` header carries `ADMIN_API_KEY` to protect it. Never use the connection key. The two keys must differ. The admin API returns 404 unless you configure the key and the store.
 
 ```sh
 # read the current policy
@@ -411,11 +509,11 @@ curl -X PUT -H "X-Admin-Key: $ADMIN_API_KEY" http://gateway:8080/admin/netpolicy
 }'
 ```
 
-`cidr` is a single host (`/32`) or a subnet; `port` `0` means every port; `proto` is `tcp` or `udp`. An entry overlapping the deny-list is refused with a 400 and nothing changes.
+`cidr` is a single host (`/32`) or a subnet. `port` `0` means every port. `proto` is `tcp` or `udp`. If an entry overlaps the deny-list, the gateway refuses it with a 400 and changes nothing.
 
 ### Back up, restore and delete homes (admin API)
 
-With the admin API on, an operator can copy a user's home out and back in, for backups or moving a user, and delete it:
+With the admin API on, an operator can copy the home of a user out and back in. Use this for backups or to move a user. The operator can also delete a home:
 
 ```sh
 # the home "default" of Open WebUI user <id> as a tar (entries start with user/)
@@ -428,50 +526,69 @@ curl -X PUT --data-binary @home.tar -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-
 curl -X DELETE -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" http://gateway:8080/admin/homes/default
 ```
 
-The gateway reads and writes the home through a short-lived archive helper container that mounts only that volume and is never started, so a process in the running workspace cannot interfere with the copy; a running workspace keeps running during a backup (files changed meanwhile may be caught half-written). A restore adds and overwrites files; files that are not in the archive stay. A tar that does not come from a backup is checked by the proxy (see the table above).
+The gateway reads and writes the home through a short-lived archive helper container. The helper mounts only that volume. The gateway only creates the helper and never starts it. Docker copies the files of the stopped helper. So a process in the running workspace cannot interfere with the copy. A running workspace keeps running during a backup. Files that change meanwhile can be caught half-written. A restore adds and overwrites files. Files that are not in the archive stay. The proxy checks a tar that does not come from a backup (see the table above).
 
 ## Metrics and MQTT
 
-The gateway counts what it runs and does, without user ids or names: running and stopped workspaces, running sandboxes, open sessions, users with something running, starts, failed requests, idle stops, deleted sandboxes, refusals at `MAX_RUNNING`, image-update recreations, and the socket proxy's allowed, denied and failed calls.
+The gateway counts what it runs and does. It records no user ids and no names. The counts are:
 
-- **Prometheus:** set `METRICS_LISTEN_ADDR` (e.g. `:9100`) and scrape `/metrics` on that port. It is a separate listener; publish it only to your monitoring network.
-- **MQTT:** add `deploy/docker-compose.mqtt.yml` with `MQTT_URL` (e.g. `mqtt://broker.local:1883`), optional `MQTT_USERNAME` and `deploy/secrets/mqtt_password`. The gateway publishes the numbers as JSON to `termiplus/state` (retained, every `MQTT_INTERVAL`, default 30s) and `online`/`offline` to `termiplus/status` (also its last will). Set `MQTT_DISCOVERY_PREFIX` to your hub's discovery prefix to also send MQTT discovery messages; the values then appear as sensors of a "termiplus" device. Off by default. `mqtts://` uses TLS; `MQTT_CA_FILE` adds your own CA. The overlay gives the gateway a network with a route out to reach the broker.
+- running and stopped workspaces
+- running sandboxes
+- open sessions
+- users with something running
+- starts
+- failed requests
+- idle stops
+- deleted sandboxes
+- refusals at `MAX_RUNNING`
+- recreations after an image update
+- the allowed, denied and failed calls of the socket proxy
+
+There are two ways to read the counts:
+
+- **Prometheus:** Set `METRICS_LISTEN_ADDR` (for example `:9100`). Scrape `/metrics` on that port. It is a separate listener. Publish it only to your monitoring network.
+- **MQTT:** Add `deploy/docker-compose.mqtt.yml` with `MQTT_URL` (for example `mqtt://broker.local:1883`). Optionally set `MQTT_USERNAME` and `deploy/secrets/mqtt_password`. MQTT is off by default.
+  - The gateway publishes the numbers as JSON to `termiplus/state`. The message is retained. The gateway sends it every `MQTT_INTERVAL` (default 30s).
+  - The gateway publishes `online` or `offline` to `termiplus/status`. This is also its last will: the broker publishes `offline` when the gateway disconnects without notice.
+  - To also send MQTT discovery messages, set `MQTT_DISCOVERY_PREFIX` to the discovery prefix of your hub. The values then appear as sensors of a "termiplus" device.
+  - `mqtts://` uses TLS. `MQTT_CA_FILE` adds your own CA.
+  - The overlay gives the gateway a network with a route out to reach the broker.
 
 ## Settings
 
 | Variable | Used by | Default |
 |---|---|---|
-| `TERMINAL_IMAGE` | both | required, must be identical in both |
+| `TERMINAL_IMAGE` | both | Required. It must be identical in both |
 | `SANDBOX_NETWORK` | both | `ot-sandbox` |
-| `PROXY_TOKEN` / `PROXY_TOKEN_FILE` | both | optional, recommended |
+| `PROXY_TOKEN` / `PROXY_TOKEN_FILE` | both | Optional. Recommended |
 | `ALLOWED_RUNTIMES` | sockproxy | `runsc,sysbox-runc` |
 | `MAX_MEMORY_MB`, `MAX_CPUS`, `MAX_PIDS` | sockproxy | `8192`, `4`, `2048` |
-| `EXTRA_IMAGES` | sockproxy | empty; further images policies may name with `image`, comma-separated |
-| `CONTAINER_ROOTFS_SIZE` | sockproxy | empty (no limit); cap on each terminal's container layer, e.g. `10G` |
-| `ALLOW_HOME_REMOVE` | sockproxy, gateway, mcp | empty (off); `1` lets the gateway delete home volumes. Needed for the factory reset (`wipe_home`) and for deleting the homes of departed users. Set it once in `deploy/.env`: compose passes it to all three. With it off, the factory reset is refused up front with a clear error (no workspace stopped, no snapshot taken) and the panel does not offer it |
-| `EXPORT_TIMEOUT` | gateway | `2h`; upper bound for one home export (download, snapshot, archive) |
-| `EXPORT_MAX_BYTES` | gateway | derived from `HOME_VOLUME_SIZE` (quota + 1/8 + 64M), else `0` (no cap); caps both raw tar bytes and cumulative logical member sizes, e.g. `25G`. Oversized members are refused at their header; sparse holes count at full size despite barely charging the home quota |
-| `EXPORT_CONCURRENCY` | gateway | `4`; home exports running at once across all users, further users wait within their deadline. Each user may have only one running or queued export; overlapping requests return 429 |
-| `METRICS_LISTEN_ADDR` | gateway | empty (off); Prometheus `/metrics` listener, e.g. `:9100` |
-| `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` / `_FILE`, `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX`, `MQTT_DISCOVERY_PREFIX`, `MQTT_INTERVAL`, `MQTT_CA_FILE` | gateway | MQTT off unless `MQTT_URL` is set; defaults `termiplus-gateway`, `termiplus`, empty (no discovery), `30s` |
-| `HOME_VOLUME_SIZE` | sockproxy | empty (no limit); quota for new home volumes, e.g. `20G` (needs XFS project quotas, see *Disk quota for home volumes*) |
+| `EXTRA_IMAGES` | sockproxy | Empty. Comma-separated list of further images that policies can name with `image` |
+| `CONTAINER_ROOTFS_SIZE` | sockproxy | Empty (no limit). A cap on the container layer of each terminal, for example `10G` |
+| `ALLOW_HOME_REMOVE` | sockproxy, gateway, mcp | Empty (off). `1` lets the gateway delete home volumes. The factory reset (`wipe_home`) needs it. Deleting the homes of departed users needs it too. Set it once in `deploy/.env`. Compose passes it to all three services. If it is off, the factory reset is refused up front with a clear error (no workspace stopped, no snapshot taken). The panel does not offer the reset |
+| `EXPORT_TIMEOUT` | gateway | `2h`. The upper bound for one home export (download, snapshot, archive) |
+| `EXPORT_MAX_BYTES` | gateway | Derived from `HOME_VOLUME_SIZE` (quota + 1/8 + 64M). Otherwise `0` (no cap). It caps the raw tar bytes and the cumulative logical member sizes, for example `25G`. The gateway refuses oversized members at their header. Sparse holes count at full size. They barely charge the home quota |
+| `EXPORT_CONCURRENCY` | gateway | `4`. The number of home exports that run at once across all users. Further users wait within their deadline. Each user can have only one running or queued export. Overlapping requests return 429 |
+| `METRICS_LISTEN_ADDR` | gateway | Empty (off). The Prometheus `/metrics` listener, for example `:9100` |
+| `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` / `_FILE`, `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX`, `MQTT_DISCOVERY_PREFIX`, `MQTT_INTERVAL`, `MQTT_CA_FILE` | gateway | MQTT is off unless `MQTT_URL` is set. The defaults are `termiplus-gateway`, `termiplus`, empty (no discovery) and `30s` |
+| `HOME_VOLUME_SIZE` | sockproxy | Empty (no limit). The quota for new home volumes, for example `20G`. It needs XFS project quotas. See *Disk quota for home volumes* |
 | `DOCKER_SOCKET` | sockproxy | `/var/run/docker.sock` |
-| `GATEWAY_API_KEY` / `_FILE` | gateway | required, min. 32 chars |
-| `KEY_SECRET` / `_FILE` | gateway | required, min. 32 chars |
-| `POLICIES_FILE` | gateway | one `default` gVisor policy |
+| `GATEWAY_API_KEY` / `_FILE` | gateway | Required, at least 32 characters |
+| `KEY_SECRET` / `_FILE` | gateway | Required, at least 32 characters |
+| `POLICIES_FILE` | gateway | One `default` gVisor policy |
 | `DOCKER_API` | gateway | `http://sockproxy:2375` |
 | `IDLE_TIMEOUT` | gateway | `30m` |
 | `MAX_RUNNING` | gateway | `50` running containers in total |
 | `START_TIMEOUT` | gateway | `90s` |
 | `TERMINAL_PORT` | gateway | `8000` |
-| `ALLOWED_DNS` | both | empty; the forwarder address terminals are pinned to (set by the netpolicy overlay) |
-| `OFFLINE_NETWORK` | both | empty; the internal-only network for `"egress": "offline"` policies (set by the offline overlay to `ot-offline`) |
-| `ADMIN_API_KEY` / `_FILE` | gateway | empty (admin API off); min. 32 chars, must differ from `GATEWAY_API_KEY` |
-| `NETPOLICY_FILE`, `NETPOLICY_DNSMASQ_FILE`, `NETPOLICY_EGRESS_FILE` | gateway | under `/data/netpolicy/` |
-| `DNS_UPSTREAM` | dns-forwarder | required with the overlay; your resolver(s), comma-separated, never public |
-| `DNS_REBIND_OK_DOMAINS` | dns-forwarder | empty; comma-separated domains (lowercase DNS names) whose upstream answers may be private addresses; malformed entries are ignored |
-| `DNS_LOCAL_ZONES` | dns-forwarder | empty; comma-separated zones (lowercase DNS names) that are never forwarded upstream: only DNS entries answer, everything else in the zone is `NXDOMAIN`; malformed entries are ignored |
-| `FORWARDER_IP` | overlay | `172.30.0.3`; static service address outside the dynamic `172.30.0.128/25` pool |
+| `ALLOWED_DNS` | both | Empty. The forwarder address that the terminals are pinned to (the netpolicy overlay sets it) |
+| `OFFLINE_NETWORK` | both | Empty. The internal-only network for policies with `"egress": "offline"` (the offline overlay sets it to `ot-offline`) |
+| `ADMIN_API_KEY` / `_FILE` | gateway | Empty (admin API off). At least 32 characters. It must differ from `GATEWAY_API_KEY` |
+| `NETPOLICY_FILE`, `NETPOLICY_DNSMASQ_FILE`, `NETPOLICY_EGRESS_FILE` | gateway | Under `/data/netpolicy/` |
+| `DNS_UPSTREAM` | dns-forwarder | Required with the overlay. Your resolvers, comma-separated. Never a public resolver |
+| `DNS_REBIND_OK_DOMAINS` | dns-forwarder | Empty. Comma-separated domains (lowercase DNS names). Upstream answers for these domains can be private addresses. The forwarder ignores malformed entries |
+| `DNS_LOCAL_ZONES` | dns-forwarder | Empty. Comma-separated zones (lowercase DNS names). The forwarder never sends them upstream. Only DNS entries answer. Everything else in the zone is `NXDOMAIN`. The forwarder ignores malformed entries |
+| `FORWARDER_IP` | overlay | `172.30.0.3`. A static service address outside the dynamic `172.30.0.128/25` pool |
 
 ## Testing
 
@@ -479,20 +596,28 @@ The gateway counts what it runs and does, without user ids or names: running and
 go test -race ./...
 ```
 
-Covers 30+ escape attempts against the proxy and an in-process chain (client → gateway → real sockproxy → fake dockerd → fake terminals): per-user routing, auth, WebSocket auth rewrite, capacity limit, idle stop and restart, config-change recreate, both storage profiles, per-user sandbox cap.
+The tests cover 30+ escape attempts against the proxy. They also cover an in-process chain (client → gateway → real sockproxy → fake dockerd → fake terminals). The chain tests:
 
-End-to-end against a real Docker daemon (builds images, starts the stack, applies the firewall, checks isolation, storage profiles, WebSocket, proxy refusals and that terminals run under the requested runtime):
+- routing for each user
+- auth and WebSocket auth rewrite
+- capacity limit
+- idle stop and restart
+- recreation after a config change
+- both storage profiles
+- the sandbox cap for each user
+
+The end-to-end test runs against a real Docker daemon. It builds images, starts the stack and applies the firewall. It checks isolation, storage profiles, WebSocket and proxy refusals. It also checks that terminals run under the requested runtime:
 
 ```bash
 test/integration/run.sh                     # gVisor
 RUNTIME=sysbox-runc test/integration/run.sh
 ```
 
-CI runs this under gVisor for every pull request to `main`.
+CI runs this test under gVisor for every pull request to `main`.
 
-For a quick manual test without gVisor or Sysbox, run the proxy with `ALLOWED_RUNTIMES=runc ALLOW_RUNC_INSECURE=1` and policies using `"runtime": "runc"`. Never do this in production: runc gives sudo inside the container real root on the host kernel.
+For a quick manual test without gVisor or Sysbox, run the proxy with `ALLOWED_RUNTIMES=runc ALLOW_RUNC_INSECURE=1`. Use policies with `"runtime": "runc"`. Never do this in production. With runc, sudo inside the container is real root on the host kernel.
 
-Smoke test from any container in the `owui` network:
+For a smoke test, run these commands from any container in the `owui` network:
 
 ```bash
 KEY=$(cat deploy/secrets/gateway_api_key)
@@ -504,75 +629,83 @@ curl -H "Authorization: Bearer $KEY" -H "X-User-Id: alice" -H "Content-Type: app
 
 ## Status
 
-The native integration was verified locally on 2026-11-05 with Open WebUI
-0.13.0, Open Terminal 0.16.0 and Sysbox. `make check`, the complete native image
-smoke test and two consecutive deterministic runs covering all 23 published
-native tools pass. See [validation scope and reproduction](docs/native-tool-validation.md)
-and [migration status](docs/native-integration.md). These checks do not establish
-that every model will complete arbitrary GUI tasks.
-The [DeepSeek code review](docs/reviews/2026-11-05-deepseek-native-review.md)
-records five addressed findings. A fresh DeepSeek session also built and ran
-an [independent native HTTP/PTY proof](test/native-independent/INDEPENDENT_PROOF.md):
-42 checks passed, with file-viewer rendering left unproved.
+We verified the native integration locally on 2026-11-05. We used Open WebUI 0.13.0, Open Terminal 0.16.0 and Sysbox. These checks pass:
+
+- `make check`
+- the complete native image smoke test
+- two consecutive deterministic runs that cover all 23 published native tools
+
+The move to Open WebUI 0.13.5 and Open Terminal 0.18.9 is not yet verified live (see the changelog).
+
+- `make check`
+- the complete native image smoke test
+- two consecutive deterministic runs that cover all 23 published native tools
+
+See [validation scope and reproduction](docs/native-tool-validation.md) and [migration status](docs/native-integration.md). These checks do not prove that every model completes arbitrary GUI tasks.
+
+The [code review by the AI model DeepSeek](docs/reviews/2026-11-05-deepseek-native-review.md) records five addressed findings. A fresh session of the same model also built and ran an [independent native HTTP/PTY proof](test/native-independent/INDEPENDENT_PROOF.md). 42 checks passed. The proof did not cover file-viewer rendering.
 
 ### Historical runtime baseline (October 2026)
 
-The following results describe the earlier terminal stack, before the native
-Desktop/Browser migration; they are not current image validation.
+The results below describe the earlier terminal stack. They come from before the native Desktop/Browser migration. They are not a current image validation.
 
-Verified 2026-10-09 on a single Linux host (kernel 6.12 LTS): Docker 29.2.1 with the containerd image store, gVisor `release-20260921.0`, Sysbox CE 0.7.1, Open Terminal 0.14.0, Open WebUI 0.11.4. Earlier runs against Docker 29 with runc covered the same functions without a sandbox runtime.
+We verified on 2026-10-09 on a single Linux host (kernel 6.12 LTS). The host used Docker 29.2.1 with the containerd image store, gVisor `release-20260921.0`, Sysbox CE 0.7.1, Open Terminal 0.14.0 and Open WebUI 0.11.4. Earlier runs against Docker 29 with runc covered the same functions without a sandbox runtime.
 
 ### Historical integration tests (`test/integration/run.sh`)
 
 | Runtime | Result |
 |---|---|
-| `sysbox-runc` | **all checks pass**: auth, user isolation, sudo inside, firewall (private ranges and host blocked, internet reachable), ephemeral sandboxes, terminal WebSocket, runtime and `Privileged:false` on every terminal, persistent home survives recreation, all proxy escape attempts refused |
-| `runsc` (gVisor) | **fails 2 of 16 functional checks**, so the later steps (runtime, persistence, proxy) do not run |
+| `sysbox-runc` | **All checks pass**: auth, user isolation, sudo inside, firewall (private ranges and host blocked, internet reachable), ephemeral sandboxes, terminal WebSocket, runtime and `Privileged:false` on every terminal, persistent home survives recreation, all proxy escape attempts refused |
+| `runsc` (gVisor) | **Fails 2 of 16 functional checks**. So the later steps (runtime, persistence, proxy) do not run |
 
-The two gVisor failures are runtime behaviour, not termiplus bugs, and are reproducible with a plain `docker run --runtime runsc` of the terminal image:
+The two gVisor failures are runtime behaviour. They are not termiplus bugs. You can reproduce them with a plain `docker run --runtime runsc` of the terminal image:
 
-1. **`sudo` does not work** unless runsc is started with `--allow-suid`; `deploy/daemon.json` now sets it (see Security in the changelog).
-2. **No DNS on the `ot-sandbox` network without the forwarder.** gVisor's network stack cannot reach Docker's embedded resolver `127.0.0.11` on user-defined networks ([google/gvisor#7469](https://github.com/google/gvisor/issues/7469)). Direct DNS to public resolvers and connections by IP work. runsc's `--reproduce-nat` needs the legacy iptables API and fails to start containers on an `nf_tables` host; `--reproduce-nftables` did not restore DNS. With the netpolicy overlay (internal DNS forwarder) DNS works under gVisor: the gateway passes the forwarder to the image, whose entrypoint writes it into `resolv.conf`.
+1. **`sudo` does not work** unless you start runsc with `--allow-suid`. `deploy/daemon.json` now sets it (see Security in the changelog).
+2. **There is no DNS on the `ot-sandbox` network without the forwarder.** The network stack of gVisor cannot reach the embedded resolver `127.0.0.11` of Docker on user-defined networks. See [google/gvisor#7469](https://github.com/google/gvisor/issues/7469).
+   - Direct DNS to public resolvers works. Connections by IP work.
+   - The `--reproduce-nat` option of runsc needs the legacy iptables API. It fails to start containers on an `nf_tables` host.
+   - `--reproduce-nftables` did not restore DNS.
+   - With the netpolicy overlay (internal DNS forwarder), DNS works under gVisor. The gateway passes the forwarder to the image. The entrypoint of the image writes it into `resolv.conf`.
 
-The full security acceptance set (`test/integration/VALIDATION.md`, automated by `validate.sh`) passed under both Sysbox and gVisor on 2026-10-13; see the results there.
+The full security acceptance set (`test/integration/VALIDATION.md`, automated by `validate.sh`) passed under both Sysbox and gVisor on 2026-10-13. See the results there.
 
 ### Historical Open WebUI checks
 
-Deployed with the quick start, variant 5b (`docker-compose.separate-vm.yml`), Open WebUI on the same host reaching the gateway on a private bridge address. Two admin terminal connections with Bearer auth: the root URL (persistent) and `/p/scratch` (sandbox per chat). Tested through the real web UI (headless Chromium) as two regular users, terminals running under gVisor (`runsc` with `--allow-suid`, see above):
+We deployed with the quick start, variant 5b (`docker-compose.separate-vm.yml`). Open WebUI ran on the same host and reached the gateway on a private bridge address. We made two admin terminal connections with Bearer auth: the root URL (persistent) and `/p/scratch` (sandbox for each chat). We tested through the real web UI (headless Chromium) as two regular users. The terminals ran under gVisor (`runsc` with `--allow-suid`, see above):
 
-- **File browser**: lists the home directory, shows files written from the terminal or by the model
-- **Interactive terminal**: works over the WebSocket; commands run, `sudo` gives uid 0 (with `--allow-suid`)
-- **Model running commands**: tool calls (`run_command`) execute in the user's own terminal and the output is returned
-- **Isolation**: each user gets their own container and home volume; neither user sees the other's files
-- **Sandbox per chat**: the model's tool calls send `X-Session-Id` (the chat id) and get a fresh sandbox per chat
-- **`X-Session-Id` from the file browser**: sent once the chat is saved (after the first message). In a new, unsaved chat the file browser sends no session id and lands in the user's `nochat` sandbox, so it shows a different sandbox than the model will use until the first message is sent
-- Gateway and proxy logs showed no errors and no denials during normal use
+- **File browser:** It lists the home directory. It shows files that the terminal or the model wrote.
+- **Interactive terminal:** It works over the WebSocket. Commands run. `sudo` gives uid 0 (with `--allow-suid`).
+- **Model running commands:** Tool calls (`run_command`) run in the own terminal of the user. The output comes back.
+- **Isolation:** Each user gets their own container and home volume. Neither user sees the files of the other user.
+- **Sandbox for each chat:** The tool calls of the model send `X-Session-Id` (the chat id). Each chat gets a fresh sandbox.
+- **`X-Session-Id` from the file browser:** The file browser sends it after the chat is saved (after the first message). In a new, unsaved chat, the file browser sends no session id. It lands in the `nochat` sandbox of the user. So it shows a different sandbox than the model uses, until the first message is sent.
+- The gateway logs and the proxy logs showed no errors and no denials during normal use.
 
 ### Issues recorded in that baseline
 
-- **Interactive shell/job control:** the old image fell back to `/bin/sh` and emitted a job-control warning. The current image sets `SHELL` to its Bash wrapper and initializes the controlling PTY; see `image/Dockerfile` and `image/bash-ctty`.
-- **gVisor DNS and sudo**, see above. Both are solved by configuration: `deploy/daemon.json` (`--allow-suid`) and the netpolicy overlay (DNS). With both, gVisor passes the full acceptance set; the base stack alone has no DNS under gVisor.
+- **Interactive shell/job control:** The old image fell back to `/bin/sh` and gave a job-control warning. The current image sets `SHELL` to its Bash wrapper and initializes the controlling PTY. See `image/Dockerfile` and `image/bash-ctty`.
+- **gVisor DNS and sudo:** See above. Configuration solves both problems: `deploy/daemon.json` (`--allow-suid`) and the netpolicy overlay (DNS). With both, gVisor passes the full acceptance set. The base stack alone has no DNS under gVisor.
 
 ## Known limits
 
 - gVisor policies need the netpolicy overlay for DNS (#3). Without it, terminals under runsc connect by IP only.
-- Instance state lives in gateway memory: run one gateway replica. After a restart it adopts running containers.
-- `X-User-Id` is trusted because only Open WebUI knows the gateway key. Use an admin connection, never a user connection, so the key never reaches a browser.
-- Disk usage is capped only where `HOME_VOLUME_SIZE` (homes, set at creation) and `CONTAINER_ROOTFS_SIZE` (container layers) apply, which needs XFS project quotas.
-- The audit log (`get_audit_log`) covers changes made through the MCP server: chat and the management console. Direct calls to the gateway's admin API only appear in the gateway log.
+- The state of an instance lives in the memory of the gateway. Run one gateway replica. After a restart, the gateway finds the running workspaces again, so the idle reaper can stop them.
+- The gateway trusts `X-User-Id` because only Open WebUI knows the gateway key. Use an admin connection (Admin Settings, step 7 above). Never use a user connection. Then the gateway key never reaches a browser.
+- Disk usage is capped only where `HOME_VOLUME_SIZE` (homes, set at creation) and `CONTAINER_ROOTFS_SIZE` (container layers) apply. These need XFS project quotas.
+- The audit log (`get_audit_log`) covers changes through the MCP server: chat and the management console. Direct calls to the admin API of the gateway appear only in the gateway log.
 
 ## Development
 
-- Branches: work happens on `dev`; `main` only changes through reviewed pull requests from `dev`. Releases are tags `vX.Y.Z` on `main`.
-- `make check` runs everything CI checks. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- Branches: Work happens on `dev`. `main` changes only through reviewed pull requests from `dev`. Releases are tags `vX.Y.Z` on `main`.
+- `make check` runs everything that CI checks. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - AI agents follow [AGENTS.md](AGENTS.md).
-- Security issues: see [SECURITY.md](SECURITY.md), please report privately.
+- Security issues: See [SECURITY.md](SECURITY.md). Report them privately.
 - Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Licensing
 
-termiplus is licensed under the GNU General Public License v3.0, see [LICENSE](LICENSE).
+termiplus is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
 
-- **This code** was written from scratch for this project. It uses only the Go standard library (BSD-3-Clause). No code was copied from Open WebUI, Open Terminal or the Terminals project; their sources were only read to learn the request and WebSocket protocol for interoperability.
-- **Terminal image**: Open Terminal is MIT, its Python dependencies are permissive. The Debian base contains GPL tools (bash, coreutils, ...). Internal use creates no obligations. If you ship the image to customers, keep the MIT notices and be able to point to Debian's sources for the GPL packages.
+- **This code:** We wrote it from scratch for this project. It uses only the Go standard library (BSD-3-Clause). We did not copy code from Open WebUI, Open Terminal or the Terminals project. We only read their sources to learn the request and WebSocket protocol for interoperability.
+- **Terminal image:** Open Terminal is MIT. Its Python dependencies are permissive. The Debian base contains GPL tools (bash, coreutils, ...). Internal use creates no obligations. If you ship the image to customers, keep the MIT notices. Also be able to point to the Debian sources for the GPL packages.
 - Not legal advice.

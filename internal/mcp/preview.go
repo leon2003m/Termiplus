@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -40,16 +41,34 @@ func (u *UI) preview(w http.ResponseWriter, r *http.Request, p Principal, id str
 		uiError(w, http.StatusNotFound, "offline")
 		return
 	}
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Preview-State") == "starting" {
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Preview-State", "starting")
+		uiError(w, http.StatusServiceUnavailable, "desktop starting")
+		return
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, preview.MaxBytes+1))
 	if resp.StatusCode != http.StatusOK || err != nil || preview.Validate(data) != nil {
 		uiError(w, http.StatusBadGateway, "invalid preview")
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, max-age=30")
+	// The gateway shortens the cache while a new desktop settles; keep its
+	// value. A value in a different form never gets a longer cache.
+	cacheControl := resp.Header.Get("Cache-Control")
+	switch {
+	case cacheControl == "":
+		cacheControl = "private, max-age=30"
+	case !previewCacheControl.MatchString(cacheControl):
+		cacheControl = "private, max-age=0"
+	}
+	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
 }
+
+var previewCacheControl = regexp.MustCompile(`^private, max-age=[0-9]{1,2}$`)
 
 func (b *GatewayBackend) DesktopPreview(ctx context.Context, p Principal, id string) (*http.Response, error) {
 	if id == "" || strings.ContainsAny(id, "/?#%") {

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
@@ -83,7 +84,11 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 		}
 		_ = conn.SetReadDeadline(time.Time{})
 
-		if json.Unmarshal(payload, &auth) != nil || auth["type"] != "auth" {
+		// UseNumber keeps numeric fields (such as cursor) exact when the
+		// message is encoded again below; float64 loses integers above 2^53.
+		decoder := json.NewDecoder(bytes.NewReader(payload))
+		decoder.UseNumber()
+		if decoder.Decode(&auth) != nil || auth["type"] != "auth" {
 			writeClose(conn, 4001, "Invalid auth message")
 			return
 		}

@@ -47,5 +47,6 @@ Citations: `internal/sockproxy/validate.go:17` (Rules), `:134` (ValidateCreate),
 ## See
 
 - Source: `internal/sockproxy/`, `cmd/sockproxy/main.go`
-- Tests: `internal/sockproxy/proxy_test.go` (end to end against a fake dockerd: deny-by-default, rebuilt bodies, owner resolution by ID, narrow reads), `security_test.go` (forced/refused create fields, `FuzzFilterHomeTar`)
+- Tests: `internal/sockproxy/proxy_test.go` (end to end against a fake dockerd: deny-by-default, rebuilt bodies, owner resolution by ID, narrow reads), `security_test.go` (forced/refused create fields, `FuzzFilterHomeTar`), `fuzz_test.go` (`FuzzValidateCreate`: an accepted body keeps the forced hardening fields and only the user's own home mount; `FuzzValidateVolume`: no driver option but the size quota). `make fuzz` and the Forgejo CI `fuzz` job run them
 - Process: [sockproxy-create](../../processes/sockproxy-create.md)
+- Startup tests: `cmd/sockproxy/main_test.go` (fail-closed startup refusals, run in a child process)

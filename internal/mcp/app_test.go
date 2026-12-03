@@ -43,7 +43,7 @@ func TestToolsListAppMetadata(t *testing.T) {
 	if vis[appToolName] != `["model","app"]` {
 		t.Fatalf("open_workspaces visibility = %s", vis[appToolName])
 	}
-	for _, name := range []string{"list_workspaces", "request_session", "destroy_session", "reset_workspace", "manage_snapshots", "share_desktop"} {
+	for _, name := range []string{"list_workspaces", "request_session", "destroy_session", "reset_workspace", "manage_snapshots"} {
 		if _, listed := vis[name]; listed && vis[name] != `["app"]` {
 			t.Errorf("%s should be app-only, got %s", name, vis[name])
 		}
@@ -85,12 +85,6 @@ func TestAppResourceRead(t *testing.T) {
 	for _, bad := range []string{"<script src", "<link", "<iframe", "innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "request_session"} {
 		if strings.Contains(c.Text, bad) {
 			t.Errorf("panel contains %q", bad)
-		}
-	}
-	// A new share URL is shown once (the server keeps only its hash), as text.
-	for _, want := range []string{"showNewShare", "newshare-url", "readOnly = true"} {
-		if !strings.Contains(c.Text, want) {
-			t.Errorf("panel lacks %q (the new share URL must be shown once)", want)
 		}
 	}
 	csp, _ := json.Marshal(c.Meta["ui"].(map[string]any)["csp"])
@@ -167,9 +161,6 @@ func TestNotificationsGet202(t *testing.T) {
 // The panel's action tools return the rebuilt panel state plus a note, so the
 // panel needs no second open_workspaces call.
 func TestActionToolsReturnPanelStateAndNote(t *testing.T) {
-	if !sharingCompiled {
-		t.Skip("share_desktop is compiled out (-tags noshare)")
-	}
 	auth := NewStaticAuthenticator(map[string]Principal{"tok": {UserID: "alice", Roles: []string{RolePersist}}})
 	s := NewServer(auth, NewStubDevBackend("https://gw.example"), "test")
 	if err := ConfigureStubServer(s); err != nil {
@@ -193,23 +184,9 @@ func TestActionToolsReturnPanelStateAndNote(t *testing.T) {
 	type panel struct {
 		Note     string                    `json:"note"`
 		Sessions []Session                 `json:"sessions"`
-		Shares   []map[string]any          `json:"shares"`
 		Backups  map[string]map[string]any `json:"backups"`
-		URL      string                    `json:"url"`
-		ShareID  string                    `json:"share_id"`
 	}
 	var p panel
-	result(t, confirmedToolCall(t, s, "tok", "share_desktop", map[string]any{"action": "create", "session_id": desk.ID}), &p)
-	if !strings.HasPrefix(p.Note, "Shared My desktop for 60 min.") || len(p.Shares) != 1 || p.URL == "" || p.ShareID == "" {
-		t.Fatalf("share result: %+v", p)
-	}
-	id := p.ShareID
-	p = panel{}
-	result(t, toolCall(t, s, "tok", "share_desktop", map[string]any{"action": "revoke", "share_id": id}), &p)
-	if p.Note != "Revoked the screen-share link." || len(p.Shares) != 0 {
-		t.Fatalf("revoke result: %+v", p)
-	}
-	p = panel{}
 	result(t, toolCall(t, s, "tok", "manage_snapshots", map[string]any{"action": "create", "workspace": "desk"}), &p)
 	if p.Note != "Backup created for desk." || len(p.Backups["desk"]["snapshots"].([]any)) != 1 {
 		t.Fatalf("snapshot result: %+v", p)
@@ -252,5 +229,27 @@ func TestWipeHomeIsAppOnlyAndNeedsConfirmation(t *testing.T) {
 		if resp.Error == nil || resp.Error.Code != codeConfirmRequired {
 			t.Fatalf("%s: wipe_home without _confirmed must be refused: %+v", tok, resp)
 		}
+	}
+}
+
+// Panel notes name a workspace by its label, never by its internal name.
+func TestActionNoteUsesWorkspaceLabel(t *testing.T) {
+	auth := NewStaticAuthenticator(map[string]Principal{"tok": {UserID: "alice", Roles: []string{RolePersist}}})
+	b := NewStubDevBackend("https://gw.example")
+	for i := range b.workspaces {
+		if b.workspaces[i].Name == "desk" {
+			b.workspaces[i].Label = "Desktop"
+		}
+	}
+	s := NewServer(auth, b, "test")
+	if err := ConfigureStubServer(s); err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Note string `json:"note"`
+	}
+	result(t, toolCall(t, s, "tok", "manage_snapshots", map[string]any{"action": "create", "workspace": "desk"}), &p)
+	if p.Note != "Backup created for Desktop." {
+		t.Fatalf("note = %q, want the label", p.Note)
 	}
 }

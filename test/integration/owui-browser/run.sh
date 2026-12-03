@@ -33,7 +33,7 @@ REG="ghcr.io/leon2003m"
 PROJECT="termiplus-owui"
 STATE="${OWUI_E2E_STATE:-/var/tmp/owui-e2e}"
 ARTIFACTS="${OWUI_E2E_ARTIFACTS:-$STATE/artifacts}"
-OWUI_IMAGE="${OWUI_IMAGE:-ghcr.io/open-webui/open-webui:0.13.0-slim}"
+OWUI_IMAGE="${OWUI_IMAGE:-ghcr.io/open-webui/open-webui:0.13.5-slim}"
 PLAYWRIGHT_IMAGE="${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright/python:v1.55.0-noble}"
 CADDY_IMAGE="caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
 EDGE=tp-owui-edge
@@ -105,37 +105,37 @@ do_up() {
   done
   chmod 0644 "$WORK"/deploy/secrets/*
   WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
-    DESKTOP_STREAM_URL=https://stream.test "$WORK/deploy/setup-alpha.sh" >/dev/null
+    "$WORK/deploy/setup-alpha.sh" >/dev/null
   # Test-only: every workspace open; the entitlement scenarios narrow it.
   printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
   chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
+  # Same workspaces, labels and descriptions as the live deploy/policies.json (only the
+  # runtime and the limits differ for the VM): screenshots show only what is live.
   cat >"$WORK/deploy/policies.json" <<JSON
 {
-  "default": { "label": "Desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true },
-  "scratch": { "label": "Temporary desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
-               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true },
-  "i18n":    { "label": "German desktop", "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
-               "desktop": true, "locale": "de_DE.UTF-8", "keyboard": "de", "record": true }
+  "default": { "label": "Desktop",
+               "description": "Your Linux workspace with desktop, browser, files and terminal. Files in your home folder are kept between sessions.",
+               "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true },
+  "scratch": { "label": "Temporary desktop",
+               "description": "A fresh desktop workspace for one chat. Everything is deleted after 15 minutes without use.",
+               "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
+               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true }
 }
 JSON
   cat >>"$WORK/deploy/.env" <<ENV
 TERMINAL_IMAGE=$REG/termiplus-desktop:$TAG
 TERMIPLUS_VERSION=$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
-MCP_SHARES=${MCP_SHARES:-}
 ENV
   cat >"$WORK/deploy/e2e.override.yml" <<YAML
 services:
   sockproxy:
     environment:
       ALLOWED_RUNTIMES: "$RUNTIME"
-  mcp-auth:
+  mcp-oidc:
     environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
   desk-auth:
-    environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
-    volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
-  desk-stream-auth:
     environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
 YAML
@@ -160,13 +160,9 @@ desk.test {
   tls internal
   reverse_proxy desk-auth:4180
 }
-stream.test {
-  tls internal
-  reverse_proxy desk-stream-auth:4180
-}
 CADDY
   docker run -d --name "$EDGE" --network owui --network-alias sso.test --network-alias chat.test \
-    --network-alias desk.test --network-alias stream.test \
+    --network-alias desk.test \
     -v "$WORK/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" >/dev/null
   for _ in $(seq 1 30); do
     docker cp "$EDGE:/data/caddy/pki/authorities/local/root.crt" "$WORK/edge-root.crt" 2>/dev/null && break
@@ -228,6 +224,10 @@ mkuser() { # name group...
 start_owui() {
   docker rm -f "$OWUI" >/dev/null 2>&1 || true
   local s="$WORK/deploy/secrets"
+  # OWUI_TOOL_TIMEOUT=stock: leave the variable unset, as a stock Open WebUI
+  # does (10 s for tool-server data, 60 s for terminal machine calls).
+  local tool_timeout="$OWUI_TOOL_TIMEOUT"
+  [ "$tool_timeout" = stock ] && tool_timeout=
   [ -f "$WORK/webui_secret" ] || openssl rand -hex 32 | tr -d '\n' >"$WORK/webui_secret"
   # Environment as deploy/setup-alpha.sh documents it, plus test-only settings
   # (stub model, a first-signup admin, pre-granted default role).
@@ -246,7 +246,7 @@ start_owui() {
     -e OPENAI_API_BASE_URL=http://stub:9000/v1 -e OPENAI_API_KEY=stub-key \
     -e ENABLE_VERSION_UPDATE_CHECK=false -e ANONYMIZED_TELEMETRY=false -e SCARF_NO_ANALYTICS=true \
     -e DO_NOT_TRACK=true -e ENABLE_TOOL_SERVERS=true \
-    -e "AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=$OWUI_TOOL_TIMEOUT" \
+    ${tool_timeout:+-e "AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=$tool_timeout"} \
     "$OWUI_IMAGE" >/dev/null
   for _ in $(seq 1 90); do
     [ "$(docker exec "$OWUI" python -c 'import urllib.request;print(urllib.request.urlopen("http://127.0.0.1:8080/health").status)' 2>/dev/null)" = 200 ] && return 0
@@ -265,7 +265,6 @@ E2E_OWUI_SECRET=$(cat "$s/owui_oidc_client_secret")
 E2E_RUNTIME=$RUNTIME
 E2E_PROJECT=$PROJECT
 E2E_OWUI_TOOL_TIMEOUT=$OWUI_TOOL_TIMEOUT
-E2E_MCP_SHARES=${MCP_SHARES:-on}
 ENV
 }
 
@@ -301,9 +300,6 @@ do_op() {
       for kv in "$@"; do export "${kv?}"; done
       start_owui ;;
     gateway-restart) compose restart gateway >/dev/null ;;
-    shares) # on|off: MCP_SHARES kill-switch, recreates mcp
-      if [ "$1" = off ]; then sed -i 's/^MCP_SHARES=.*/MCP_SHARES=off/' "$WORK/deploy/.env"; else sed -i 's/^MCP_SHARES=.*/MCP_SHARES=/' "$WORK/deploy/.env"; fi
-      compose up -d --no-build --force-recreate --wait --wait-timeout 120 mcp >/dev/null ;;
     stack-restart) # every service at once, as after a host reboot (Open WebUI included)
       docker rm -f "$OWUI" >/dev/null 2>&1 || true
       local c
