@@ -15,6 +15,8 @@ type previewStub struct {
 	calls int
 	data  []byte
 	cache string
+	code  int
+	state string
 }
 
 func (b *previewStub) DesktopPreview(_ context.Context, _ Principal, _ string) (*http.Response, error) {
@@ -23,7 +25,14 @@ func (b *previewStub) DesktopPreview(_ context.Context, _ Principal, _ string) (
 	if b.cache != "" {
 		h.Set("Cache-Control", b.cache)
 	}
-	return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(b.data))}, nil
+	if b.state != "" {
+		h.Set("X-Preview-State", b.state)
+	}
+	status := 200
+	if b.code != 0 {
+		status = b.code
+	}
+	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(bytes.NewReader(b.data))}, nil
 }
 func TestPreviewOwnerAndEntitlement(t *testing.T) {
 	f := newUIFixture(t)
@@ -69,5 +78,22 @@ func TestPreviewOwnerAndEntitlement(t *testing.T) {
 	b.data = []byte("<svg/>")
 	if code, _, _ := f.do(t, http.MethodGet, "/ui/api/desktops/desktop/preview", "kc-alice", "", "", nil); code != 502 {
 		t.Fatalf("bad bytes: %d", code)
+	}
+}
+
+func TestPreviewStartingPassesThrough(t *testing.T) {
+	f := newUIFixture(t)
+	b := &previewStub{StubBackend: f.backend, data: []byte(`{"error":"desktop starting"}`), code: 503, state: "starting"}
+	f.ui.srv.backend = b
+	b.sessions["desktop"] = Session{ID: "desktop", UserID: "owui-alice", Workspace: "desk", Running: true, Desktop: true}
+	code, _, h := f.do(t, http.MethodGet, "/ui/api/desktops/desktop/preview", "kc-alice", "", "", nil)
+	if code != 503 || h.Get("X-Preview-State") != "starting" || h.Get("Retry-After") == "" || h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("starting: %d %v", code, h)
+	}
+	// A plain 503 without the marker stays a bad gateway.
+	b.state = ""
+	code, _, h = f.do(t, http.MethodGet, "/ui/api/desktops/desktop/preview", "kc-alice", "", "", nil)
+	if code != 502 || h.Get("X-Preview-State") != "" {
+		t.Fatalf("plain 503: %d %v", code, h)
 	}
 }

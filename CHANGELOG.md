@@ -58,6 +58,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- The console no longer shows an empty black preview box. When a desktop is
+  younger than 2 minutes and its screen is still black, the gateway answers the
+  preview request with 503 and `X-Preview-State: starting`, and does not cache
+  the frame. The console shows "Starting…" and shows the image when the desktop
+  has painted. A black screen of an older desktop is still shown. The browser
+  E2E check fails when a black preview is visible in the console.
 - A console preview of a new desktop no longer shows a black taskbar for 30 s.
   A preview frame captured in the first 2 minutes after a start stays valid
   for 3 s only. This also applies to desktops that the gateway adopts after a

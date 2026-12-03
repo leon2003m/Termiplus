@@ -982,6 +982,13 @@ def console_shot(page, name):
     except Exception:
         pass
     page.evaluate("window.scrollTo(0, 0)")
+    black = page.evaluate("""() => [...document.querySelectorAll('.desktop-preview img')].filter(i => !i.hidden && i.complete && i.naturalWidth > 0).filter(i => {
+        const c = document.createElement('canvas'); c.width = Math.min(i.naturalWidth, 64); c.height = Math.min(i.naturalHeight, 40);
+        const x = c.getContext('2d'); x.drawImage(i, 0, 0, c.width, c.height);
+        const d = x.getImageData(0, 0, c.width, c.height).data; let bright = 0;
+        for (let k = 0; k < d.length; k += 4) if (d[k] > 16 || d[k + 1] > 16 || d[k + 2] > 16) bright++;
+        return bright * 100 < (d.length / 4) * 1; }).length""")
+    assert black == 0, "console_shot %s: %d desktop preview(s) are solid black" % (name, black)
     return L.shot(page, name, full=True)
 
 

@@ -41,6 +41,13 @@ func (u *UI) preview(w http.ResponseWriter, r *http.Request, p Principal, id str
 		uiError(w, http.StatusNotFound, "offline")
 		return
 	}
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Preview-State") == "starting" {
+		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Preview-State", "starting")
+		uiError(w, http.StatusServiceUnavailable, "desktop starting")
+		return
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, preview.MaxBytes+1))
 	if resp.StatusCode != http.StatusOK || err != nil || preview.Validate(data) != nil {
 		uiError(w, http.StatusBadGateway, "invalid preview")

@@ -11,6 +11,13 @@ import (
 	"termiplus/internal/preview"
 )
 
+// A young desktop that still shows a black frame answers 503 with this header
+// set to PreviewStarting. Other 503 answers are write failures.
+const (
+	PreviewStateHeader = "X-Preview-State"
+	PreviewStarting    = "starting"
+)
+
 var screenRequests = preview.NewScreenBudget(8, 4)
 
 var previewClient = &http.Client{
@@ -84,6 +91,18 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 			} else {
 				httpError(w, 502, "preview unavailable")
 			}
+			return
+		}
+		// A black frame of a young desktop means it has not painted yet. Do
+		// not cache it: the next request captures again. An older desktop
+		// may be genuinely black (a full-screen dark app).
+		if time.Since(started) < previewSettle && preview.IsBlank(data) {
+			inst.previewData, inst.previewAt = nil, time.Time{}
+			inst.previewMu.Unlock()
+			w.Header().Set("Retry-After", "2")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set(PreviewStateHeader, PreviewStarting)
+			httpError(w, http.StatusServiceUnavailable, "desktop starting")
 			return
 		}
 		inst.previewData, inst.previewAt = data, capturedAt
