@@ -57,8 +57,14 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	ttl := previewTTL(inst.startedAt, time.Now())
-	if time.Since(inst.previewAt) >= ttl {
+	// An adopted instance (gateway restart) has no startedAt; Docker knows it.
+	started := inst.startedAt
+	if started.IsZero() {
+		started, _ = time.Parse(time.RFC3339Nano, ct.State.StartedAt)
+	}
+	// A frame stays valid for the TTL that applied when it was captured, so a
+	// frame from the settle window never gets the long TTL afterwards.
+	if inst.previewAt.IsZero() || time.Since(inst.previewAt) >= previewTTL(started, inst.previewAt) {
 		data, err := g.capturePreview(ctx, inst, work)
 		if err != nil {
 			inst.previewMu.Unlock()
@@ -71,14 +77,18 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 		}
 		inst.previewData, inst.previewAt = data, time.Now()
 	}
-	data := inst.previewData
+	data, capturedAt := inst.previewData, inst.previewAt
 	inst.previewMu.Unlock()
+	maxAge := int((previewTTL(started, capturedAt) - time.Since(capturedAt)) / time.Second)
+	if maxAge < 0 {
+		maxAge = 0
+	}
 	if err := response.StartWrite(len(data)); err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", int(ttl/time.Second)))
+	w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", maxAge))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
 }

@@ -231,6 +231,7 @@ type fakeCtr struct {
 	body    map[string]any
 	image   string // image ID at create time
 	running bool
+	started string // State.StartedAt, RFC 3339
 	srv     *httptest.Server
 	// extraNets are networks attached after create (docker network connect).
 	extraNets []string
@@ -354,7 +355,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case len(parts) == 2 && parts[1] == "json":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.id, "Name": "/" + c.name, "Image": c.image,
-				"State":           map[string]any{"Running": c.running},
+				"State":           map[string]any{"Running": c.running, "StartedAt": c.started},
 				"Config":          map[string]any{"Image": c.body["Image"], "Labels": c.body["Labels"]},
 				"HostConfig":      c.body["HostConfig"],
 				"NetworkSettings": map[string]any{"Networks": c.networks()},

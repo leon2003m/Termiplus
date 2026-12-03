@@ -14,11 +14,16 @@ type previewStub struct {
 	*StubBackend
 	calls int
 	data  []byte
+	cache string
 }
 
 func (b *previewStub) DesktopPreview(_ context.Context, _ Principal, _ string) (*http.Response, error) {
 	b.calls++
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b.data))}, nil
+	h := http.Header{}
+	if b.cache != "" {
+		h.Set("Cache-Control", b.cache)
+	}
+	return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(b.data))}, nil
 }
 func TestPreviewOwnerAndEntitlement(t *testing.T) {
 	f := newUIFixture(t)
@@ -40,6 +45,13 @@ func TestPreviewOwnerAndEntitlement(t *testing.T) {
 	if code != 200 || h.Get("Content-Type") != "image/png" || h.Get("Cache-Control") != "private, max-age=30" || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("preview: %d %v", code, h)
 	}
+	for cache, want := range map[string]string{"private, max-age=3": "private, max-age=3", "public, max-age=99999": "private, max-age=30"} {
+		b.cache = cache
+		if _, _, h := f.do(t, http.MethodGet, "/ui/api/desktops/desktop/preview", "kc-alice", "", "", nil); h.Get("Cache-Control") != want {
+			t.Fatalf("gateway %q: got %q", cache, h.Get("Cache-Control"))
+		}
+	}
+	b.cache = ""
 	ent, err := ParseEntitlements([]byte(`{"default":"deny","workspaces":{}}`))
 	if err != nil {
 		t.Fatal(err)

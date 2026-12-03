@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -46,10 +47,17 @@ func (u *UI) preview(w http.ResponseWriter, r *http.Request, p Principal, id str
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, max-age=30")
+	// The gateway shortens the cache while a new desktop settles; keep its value.
+	cacheControl := resp.Header.Get("Cache-Control")
+	if !previewCacheControl.MatchString(cacheControl) {
+		cacheControl = "private, max-age=30"
+	}
+	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
 }
+
+var previewCacheControl = regexp.MustCompile(`^private, max-age=[0-9]{1,2}$`)
 
 func (b *GatewayBackend) DesktopPreview(ctx context.Context, p Principal, id string) (*http.Response, error) {
 	if id == "" || strings.ContainsAny(id, "/?#%") {

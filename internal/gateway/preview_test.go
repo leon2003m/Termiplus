@@ -65,6 +65,25 @@ func TestDesktopPreview(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("cache calls: %d", calls.Load())
 	}
+	// A frame captured shortly before the settle window ends keeps the short
+	// TTL; it must not become valid for 30 s once the desktop is older.
+	recaptured := func(label string) {
+		t.Helper()
+		before := calls.Load()
+		if code := get(testControlKey, "alice"); code != 200 || calls.Load() != before+1 {
+			t.Fatalf("%s: code %d, captures %d", label, code, calls.Load()-before)
+		}
+	}
+	inst.startedAt = time.Now().Add(-121 * time.Second)
+	inst.previewAt = time.Now().Add(-5 * time.Second)
+	recaptured("settle frame after the window")
+	// An adopted desktop has no startedAt; Docker's StartedAt applies.
+	h.docker.mu.Lock()
+	h.docker.ctrs[session.ID].started = time.Now().Add(-10 * time.Second).UTC().Format(time.RFC3339Nano)
+	h.docker.mu.Unlock()
+	inst.startedAt = time.Time{}
+	inst.previewAt = time.Now().Add(-5 * time.Second)
+	recaptured("adopted young desktop")
 	for _, bad := range [][]byte{[]byte("<svg/>"), bytes.Repeat([]byte{'x'}, 256<<10+1)} {
 		inst.previewAt = inst.previewAt.Add(-time.Minute)
 		data = bad

@@ -22,8 +22,10 @@ Kasm server, VNC password, owner stream listener, player or port 6901 exists.
 Source: `image/Dockerfile`, `image/desktop/Dockerfile`.
 
 Console previews use the same native `/desktop/screenshot` with `X-User-Id`,
-320-pixel normalization and the existing 30-second cache. They do not start a
-stopped container. `internal/preview/image.go` rejects invalid/oversized images
+320-pixel normalization and a 30-second cache. A frame captured in the first
+2 minutes after a start stays valid for 3 seconds only
+(`internal/gateway/preview.go:previewTTL`); an adopted container uses Docker's
+start time. They do not start a stopped container. `internal/preview/image.go` rejects invalid/oversized images
 and re-encodes pixels. The request deadline is five seconds. Workspace
 headers/body fetches have an independent three-second deadline. Normalized
 image writes get two to four seconds and cover the final HTTP flush.

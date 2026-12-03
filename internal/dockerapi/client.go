@@ -51,8 +51,9 @@ type Container struct {
 	Name  string `json:"Name"`
 	Image string `json:"Image"` // ID of the image the container was created from
 	State struct {
-		Running bool   `json:"Running"`
-		Status  string `json:"Status"`
+		Running   bool   `json:"Running"`
+		Status    string `json:"Status"`
+		StartedAt string `json:"StartedAt"` // RFC 3339; used for adopted containers
 	} `json:"State"`
 	Config struct {
 		Image  string            `json:"Image"`
