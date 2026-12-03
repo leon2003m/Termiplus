@@ -56,6 +56,9 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- A console preview of a new desktop no longer shows a black taskbar for 30 s.
+  For the first 2 minutes after a start, the gateway keeps a preview frame for
+  3 s only.
 - MCP responses are no longer cut off now and then. Open WebUI sends a POST
   with a Content-Length body. oauth2-proxy copies that body and then reads the
   inbound body once more. When the MCP answer came first, that read failed,

@@ -57,7 +57,8 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if time.Since(inst.previewAt) >= 30*time.Second {
+	ttl := previewTTL(inst.startedAt, time.Now())
+	if time.Since(inst.previewAt) >= ttl {
 		data, err := g.capturePreview(ctx, inst, work)
 		if err != nil {
 			inst.previewMu.Unlock()
@@ -77,9 +78,21 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, max-age=30")
+	w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", int(ttl/time.Second)))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
+}
+
+// previewSettle matches PREVIEW_SETTLE_MS in the console: a young desktop is
+// still painting its panel, so a frame from its first seconds must not stay
+// cached for the full 30 seconds.
+const previewSettle = 2 * time.Minute
+
+func previewTTL(startedAt, now time.Time) time.Duration {
+	if !startedAt.IsZero() && now.Sub(startedAt) < previewSettle {
+		return 3 * time.Second
+	}
+	return 30 * time.Second
 }
 
 // capturePreview uses the same native desktop identity as the owner's Open WebUI

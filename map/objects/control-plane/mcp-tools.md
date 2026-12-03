@@ -108,6 +108,8 @@ Console modal scroll locking and consistent heading/preview/action card layout
 are in `internal/mcp/ui/app.js:ask` and `loadSessions`; failed desktop previews
 keep the size of an image preview. A desktop younger than 25 s shows "Starting…"
 (`refreshPreviews`, `PREVIEW_READY_MS`), because its taskbar is not painted yet.
+For its first 2 minutes the gateway keeps a frame for 3 s, not 30 s
+(`internal/gateway/preview.go:previewTTL`), so an early black frame does not stay.
 Action results show in the sticky `#status` line (`done`, `status`), and
 confirmation titles and danger styling come from `confirmAction` options.
 Both UIs format dates as `YYYY-MM-DD HH:MM` (`fmtDate`). Styles are in `ui/app.css`.

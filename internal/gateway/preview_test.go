@@ -245,3 +245,20 @@ func TestImageWriteStartFailureIsNotSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewTTLShortWhileDesktopSettles(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		started time.Time
+		want    time.Duration
+	}{
+		{time.Time{}, 30 * time.Second},
+		{now.Add(-5 * time.Second), 3 * time.Second},
+		{now.Add(-119 * time.Second), 3 * time.Second},
+		{now.Add(-2 * time.Minute), 30 * time.Second},
+	} {
+		if got := previewTTL(c.started, now); got != c.want {
+			t.Fatalf("started %v ago: ttl %v, want %v", now.Sub(c.started), got, c.want)
+		}
+	}
+}
