@@ -435,11 +435,12 @@ def terminal(c):
         "printf '<html><body><h1>odt marker</h1><p>termiplus odt to pdf marker 9922</p></body></html>' > h.html && "
         "soffice --headless --convert-to odt h.html >/dev/null 2>&1; "
         "soffice --headless --convert-to pdf t.docx >/dev/null 2>&1; soffice --headless --convert-to pdf h.odt >/dev/null 2>&1; "
-        "pdftotext t.pdf - | grep -c 7731; pdftotext h.pdf - | grep -c 9922; file t.pdf h.pdf | cut -c1-60", wait=240),
+        "for f in t:7731 h:9922; do n=${f%:*}; echo \"$n.pdf: $(file -b $n.pdf | cut -d, -f1), marker lines: $(pdftotext $n.pdf - | grep -c ${f#*:})\"; done", wait=240),
         terminal="Desktop", tools=False, timeout=300, shot="05_office")
     out = term_out(txt)
     c.ok("docx and odt convert to real PDFs with their text (soffice + pdftotext)",
-         out.count("PDF document") == 2 and "1" in out, out[:400] + " " + str(img))
+         re.search(r"t\.pdf: PDF document, marker lines: [1-9]", out) is not None and re.search(r"h\.pdf: PDF document, marker lines: [1-9]", out) is not None,
+         out[:400] + " " + str(img))
     page.close()
 
 
