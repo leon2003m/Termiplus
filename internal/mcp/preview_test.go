@@ -45,7 +45,7 @@ func TestPreviewOwnerAndEntitlement(t *testing.T) {
 	if code != 200 || h.Get("Content-Type") != "image/png" || h.Get("Cache-Control") != "private, max-age=30" || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("preview: %d %v", code, h)
 	}
-	for cache, want := range map[string]string{"private, max-age=3": "private, max-age=3", "public, max-age=99999": "private, max-age=30"} {
+	for cache, want := range map[string]string{"private, max-age=3": "private, max-age=3", "public, max-age=99999": "private, max-age=0", "no-store": "private, max-age=0"} {
 		b.cache = cache
 		if _, _, h := f.do(t, http.MethodGet, "/ui/api/desktops/desktop/preview", "kc-alice", "", "", nil); h.Get("Cache-Control") != want {
 			t.Fatalf("gateway %q: got %q", cache, h.Get("Cache-Control"))

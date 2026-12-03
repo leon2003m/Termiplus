@@ -349,6 +349,9 @@ func (m *manager) doEnsure(ctx context.Context, userID, sessionID, policyName st
 	inst.lastUsed = time.Now()
 	if ct == nil || !ct.State.Running {
 		inst.startedAt = inst.lastUsed
+	} else {
+		// Adopted after a gateway restart: Docker knows when it started.
+		inst.startedAt = dockerStarted(ct)
 	}
 
 	m.mu.Lock()
@@ -700,10 +703,18 @@ func (m *manager) checkNetwork(ctx context.Context, name string) {
 			ephemeral: naming.EphemeralName.MatchString(name),
 			idle:      m.idleFor(pol),
 			lastUsed:  time.Now(),
+			startedAt: dockerStarted(ct),
 			desktop:   pol.Desktop,
 		}
 	}
 	m.mu.Unlock()
+}
+
+// dockerStarted is the container's start time as Docker reports it, or the
+// zero time when Docker gives none.
+func dockerStarted(ct *dockerapi.Container) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, ct.State.StartedAt)
+	return t
 }
 
 // reap stops persistent containers and deletes ephemeral ones once they have

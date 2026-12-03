@@ -47,10 +47,14 @@ func (u *UI) preview(w http.ResponseWriter, r *http.Request, p Principal, id str
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	// The gateway shortens the cache while a new desktop settles; keep its value.
+	// The gateway shortens the cache while a new desktop settles; keep its
+	// value. A value in a different form never gets a longer cache.
 	cacheControl := resp.Header.Get("Cache-Control")
-	if !previewCacheControl.MatchString(cacheControl) {
+	switch {
+	case cacheControl == "":
 		cacheControl = "private, max-age=30"
+	case !previewCacheControl.MatchString(cacheControl):
+		cacheControl = "private, max-age=0"
 	}
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

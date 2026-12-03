@@ -84,6 +84,10 @@ func TestDesktopPreview(t *testing.T) {
 	inst.startedAt = time.Time{}
 	inst.previewAt = time.Now().Add(-5 * time.Second)
 	recaptured("adopted young desktop")
+	// A restart outside the gateway: Docker's newer start time applies.
+	inst.startedAt = time.Now().Add(-time.Hour)
+	inst.previewAt = time.Now().Add(-5 * time.Second)
+	recaptured("desktop restarted outside the gateway")
 	for _, bad := range [][]byte{[]byte("<svg/>"), bytes.Repeat([]byte{'x'}, 256<<10+1)} {
 		inst.previewAt = inst.previewAt.Add(-time.Minute)
 		data = bad

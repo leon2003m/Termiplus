@@ -57,14 +57,18 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	// An adopted instance (gateway restart) has no startedAt; Docker knows it.
+	// Docker's start time is newer than inst.startedAt after a restart
+	// outside the gateway.
 	started := inst.startedAt
-	if started.IsZero() {
-		started, _ = time.Parse(time.RFC3339Nano, ct.State.StartedAt)
+	if t := dockerStarted(ct); t.After(started) {
+		started = t
 	}
 	// A frame stays valid for the TTL that applied when it was captured, so a
 	// frame from the settle window never gets the long TTL afterwards.
 	if inst.previewAt.IsZero() || time.Since(inst.previewAt) >= previewTTL(started, inst.previewAt) {
+		// The capture time is taken before the fetch, so a slow fetch
+		// never moves a settle-window frame past the window.
+		capturedAt := time.Now()
 		data, err := g.capturePreview(ctx, inst, work)
 		if err != nil {
 			inst.previewMu.Unlock()
@@ -75,7 +79,7 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 			}
 			return
 		}
-		inst.previewData, inst.previewAt = data, time.Now()
+		inst.previewData, inst.previewAt = data, capturedAt
 	}
 	data, capturedAt := inst.previewData, inst.previewAt
 	inst.previewMu.Unlock()

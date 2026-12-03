@@ -369,6 +369,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.srv = fakeTerminal(d.t, key)
 				d.addrs[c.name] = strings.TrimPrefix(c.srv.URL, "http://")
 				c.running = true
+				c.started = time.Now().UTC().Format(time.RFC3339Nano)
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case len(parts) == 2 && parts[1] == "stop":

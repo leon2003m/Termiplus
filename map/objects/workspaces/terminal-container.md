@@ -52,8 +52,8 @@ Citations: `internal/naming/naming.go:31-44` (regexes), `:49-82` (Suffix, Contai
 
 `internal/gateway/control.go:withStream` exposes in-memory observed start/activity
 and idle deadline to the owner console. `internal/gateway/lifecycle.go:ensure`
-records starts observed here; already-running adopted containers have no known
-start time. Active connections suppress idle expiry. These are display metadata,
+records starts observed here; an already-running container that `ensure` or
+`checkNetwork` adopts gets Docker's `State.StartedAt` (`dockerStarted`). Active connections suppress idle expiry. These are display metadata,
 not process telemetry or a new Docker endpoint.
 
 The terminal image includes small agent utilities (fd-find, rsync, bc, pipx) in

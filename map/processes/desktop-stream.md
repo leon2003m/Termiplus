@@ -24,8 +24,10 @@ Source: `image/Dockerfile`, `image/desktop/Dockerfile`.
 Console previews use the same native `/desktop/screenshot` with `X-User-Id`,
 320-pixel normalization and a 30-second cache. A frame captured in the first
 2 minutes after a start stays valid for 3 seconds only
-(`internal/gateway/preview.go:previewTTL`); an adopted container uses Docker's
-start time. They do not start a stopped container. `internal/preview/image.go` rejects invalid/oversized images
+(`internal/gateway/preview.go:previewTTL`). The frame time is taken before the
+fetch; Docker's start time applies when it is newer (a restart outside the
+gateway). The console forwards the gateway's `max-age`, and `max-age=0` for an
+unknown form. They do not start a stopped container. `internal/preview/image.go` rejects invalid/oversized images
 and re-encodes pixels. The request deadline is five seconds. Workspace
 headers/body fetches have an independent three-second deadline. Normalized
 image writes get two to four seconds and cover the final HTTP flush.
