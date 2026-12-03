@@ -57,7 +57,25 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if time.Since(inst.previewAt) >= 30*time.Second {
+	// Docker's start time is newer than inst.startedAt after a restart
+	// outside the gateway.
+	started := inst.startedAt
+	if t := dockerStarted(ct); t.After(started) {
+		started = t
+		// Persist it so control status reports the new start time too.
+		// Lock order: previewMu, then m.mu (nothing takes them reversed).
+		g.mgr.mu.Lock()
+		if t.After(inst.startedAt) {
+			inst.startedAt = t
+		}
+		g.mgr.mu.Unlock()
+	}
+	// A frame stays valid for the TTL that applied when it was captured, so a
+	// frame from the settle window never gets the long TTL afterwards.
+	if inst.previewAt.IsZero() || time.Since(inst.previewAt) >= previewTTL(started, inst.previewAt) {
+		// The capture time is taken before the fetch, so a slow fetch
+		// never moves a settle-window frame past the window.
+		capturedAt := time.Now()
 		data, err := g.capturePreview(ctx, inst, work)
 		if err != nil {
 			inst.previewMu.Unlock()
@@ -68,18 +86,34 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 			}
 			return
 		}
-		inst.previewData, inst.previewAt = data, time.Now()
+		inst.previewData, inst.previewAt = data, capturedAt
 	}
-	data := inst.previewData
+	data, capturedAt := inst.previewData, inst.previewAt
 	inst.previewMu.Unlock()
+	maxAge := int((previewTTL(started, capturedAt) - time.Since(capturedAt)) / time.Second)
+	if maxAge < 0 {
+		maxAge = 0
+	}
 	if err := response.StartWrite(len(data)); err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, max-age=30")
+	w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", maxAge))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)
+}
+
+// previewSettle matches PREVIEW_SETTLE_MS in the console: a young desktop is
+// still painting its panel, so a frame from its first seconds must not stay
+// cached for the full 30 seconds.
+const previewSettle = 2 * time.Minute
+
+func previewTTL(startedAt, now time.Time) time.Duration {
+	if !startedAt.IsZero() && now.Sub(startedAt) < previewSettle {
+		return 3 * time.Second
+	}
+	return 30 * time.Second
 }
 
 // capturePreview uses the same native desktop identity as the owner's Open WebUI

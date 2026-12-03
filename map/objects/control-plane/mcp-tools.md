@@ -24,6 +24,8 @@ not model tools. `internal/mcp/ui.go` checks OIDC, roles and CSRF before `invoke
 The provider console handles user/group membership. `invoke` retains ownership,
 RBAC, confirmation and audit behavior for all authorized paths.
 
+Request chain: Open WebUI -> `mcp-auth` (`cmd/mcpfront`, buffers the body and forwards it chunked; no auth) -> `mcp-oidc` (oauth2-proxy) -> `mcp`. The front removes a Content-Length race in oauth2-proxy that truncated responses (`writeBody` comment in `internal/mcp/server.go`).
+
 `GatewayBackend` calls `/control/v1/` using the control key and the linked
 Open WebUI id. Plugin confirmation is normal UX, not cryptographic authorization
 against a client that already holds credentials. Native desktop/browser/files/
@@ -42,8 +44,8 @@ tool (model + app visible, `structuredContent`) and serves the embedded panel
 `internal/mcp/app/workspaces.html` via `resources/list|read` (authenticated).
 Open WebUI 0.13.5 drops the panel `_meta` and masks the -32010 refusal as
 "MCP app request failed". The confirmed panel actions then fail closed. After
-such a failure the panel shows the error and an "Open console" button
-(`workspaces.html`, `consoleURL` from `console_url`) next to the action. The
+such a failure the panel shows the error and marks its one "Open console"
+button in the header (`workspaces.html`, `consoleURL` from `console_url`). The
 human confirms in the console. Confirmation never goes into the tool arguments.
 The console routes `sessions/<id>/reset` and `sessions/<id>/wipe-home`
 (`internal/mcp/ui.go`) run the tool with `_confirmed`. They pass the same-origin and CSRF check of `ui.api`.
@@ -104,7 +106,13 @@ tests in `internal/mcp/ui_admin_test.go:TestUIAdmin*` and `TestUIDownload*`.
 
 Console modal scroll locking and consistent heading/preview/action card layout
 are in `internal/mcp/ui/app.js:ask` and `loadSessions`; failed desktop previews
-collapse until an image loads, styled by `ui/app.css`.
+keep the size of an image preview. A desktop younger than 25 s shows "Starting…"
+(`refreshPreviews`, `PREVIEW_READY_MS`), because its taskbar is not painted yet.
+For its first 2 minutes the gateway keeps a frame for 3 s, not 30 s
+(`internal/gateway/preview.go:previewTTL`), so an early black frame does not stay.
+Action results show in the sticky `#status` line (`done`, `status`), and
+confirmation titles and danger styling come from `confirmAction` options.
+Both UIs format dates as `YYYY-MM-DD HH:MM` (`fmtDate`). Styles are in `ui/app.css`.
 
 The gateway, directory, home and preview clients have unit tests. The tests check
 method, path escaping, identity headers, body, and that errors hide backend

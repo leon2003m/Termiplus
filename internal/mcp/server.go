@@ -535,15 +535,19 @@ func (s *Server) write(w http.ResponseWriter, resp *rpcResponse) {
 	writeBody(w, http.StatusOK, b)
 }
 
-// writeBody sends a complete JSON body with a Content-Length. Streaming a
-// large body leaves it chunked, and a reverse proxy in front (oauth2-proxy)
-// was seen to truncate such responses now and then; a known length lets the
-// client detect a short body and keeps the proxy from re-framing it.
+// writeBody sends a complete JSON body with a Content-Length, so a client can
+// detect a short body.
 //
-// The headers are flushed on their own, before the body: when both reach
-// oauth2-proxy in one TCP write, a kept-alive POST is cut off after its first
-// 4 KB about once in 3000 times (0 of 60000 with this split, for any proxy
-// version from v7.6 to v7.15.5).
+// The headers are flushed on their own, before the body. This does NOT fix
+// the truncation that was seen through oauth2-proxy; it only changes timing.
+// The real cause is a race in oauth2-proxy's reverse proxy for a POST with a
+// Content-Length body: its transport copies the body with a limit reader and
+// then reads the inbound body once more. If this response arrives first,
+// net/http has already closed the inbound body, that read fails with
+// ErrBodyReadAfterClose, the transport drops the upstream connection and the
+// client gets a body cut in the middle (about 4 KB). A chunked request cannot
+// race, because the transport reads to EOF first. The fix is the mcpfront hop
+// (cmd/mcpfront, service mcp-auth), which forwards every request chunked.
 func writeBody(w http.ResponseWriter, status int, b []byte) {
 	b = append(b, '\n')
 	w.Header().Set("Content-Type", "application/json")

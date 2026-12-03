@@ -48,7 +48,7 @@ class Tools:
     class Valves(BaseModel):
         mcp_url: str = Field(
             default="http://mcp-auth:4180/",
-            description="termiplus MCP endpoint behind oauth2-proxy (the mcp-auth service).",
+            description="termiplus MCP endpoint behind oauth2-proxy (the mcp-auth service, a buffering front, then mcp-oidc).",
         )
         plugin_key: str = Field(
             default="",

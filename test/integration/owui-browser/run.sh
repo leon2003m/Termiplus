@@ -132,7 +132,7 @@ services:
   sockproxy:
     environment:
       ALLOWED_RUNTIMES: "$RUNTIME"
-  mcp-auth:
+  mcp-oidc:
     environment: { SSL_CERT_FILE: /etc/e2e/root.crt }
     volumes: ["$WORK/edge-root.crt:/etc/e2e/root.crt:ro"]
   desk-auth:
@@ -224,6 +224,10 @@ mkuser() { # name group...
 start_owui() {
   docker rm -f "$OWUI" >/dev/null 2>&1 || true
   local s="$WORK/deploy/secrets"
+  # OWUI_TOOL_TIMEOUT=stock: leave the variable unset, as a stock Open WebUI
+  # does (10 s for tool-server data, 60 s for terminal machine calls).
+  local tool_timeout="$OWUI_TOOL_TIMEOUT"
+  [ "$tool_timeout" = stock ] && tool_timeout=
   [ -f "$WORK/webui_secret" ] || openssl rand -hex 32 | tr -d '\n' >"$WORK/webui_secret"
   # Environment as deploy/setup-alpha.sh documents it, plus test-only settings
   # (stub model, a first-signup admin, pre-granted default role).
@@ -242,7 +246,7 @@ start_owui() {
     -e OPENAI_API_BASE_URL=http://stub:9000/v1 -e OPENAI_API_KEY=stub-key \
     -e ENABLE_VERSION_UPDATE_CHECK=false -e ANONYMIZED_TELEMETRY=false -e SCARF_NO_ANALYTICS=true \
     -e DO_NOT_TRACK=true -e ENABLE_TOOL_SERVERS=true \
-    -e "AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=$OWUI_TOOL_TIMEOUT" \
+    ${tool_timeout:+-e "AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=$tool_timeout"} \
     "$OWUI_IMAGE" >/dev/null
   for _ in $(seq 1 90); do
     [ "$(docker exec "$OWUI" python -c 'import urllib.request;print(urllib.request.urlopen("http://127.0.0.1:8080/health").status)' 2>/dev/null)" = 200 ] && return 0

@@ -111,7 +111,8 @@ for dark in (False,True):
         wait('return document.querySelectorAll("#sessions > li").length === 2')
         assert js('return document.querySelectorAll(".terminal-preview").length')==1
         wait('return document.querySelector(".desktop-preview").textContent === "Preview unavailable"')
-        assert js('return document.querySelector(".desktop-preview").getBoundingClientRect().height < 60')
+        # A failed or stopped preview keeps the size of an image preview (16:10).
+        assert js('const r = document.querySelector(".desktop-preview").getBoundingClientRect(); return r.height > 100 && Math.abs(r.width / r.height - 1.6) < 0.1')
         assert js('return Array.from(document.querySelectorAll(".session-card")).every(c => c.children[0].className === "session-heading" && c.children[2].className === "session-actions")')
         assert js('return Array.from(document.querySelectorAll(".ws-text")).every(c => c.children.length === 3)')
         assert js('return document.querySelector("#status").textContent')==''
@@ -119,6 +120,9 @@ for dark in (False,True):
         screenshot('overview')
         js('window.scrollTo(0, 120); document.querySelector("#workspaces button").focus({preventScroll:true}); document.querySelector("#workspaces button").click(); return true')
         wait('return !!document.querySelector("dialog[open]")')
+        assert js('return document.querySelector("dialog h2").textContent') == 'Start workspace?'
+        assert js('return document.querySelector("dialog button[type=submit]").className') == 'primary'
+        assert js('return !/\\b\\d{1,2}\\/\\d{1,2}\\/\\d{4}\\b/.test(document.body.innerText)')
         assert js('return document.documentElement.scrollHeight <= window.innerHeight')
         assert js('return getComputedStyle(document.querySelector("dialog"),"::backdrop").position === "fixed"')
         screenshot('confirm')

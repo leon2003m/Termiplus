@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"termiplus/internal/naming"
 	"termiplus/internal/sockproxy"
@@ -174,10 +175,14 @@ func TestAdoptRemovesWrongNetwork(t *testing.T) {
 	}
 	m.mu.Lock()
 	_, offKnown := m.instances[off]
-	_, defKnown := m.instances[def]
+	defInst, defKnown := m.instances[def]
 	m.mu.Unlock()
 	if offKnown || !defKnown {
 		t.Fatalf("adopted off=%v default=%v, want false/true", offKnown, defKnown)
+	}
+	// The console's start-time features need Docker's start time.
+	if defInst.startedAt.IsZero() || time.Since(defInst.startedAt) > time.Minute {
+		t.Fatalf("adopted startedAt = %v, want Docker's start time", defInst.startedAt)
 	}
 }
 

@@ -466,7 +466,7 @@ These scripts check the services:
 
 - The hardening loop of `run.sh` checks `gateway` and `sockproxy`.
 - `validate.sh` checks `dns-forwarder`.
-- `alpha-e2e.sh` checks `mcp`, `mcp-auth` and `desk-auth`. None of them has a Docker socket.
+- `alpha-e2e.sh` checks `mcp`, `mcp-auth` (the buffering front), `mcp-oidc` and `desk-auth`. None of them has a Docker socket.
 
 ### V31 - MCP fails closed at startup
 Use `refuses`. Start the MCP image with each of these settings:

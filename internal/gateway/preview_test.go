@@ -65,6 +65,48 @@ func TestDesktopPreview(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("cache calls: %d", calls.Load())
 	}
+	// A frame captured shortly before the settle window ends keeps the short
+	// TTL; it must not become valid for 30 s once the desktop is older.
+	recaptured := func(label string) {
+		t.Helper()
+		before := calls.Load()
+		if code := get(testControlKey, "alice"); code != 200 || calls.Load() != before+1 {
+			t.Fatalf("%s: code %d, captures %d", label, code, calls.Load()-before)
+		}
+	}
+	inst.startedAt = time.Now().Add(-121 * time.Second)
+	inst.previewAt = time.Now().Add(-5 * time.Second)
+	recaptured("settle frame after the window")
+	// An adopted desktop has no startedAt; Docker's StartedAt applies.
+	h.docker.mu.Lock()
+	h.docker.ctrs[session.ID].started = time.Now().Add(-10 * time.Second).UTC().Format(time.RFC3339Nano)
+	h.docker.mu.Unlock()
+	inst.startedAt = time.Time{}
+	inst.previewAt = time.Now().Add(-5 * time.Second)
+	recaptured("adopted young desktop")
+	// A restart outside the gateway: Docker's newer start time applies.
+	inst.startedAt = time.Now().Add(-time.Hour)
+	inst.previewAt = time.Now().Add(-5 * time.Second)
+	recaptured("desktop restarted outside the gateway")
+	// Control status reports the new start time, so the console applies its
+	// ready gate and settle stamp after that restart.
+	_, list := h.control(t, http.MethodGet, "sessions", testControlKey, "alice", "")
+	var listed []sessionInfo
+	_ = json.Unmarshal([]byte(list), &listed)
+	found := false
+	for _, s := range listed {
+		if s.ID != session.ID {
+			continue
+		}
+		found = true
+		got, err := time.Parse(time.RFC3339, s.StartedAt)
+		if err != nil || time.Since(got) > time.Minute {
+			t.Fatalf("status started_at after external restart: %q", s.StartedAt)
+		}
+	}
+	if !found {
+		t.Fatalf("session %s not listed: %s", session.ID, list)
+	}
 	for _, bad := range [][]byte{[]byte("<svg/>"), bytes.Repeat([]byte{'x'}, 256<<10+1)} {
 		inst.previewAt = inst.previewAt.Add(-time.Minute)
 		data = bad
@@ -243,5 +285,22 @@ func TestImageWriteStartFailureIsNotSuccess(t *testing.T) {
 				t.Fatalf("write-start failure became an empty success: %d", w.Code)
 			}
 		})
+	}
+}
+
+func TestPreviewTTLShortWhileDesktopSettles(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		started time.Time
+		want    time.Duration
+	}{
+		{time.Time{}, 30 * time.Second},
+		{now.Add(-5 * time.Second), 3 * time.Second},
+		{now.Add(-119 * time.Second), 3 * time.Second},
+		{now.Add(-2 * time.Minute), 30 * time.Second},
+	} {
+		if got := previewTTL(c.started, now); got != c.want {
+			t.Fatalf("started %v ago: ttl %v, want %v", now.Sub(c.started), got, c.want)
+		}
 	}
 }

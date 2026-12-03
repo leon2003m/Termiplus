@@ -291,9 +291,9 @@ func TestUIWipeHome(t *testing.T) {
 // offers the console, and the confirmation is never sent another way.
 func TestPanelConsoleFallback(t *testing.T) {
 	for _, want := range []string{
-		`linkButton("Open console", consoleURL)`,
-		`con.className = "console-fallback"`,
-		`if (destructive && b.parentNode)`,
+		`consoleBtn.onclick`,
+		`if (destructive) setConsoleHint(true)`,
+		`id="open-console"`,
 	} {
 		if !strings.Contains(appHTML, want) {
 			t.Errorf("panel lacks console fallback: %q", want)
@@ -301,5 +301,8 @@ func TestPanelConsoleFallback(t *testing.T) {
 	}
 	if strings.Contains(appHTML, "_confirmed") {
 		t.Error("the panel must never put the confirmation in the arguments")
+	}
+	if n := strings.Count(appHTML, `>Open console<`); n != 1 {
+		t.Errorf("the panel must offer Open console once, found %d", n)
 	}
 }

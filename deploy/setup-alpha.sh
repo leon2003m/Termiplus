@@ -162,7 +162,7 @@ Next steps
 ==========
 1. TLS reverse proxy: $KEYCLOAK_PUBLIC_URL -> 127.0.0.1:8180 (Keycloak),
    $DESKTOP_PUBLIC_URL -> 127.0.0.1:4181 (desk-auth, console).
-   Open WebUI and the oauth2-proxies must reach $ISSUER under that same URL.
+   Open WebUI and the oauth2-proxies (mcp-oidc, desk-auth) must reach $ISSUER under that same URL.
 2. Start (TERMINAL_IMAGE = the complete desktop image; the
    mcp-users overlay enables human administration of group membership):
      docker compose -f docker-compose.yml -f docker-compose.mcp.yml \\

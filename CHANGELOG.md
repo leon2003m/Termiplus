@@ -4,13 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-12-02
+## [1.2.0] - 2026-12-03
 
 ### Added
 
 - The console has a "Wipe home" button for persistent sessions (only when the
   deployment allows home removal). Open WebUI 0.13.5 drops the confirmation of
-  the chat panel, so Restart and Reset (wipe home) fail there.
+  the chat panel, so Restart and Wipe home fail there.
   The panel now shows an "Open console" button next to a failed action. The
   person confirms the action in the console.
 - Browser E2E check `14_console_actions` covers the console's Reset and
@@ -29,6 +29,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Changed
 
+- The chat panel button "Reset (wipe home)" is now "Wipe home", the same name
+  as in the console.
 - Upgrade to Open Terminal 0.18.9 (`image/Dockerfile`) and Open WebUI 0.13.5.
   Open WebUI 0.13.5 renamed terminal servers to Machines (`/api/v1/machines/`,
   `/api/v1/configs/machines`); the test harness and the native tool contract
@@ -56,6 +58,47 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- A console preview of a new desktop no longer shows a black taskbar for 30 s.
+  A preview frame captured in the first 2 minutes after a start stays valid
+  for 3 s only. This also applies to desktops that the gateway adopts after a
+  restart, and the console keeps the shorter cache time of the gateway.
+  When a desktop restarts outside the gateway, the console sees the new
+  start time and shows "Starting…" again.
+- MCP responses are no longer cut off now and then. Open WebUI sends a POST
+  with a Content-Length body. oauth2-proxy copies that body and then reads the
+  inbound body once more. When the MCP answer came first, that read failed,
+  oauth2-proxy dropped the upstream connection, and the client got a body that
+  stopped at about 4 KB. A new small front, `mcpfront` (service `mcp-auth`),
+  reads the request body and forwards it chunked, so the race cannot happen.
+  Open WebUI still calls `http://mcp-auth:4180/`.
+- A workspace start no longer stops when the client disconnects. After a cold
+  host start, a client with a short timeout could cancel the container start,
+  and the first chat failed. The start now runs to the end, within its time
+  limit, so the next request finds the workspace ready.
+- Console and chat panel UI review. A restarted Desktop showed a mostly
+  black preview. The console now shows "Starting…" for the first 25 seconds of
+  a Desktop and loads a fresh image until it is two minutes old. A stopped
+  Desktop has the same box size as a preview.
+- The console shows a clear message after every action (restore, delete,
+  backup, reset, wipe, remove) and after an error. The message stays at the
+  top of the page and is announced by screen readers.
+- Confirmation dialogs have a title for the action ("Restore backup?",
+  "Delete backup?", "Wipe home?"). The confirm button is red when the action
+  overwrites or deletes data. The restore text is shorter.
+- Buttons follow one scheme in the console and the panel: one green or blue
+  main action, neutral buttons for the rest, red only for data loss. "Wipe
+  home" is in its own red box with a short explanation.
+- The panel shows "Open console" once, in the header. The hint for actions
+  that the chat cannot confirm is one sentence. The backup count reads "0 of
+  5 backups". Sessions show their start time, so equal names can be told apart.
+  The panel ends with space above the input bar.
+- Dates read "2026-12-02 21:47" in local time in the console and the panel.
+  The console says "backup" everywhere and no longer uses "snapshot" or "tar
+  archive". It shows each session with its preview next to the details, uses
+  the page width, and works at phone width.
+- The browser E2E takes full-page console screenshots and checks the success
+  messages, the danger style of destructive dialogs, the date format and the
+  single "Open console" button.
 - The Desktop schema annotation found the Action schema by a fixed component
   name. Open Terminal 0.18 defines an Action for the Desktop and one for the
   Browser, so the name changes and models lost the pixel guidance. The gateway
@@ -86,6 +129,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The new container `mcp-auth` joins the `owui` network. It does no
+  authentication, it passes all request headers through unchanged, and it
+  buffers at most 1 MiB per request (larger requests get 413). It has no
+  secrets and the same hardening as the other services.
+- oauth2-proxy (`mcp-oidc`) is still the only authentication point and still
+  strips `X-Forwarded-User` and `X-Forwarded-Groups`. `mcp` is still reachable
+  only from `mcp-oidc` (network `ot-mcp-auth`) and the gateway. The new
+  internal network `ot-mcp-front` connects only the front and `mcp-oidc`.
 - `GET /openapi.json` is now always served by the spec container, also when
   the request names a user. Before, the tool schema came from that user's own
   container. The user controls the processes there, and Open WebUI can cache
@@ -147,6 +198,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Upgrade notes
 
+- In `docker-compose.mcp.yml` the oauth2-proxy service is now called
+  `mcp-oidc`. The name `mcp-auth` now belongs to the new front. If you have a
+  local compose override that targets `mcp-auth` for the oauth2-proxy (for
+  example a CA bundle with `SSL_CERT_FILE`, or `OAUTH2_PROXY_*` settings), move
+  it to `mcp-oidc`. The Open WebUI URL does not change.
 - If `HOME_VOLUME_SIZE` is set now but was not when some homes were created,
   those homes have no quota and their terminals no longer start ("does not
   carry the configured quota"). Export such a home (the archive helper is

@@ -21,7 +21,7 @@ The model decides *what* to call, so nothing on the model's side may decide *whe
 ## Steps
 
 1. Plugin: bearer token, plugin key and user headers. Model-supplied `_` arguments are stripped: `integrations/openwebui/termiplus_workspaces.py:218`.
-2. oauth2-proxy (`mcp-auth`) checks the token and sets `X-Forwarded-User`/`-Groups`: `deploy/docker-compose.mcp.yml:47`.
+2. `mcpfront` (`mcp-auth`) reads the whole body (at most 1 MiB) and forwards it chunked, with no auth and no header changes: `cmd/mcpfront/main.go:newHandler`, `deploy/docker-compose.mcp.yml:57`. oauth2-proxy (`mcp-oidc`) checks the token and sets `X-Forwarded-User`/`-Groups`: `deploy/docker-compose.mcp.yml:84`. The front exists because a Content-Length POST can race in oauth2-proxy's transport and cut the response (see the comment at `writeBody`, `internal/mcp/server.go`).
 3. `ServeHTTP`: POST only, body ≤ 1 MiB, JSON-RPC 2.0, dispatch: `internal/mcp/server.go:288`.
 4. `callTool`: `Authenticate` builds the [Principal](../objects/identity/principal.md); `ids.Record` binds subject → user id and fails closed on a conflict: `server.go:385-395`, `internal/mcp/auth.go:40`. It then strips every `_` argument (`server.go:419`) and sets `_confirmed` only from the wire (`server.go:423`, `wireConfirmed` at `:460`).
 5. `invoke`: the tool's gate checks role and entitlement (refusal is audited `denied`): `server.go:482`.

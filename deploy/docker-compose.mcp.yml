@@ -4,12 +4,21 @@
 #
 # Without this overlay the gateway's /control/v1 API stays off (404).
 #
-# Authentication is done by oauth2-proxy, not by termiplus: it validates the
+# Request chain:
+#   Open WebUI -> mcp-auth (buffering front) -> mcp-oidc (oauth2-proxy) -> mcp
+# Open WebUI keeps calling http://mcp-auth:4180/. mcp-auth does no
+# authentication. It reads each request body (at most 1 MiB) and forwards it
+# chunked. Without it, a POST with a Content-Length body can race: when the
+# MCP response arrives before oauth2-proxy's transport has finished with the
+# inbound body, net/http closes that body, the transport drops the upstream
+# connection and the client gets a truncated response (cmd/mcpfront).
+#
+# Authentication is done by oauth2-proxy (mcp-oidc), not by termiplus: it validates the
 # caller's bearer JWT against the OIDC issuer (JWKS signature, iss, aud, exp)
 # and forwards X-Forwarded-User (the "sub" claim) and X-Forwarded-Groups, after
 # stripping any client-supplied copies. The MCP server trusts those headers, so
 # it must only be reachable through the proxy: it sits on ot-mcp-auth (shared
-# only with the proxy) and ot-mcp (shared only with the gateway), never on owui.
+# only with mcp-oidc) and ot-mcp (shared only with the gateway), never on owui.
 # Verified against a real Keycloak by test/integration/oidc/run.sh.
 #
 # Prerequisites:
@@ -44,7 +53,35 @@
 name: termiplus
 
 services:
+  # The endpoint Open WebUI calls. Same image as mcp; no secrets, no auth.
   mcp-auth:
+    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:-latest}
+    build: { context: .., target: mcp }
+    entrypoint: ["/mcpfront"]
+    healthcheck:
+      test: ["CMD", "/mcpfront", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    user: "65534:65534"
+    depends_on: [mcp-oidc]
+    environment:
+      FRONT_LISTEN: ":4180"
+      FRONT_UPSTREAM: http://mcp-oidc:4180
+    networks: [owui, ot-mcp-front]
+    mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 64
+
+  mcp-oidc:
     # oauth2-proxy v7.15.6
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
     read_only: true
@@ -75,7 +112,7 @@ services:
       - --http-address=0.0.0.0:4180
       - --silence-ping-logging
     secrets: [mcp_oidc_client_secret, mcp_oidc_cookie_secret]
-    networks: [ot-mcp-auth, owui]
+    networks: [ot-mcp-front, ot-mcp-auth, owui]
     mem_limit: 128m
     cpus: 0.5
     pids_limit: 64
@@ -132,6 +169,8 @@ services:
 
 networks:
   ot-mcp:
+    internal: true
+  ot-mcp-front:
     internal: true
   ot-mcp-auth:
     internal: true

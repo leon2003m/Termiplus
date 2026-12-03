@@ -207,9 +207,39 @@ func (m *manager) configHash(pol Policy, policyName string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// startHeadroom is added to startWait to bound a detached start: it covers
+// the Docker calls (inspect, create, start) around the readiness wait.
+const startHeadroom = 60 * time.Second
+
 // ensure returns a ready instance for (user, policy) or, for ephemeral
 // policies, for (user, session, policy), creating or starting it when needed.
+//
+// The work runs detached from ctx: when the client goes away (for example a
+// timeout in the caller) the caller returns at once, but the start continues
+// up to startWait+startHeadroom, so the next request finds the workspace
+// ready. The per-name lock makes a second request wait for the same start.
+// Callers reach this only after authentication.
 func (m *manager) ensure(ctx context.Context, userID, sessionID, policyName string, pol Policy) (*instance, error) {
+	type result struct {
+		inst *instance
+		err  error
+	}
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.startWait+startHeadroom)
+	ch := make(chan result, 1)
+	go func() {
+		defer cancel()
+		inst, err := m.doEnsure(dctx, userID, sessionID, policyName, pol)
+		ch <- result{inst, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.inst, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (m *manager) doEnsure(ctx context.Context, userID, sessionID, policyName string, pol Policy) (*instance, error) {
 	name := naming.Container(userID, policyName)
 	if pol.ephemeral() {
 		name = naming.Ephemeral(userID, sessionID, policyName)
@@ -319,6 +349,9 @@ func (m *manager) ensure(ctx context.Context, userID, sessionID, policyName stri
 	inst.lastUsed = time.Now()
 	if ct == nil || !ct.State.Running {
 		inst.startedAt = inst.lastUsed
+	} else {
+		// Adopted after a gateway restart: Docker knows when it started.
+		inst.startedAt = dockerStarted(ct)
 	}
 
 	m.mu.Lock()
@@ -670,10 +703,18 @@ func (m *manager) checkNetwork(ctx context.Context, name string) {
 			ephemeral: naming.EphemeralName.MatchString(name),
 			idle:      m.idleFor(pol),
 			lastUsed:  time.Now(),
+			startedAt: dockerStarted(ct),
 			desktop:   pol.Desktop,
 		}
 	}
 	m.mu.Unlock()
+}
+
+// dockerStarted is the container's start time as Docker reports it, or the
+// zero time when Docker gives none.
+func dockerStarted(ct *dockerapi.Container) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, ct.State.StartedAt)
+	return t
 }
 
 // reap stops persistent containers and deletes ephemeral ones once they have

@@ -223,11 +223,11 @@ def gw_log(since="10m"):
 
 # ---- browser helpers
 
-def shot(page, name):
+def shot(page, name, full=False):
     os.makedirs(SHOTS, exist_ok=True)
     path = os.path.join(SHOTS, re.sub(r"[^A-Za-z0-9_.-]", "_", name) + ".png")
     try:
-        page.screenshot(path=path)
+        page.screenshot(path=path, full_page=full)
     except Exception as e:  # a screenshot must never fail a check
         return "screenshot failed: %s" % e
     return "shots/" + os.path.basename(path)
@@ -282,6 +282,17 @@ def remember_terminal(page, terminal_id):
                   [list(SELECTION_KEYS), terminal_id])
 
 
+def wait_composer_idle(page, timeout=30000):
+    """Wait until the response has stopped streaming (best effort).
+
+    While Open WebUI 0.13.5 streams, the composer shows a stop button in place
+    of the voice and send buttons. A screenshot taken then shows a busy chat."""
+    try:
+        page.locator("#voice-input-button:visible, #send-message-button:visible").first.wait_for(timeout=timeout)
+    except Exception:
+        pass
+
+
 def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_before=None, fenced=True):
     """Type a script (one or more @@call lines) and wait for the stub's final text.
 
@@ -317,7 +328,8 @@ def send(page, script, timeout=240, done=("STUB-DONE", "STUB-NOTOOL"), count_bef
             continue
         # The user's own text contains none of the markers.
         if any(m in txt.split("@@call")[-1] for m in done) or any(m in txt for m in done):
-            return txt
+            wait_composer_idle(page)
+            return page.locator("#messages-container").inner_text()
     try:
         return page.locator("#messages-container").inner_text()
     except Exception:

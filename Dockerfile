@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-# Builds the gateway, the socket proxy and the MCP server. Pick one with --target:
+# Builds the gateway, the socket proxy and the MCP server (the mcp image also
+# holds /mcpfront, the request-buffering hop in front of oauth2-proxy). Pick
+# one with --target:
 #   docker build --target gateway   -t termiplus-gateway .
 #   docker build --target sockproxy -t termiplus-sockproxy .
 #   docker build --target mcp       -t termiplus-mcp .
@@ -13,7 +15,8 @@ COPY internal ./internal
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o /out/gateway ./cmd/gateway \
  && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o /out/sockproxy ./cmd/sockproxy \
- && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o /out/mcp ./cmd/mcp
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o /out/mcp ./cmd/mcp \
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${VERSION}" -o /out/mcpfront ./cmd/mcpfront
 
 # ---------------------------------------------------------------------------
 # All final images are empty except for one static binary: no shell, no
@@ -52,6 +55,8 @@ FROM base AS mcp
 LABEL org.opencontainers.image.title="termiplus-mcp" \
       org.opencontainers.image.description="MCP control plane for provisioning termiplus sessions"
 COPY --from=build /out/mcp /mcp
+# Second entrypoint of the same image: the buffering front (service mcp-auth).
+COPY --from=build /out/mcpfront /mcpfront
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/mcp", "-healthcheck"]
 ENTRYPOINT ["/mcp"]
