@@ -605,10 +605,14 @@ def backup_restore(c):
              dlg.locator("h2").inner_text() == "Restore backup?" and danger_confirm(page), dtxt[:100])
         L.shot(page, "08b_console_restore_dialog")
         console_dialog(page)
+        # Wait on the status line itself; a loose text match can end early.
+        t0 = time.time()
         try:
-            page.get_by_text("Restored ", exact=False).first.wait_for(timeout=180000)
-        except Exception:
-            pass
+            page.wait_for_function(
+                "() => /^Restored |error/.test(document.getElementById('status').textContent + ' ' + document.getElementById('status').className)",
+                timeout=180000)
+        except Exception as e:
+            c.note("restore status wait ended after %.1fs: %s" % (time.time() - t0, str(e).splitlines()[0]))
         page.wait_for_timeout(1500)
         status_txt = page.locator("#status").inner_text()
         console_shot(page, "08b_console_restored")
