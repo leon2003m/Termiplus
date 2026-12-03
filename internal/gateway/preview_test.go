@@ -88,6 +88,20 @@ func TestDesktopPreview(t *testing.T) {
 	inst.startedAt = time.Now().Add(-time.Hour)
 	inst.previewAt = time.Now().Add(-5 * time.Second)
 	recaptured("desktop restarted outside the gateway")
+	// Control status reports the new start time, so the console applies its
+	// ready gate and settle stamp after that restart.
+	_, list := h.control(t, http.MethodGet, "sessions", testControlKey, "alice", "")
+	var listed []sessionInfo
+	_ = json.Unmarshal([]byte(list), &listed)
+	for _, s := range listed {
+		if s.ID != session.ID {
+			continue
+		}
+		got, err := time.Parse(time.RFC3339, s.StartedAt)
+		if err != nil || time.Since(got) > time.Minute {
+			t.Fatalf("status started_at after external restart: %q", s.StartedAt)
+		}
+	}
 	for _, bad := range [][]byte{[]byte("<svg/>"), bytes.Repeat([]byte{'x'}, 256<<10+1)} {
 		inst.previewAt = inst.previewAt.Add(-time.Minute)
 		data = bad

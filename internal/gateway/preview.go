@@ -62,6 +62,13 @@ func (g *Gateway) servePreview(w http.ResponseWriter, r *http.Request, user, nam
 	started := inst.startedAt
 	if t := dockerStarted(ct); t.After(started) {
 		started = t
+		// Persist it so control status reports the new start time too.
+		// Lock order: previewMu, then m.mu (nothing takes them reversed).
+		g.mgr.mu.Lock()
+		if t.After(inst.startedAt) {
+			inst.startedAt = t
+		}
+		g.mgr.mu.Unlock()
 	}
 	// A frame stays valid for the TTL that applied when it was captured, so a
 	// frame from the settle window never gets the long TTL afterwards.
