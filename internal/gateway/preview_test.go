@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,7 +29,14 @@ func TestDesktopPreview(t *testing.T) {
 	}
 	var calls atomic.Int32
 	var frame bytes.Buffer
-	_ = png.Encode(&frame, image.NewRGBA(image.Rect(0, 0, 320, 200)))
+	// A painted frame: an all-black one of a young desktop means "starting".
+	painted := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	for y := 150; y < 200; y++ {
+		for x := 0; x < 320; x++ {
+			painted.Set(x, y, color.RGBA{180, 190, 200, 255})
+		}
+	}
+	_ = png.Encode(&frame, painted)
 	data := frame.Bytes()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -145,7 +154,7 @@ func TestSlowWorkspaceDoesNotBlockOtherPreviews(t *testing.T) {
 					sessions[user] = session.ID
 				}
 				var frame bytes.Buffer
-				if err := png.Encode(&frame, image.NewRGBA(image.Rect(0, 0, 320, 200))); err != nil {
+				if err := png.Encode(&frame, paintedImage(320, 200)); err != nil {
 					t.Fatal(err)
 				}
 				var slow atomic.Bool
@@ -270,7 +279,7 @@ func TestImageWriteStartFailureIsNotSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	var imageData bytes.Buffer
-	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+	if err := png.Encode(&imageData, paintedImage(1, 1)); err != nil {
 		t.Fatal(err)
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(imageData.Bytes()) }))
@@ -302,5 +311,92 @@ func TestPreviewTTLShortWhileDesktopSettles(t *testing.T) {
 		if got := previewTTL(c.started, now); got != c.want {
 			t.Fatalf("started %v ago: ttl %v, want %v", now.Sub(c.started), got, c.want)
 		}
+	}
+}
+
+func TestBlankPreviewOfYoungDesktopIsStarting(t *testing.T) {
+	var h *harness
+	h = newHarness(t, withDesktop(&h))
+	_, body := h.control(t, http.MethodPost, "sessions", testControlKey, "alice", `{"workspace":"desk"}`)
+	var session sessionInfo
+	_ = json.Unmarshal([]byte(body), &session)
+	inst := h.g.mgr.streamTarget(session.ID, "alice")
+	if inst == nil {
+		t.Fatal("missing desktop")
+	}
+	black := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	for i := 3; i < len(black.Pix); i += 4 {
+		black.Pix[i] = 255
+	}
+	painted := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	copy(painted.Pix, black.Pix)
+	for y := 150; y < 200; y++ {
+		for x := 0; x < 320; x++ {
+			painted.Set(x, y, color.RGBA{180, 190, 200, 255})
+		}
+	}
+	enc := func(im image.Image) []byte {
+		var b bytes.Buffer
+		_ = png.Encode(&b, im)
+		return b.Bytes()
+	}
+	var mu sync.Mutex
+	frame := enc(black)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = w.Write(frame)
+	}))
+	defer server.Close()
+	orig := h.g.mgr.addrFor
+	h.g.mgr.addrFor = func(name string, port int) string {
+		if name == inst.name {
+			return strings.TrimPrefix(server.URL, "http://")
+		}
+		return orig(name, port)
+	}
+	setFrame := func(b []byte) { mu.Lock(); frame = b; mu.Unlock() }
+	get := func() (int, http.Header) {
+		req, _ := http.NewRequest(http.MethodGet, h.gw.URL+"/control/v1/preview/"+session.ID, nil)
+		req.Header.Set(controlKeyHeader, testControlKey)
+		req.Header.Set("X-User-Id", "alice")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode, resp.Header
+	}
+	setAge := func(d time.Duration) {
+		h.docker.mu.Lock()
+		h.docker.ctrs[session.ID].started = time.Now().Add(-d).UTC().Format(time.RFC3339Nano)
+		h.docker.mu.Unlock()
+		inst.startedAt = time.Now().Add(-d)
+		inst.previewAt = time.Time{}
+	}
+	// Young and black: starting, and never cached.
+	setAge(10 * time.Second)
+	for i := 1; i <= 2; i++ {
+		code, hd := get()
+		if code != http.StatusServiceUnavailable || hd.Get(PreviewStateHeader) != PreviewStarting || hd.Get("Retry-After") == "" || hd.Get("Cache-Control") != "no-store" {
+			t.Fatalf("young black: %d %v", code, hd)
+		}
+		if int(calls.Load()) != i {
+			t.Fatalf("black frame was cached: %d captures", calls.Load())
+		}
+	}
+	// Young and painted: an image, as soon as it paints.
+	setFrame(enc(painted))
+	if code, _ := get(); code != 200 {
+		t.Fatalf("young painted: %d", code)
+	}
+	// Old and black: a real dark screen is shown.
+	setFrame(enc(black))
+	setAge(10 * time.Minute)
+	if code, hd := get(); code != 200 || hd.Get("Content-Type") != "image/png" {
+		t.Fatalf("old black: %d %v", code, hd)
 	}
 }

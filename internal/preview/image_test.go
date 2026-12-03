@@ -3,6 +3,7 @@ package preview
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"testing"
 )
@@ -76,5 +77,35 @@ func TestScreenEncodingStopsAtByteLimit(t *testing.T) {
 	}
 	if n, err := out.Write([]byte{1}); err == nil || n != 0 || out.Len() != MaxScreenBytes {
 		t.Fatal("encoder exceeded the byte limit")
+	}
+}
+
+func TestIsBlank(t *testing.T) {
+	enc := func(im image.Image) []byte {
+		var b bytes.Buffer
+		if err := png.Encode(&b, im); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	black := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	for i := 3; i < len(black.Pix); i += 4 {
+		black.Pix[i] = 255
+	}
+	if !IsBlank(enc(black)) {
+		t.Fatal("black frame not blank")
+	}
+	painted := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	copy(painted.Pix, black.Pix)
+	for y := 90; y < 100; y++ { // a taskbar over 10% of the screen
+		for x := 0; x < 100; x++ {
+			painted.Set(x, y, color.RGBA{200, 200, 200, 255})
+		}
+	}
+	if IsBlank(enc(painted)) {
+		t.Fatal("painted frame is blank")
+	}
+	if IsBlank([]byte("junk")) {
+		t.Fatal("invalid data is blank")
 	}
 }

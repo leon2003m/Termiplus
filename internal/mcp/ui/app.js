@@ -247,10 +247,20 @@ function desktopPreview(session) {
     image.addEventListener("error", () => {
       image.hidden = true;
       box.classList.remove("has-preview");
+      const failedSrc = image.getAttribute("src");
       image.removeAttribute("src");
-      image.dataset.failed = String(image.dataset.stamp || "");
-      label.textContent = "Preview unavailable";
+      const stamp = String(image.dataset.stamp || "");
+      label.textContent = "Loading preview…";
       label.hidden = false;
+      // An image error carries no status, so ask again: 503 with
+      // X-Preview-State "starting" is a desktop that has not painted yet. It
+      // is retried on the next refresh and shown as "Starting…".
+      fetch(failedSrc || "", { credentials: "same-origin" }).then((r) => r.status === 503 && r.headers.get("X-Preview-State") === "starting", () => false).then((starting) => {
+        if (image.getAttribute("src")) return;
+        if (starting) { label.textContent = "Starting…"; return; }
+        image.dataset.failed = stamp;
+        label.textContent = "Preview unavailable";
+      });
     });
     box.append(image);
   }

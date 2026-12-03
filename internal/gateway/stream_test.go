@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ func withDesktop(_ **harness) func(*harnessOpts) {
 func nativeScreen(t *testing.T) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	if err := png.Encode(&out, image.NewRGBA(image.Rect(0, 0, 1280, 800))); err != nil {
+	if err := png.Encode(&out, paintedImage(1280, 800)); err != nil {
 		t.Fatal(err)
 	}
 	return out.Bytes()
@@ -97,4 +98,16 @@ func TestNativeDiscoveryKeepsFeaturesSeparate(t *testing.T) {
 	if got["scratch"] != "default" || got["desk"] != "desk" || got["custom"] != "custom" || got["offline"] != "offline" {
 		t.Fatalf("feature discovery conflated: %v", got)
 	}
+}
+
+// paintedImage has a light bar at the bottom. A young desktop's all-black
+// frame means "still starting", so fixtures use this instead.
+func paintedImage(w, h int) *image.RGBA {
+	im := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := h * 3 / 4; y < h; y++ {
+		for x := 0; x < w; x++ {
+			im.Set(x, y, color.RGBA{180, 190, 200, 255})
+		}
+	}
+	return im
 }

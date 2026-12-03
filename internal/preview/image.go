@@ -82,3 +82,25 @@ func Thumbnail(data []byte) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
+
+// IsBlank reports whether a normalized preview is essentially one black
+// screen: at least 99% of its pixels are near black. A desktop that has just
+// started and has not painted yet looks like this.
+func IsBlank(data []byte) bool {
+	im, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	b := im.Bounds()
+	dark, total := 0, 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := im.At(x, y).RGBA()
+			total++
+			if r>>8 <= 16 && g>>8 <= 16 && bl>>8 <= 16 {
+				dark++
+			}
+		}
+	}
+	return total > 0 && dark*100 >= total*99
+}

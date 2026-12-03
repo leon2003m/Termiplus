@@ -26,7 +26,12 @@ Console previews use the same native `/desktop/screenshot` with `X-User-Id`,
 2 minutes after a start stays valid for 3 seconds only
 (`internal/gateway/preview.go:previewTTL`). The frame time is taken before the
 fetch; Docker's start time applies when it is newer (a restart outside the
-gateway) and is stored for control status. The console forwards the gateway's `max-age`, and `max-age=0` for an
+gateway) and is stored for control status. A frame of a desktop younger than 2 minutes that is
+(almost) all black has not been painted yet: it is not cached, and the gateway
+answers 503 with `X-Preview-State: starting` and `Retry-After`
+(`internal/preview/image.go:IsBlank`). The console proxy passes this answer on.
+The console then shows "Starting…" and asks again on the next refresh. An older
+desktop with a black screen is returned as an image. The console forwards the gateway's `max-age`, and `max-age=0` for an
 unknown form. They do not start a stopped container. `internal/preview/image.go` rejects invalid/oversized images
 and re-encodes pixels. The request deadline is five seconds. Workspace
 headers/body fetches have an independent three-second deadline. Normalized
