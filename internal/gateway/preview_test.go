@@ -93,14 +93,19 @@ func TestDesktopPreview(t *testing.T) {
 	_, list := h.control(t, http.MethodGet, "sessions", testControlKey, "alice", "")
 	var listed []sessionInfo
 	_ = json.Unmarshal([]byte(list), &listed)
+	found := false
 	for _, s := range listed {
 		if s.ID != session.ID {
 			continue
 		}
+		found = true
 		got, err := time.Parse(time.RFC3339, s.StartedAt)
 		if err != nil || time.Since(got) > time.Minute {
 			t.Fatalf("status started_at after external restart: %q", s.StartedAt)
 		}
+	}
+	if !found {
+		t.Fatalf("session %s not listed: %s", session.ID, list)
 	}
 	for _, bad := range [][]byte{[]byte("<svg/>"), bytes.Repeat([]byte{'x'}, 256<<10+1)} {
 		inst.previewAt = inst.previewAt.Add(-time.Minute)

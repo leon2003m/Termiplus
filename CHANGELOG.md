@@ -60,6 +60,8 @@ All notable changes to this project are documented here. The format is based on 
   A preview frame captured in the first 2 minutes after a start stays valid
   for 3 s only. This also applies to desktops that the gateway adopts after a
   restart, and the console keeps the shorter cache time of the gateway.
+  When a desktop restarts outside the gateway, the console sees the new
+  start time and shows "Starting…" again.
 - MCP responses are no longer cut off now and then. Open WebUI sends a POST
   with a Content-Length body. oauth2-proxy copies that body and then reads the
   inbound body once more. When the MCP answer came first, that read failed,
