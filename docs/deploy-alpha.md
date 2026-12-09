@@ -97,8 +97,8 @@ Open WebUI and the oauth2-proxies must reach the issuer (`KEYCLOAK_PUBLIC_URL/re
 For the published amd64 desktop, set these values in `deploy/.env` after you run setup:
 
 ```dotenv
-TERMIPLUS_VERSION=1.1.2
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.1.2
+TERMIPLUS_VERSION=1.2.0
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.2.0
 ```
 
 When you pin deployed images, prefer digest references. The release assets list the digests.

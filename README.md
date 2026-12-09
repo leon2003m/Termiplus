@@ -140,8 +140,8 @@ The current stable release is **1.2.0** on `main`. It targets Open WebUI 0.13.5 
 To use the published images, set these values in `deploy/.env`:
 
 ```dotenv
-TERMIPLUS_VERSION=1.1.2
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.1.2
+TERMIPLUS_VERSION=1.2.0
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.2.0
 ```
 
 Follow these rules for published images:
@@ -190,6 +190,7 @@ done
 
 # 4. Settings for compose (deploy/.env is gitignored)
 cat > deploy/.env <<ENV
+TERMIPLUS_VERSION=local   # required: tag for the images that --build creates
 TERMINAL_IMAGE=ot-desktop:0.18.9
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV
