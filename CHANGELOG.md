@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- Server admins can choose the workspace Python packages and versions of the
+  desktop image ([docs/workspace-packages.md](docs/workspace-packages.md)).
+  Copy `deploy/workspace-packages.in.example` to
+  `deploy/workspace-packages.in` (git ignores it), list packages and pins in
+  pip syntax, run `make lock-python`, then `make build`. The lock file keeps
+  hashes and `--require-hashes` stays mandatory. A stale lock stops the build
+  with "run make lock-python". `make build` now also builds the desktop image.
+  `docs/examples/workspace-derived.Dockerfile` shows the same for the released
+  image. Maintainers use `make lock-python-shipped` for the shipped locks.
+
+### Changed
+
+- **`TERMIPLUS_VERSION` is now required.** The compose files no longer default
+  the gateway, sockproxy, mcp and dns-forwarder images to `latest`. Set
+  `TERMIPLUS_VERSION` (for example in `deploy/.env`) to a release tag. For a
+  local build with `--build`, set it to any tag you like, such as `local`.
+  `deploy/setup-alpha.sh` now needs it too. It writes the value to
+  `deploy/.env` and keeps it on a re-run.
+- The desktop image build needs `--build-arg BASE=<terminal image>`. The old
+  default `termiplus-terminal:latest` is gone.
+- The Go build image in the root `Dockerfile` is pinned by digest. Updatecli
+  bumps tag and digest together.
+- Both images install Python packages from lock files with hashes
+  (`pip install --require-hashes`). This pins the Open Terminal dependencies
+  and the previously unpinned workspace packages of the desktop image.
+  Maintainers run `make lock-python-shipped` after changing
+  `OPEN_TERMINAL_VERSION` or `image/desktop/requirements-workspace.in`;
+  `make lint` checks the lock against `OPEN_TERMINAL_VERSION`.
+- The lock generator `image/lock-python.sh` installs `pip-tools` from a pinned
+  lock with hashes (`image/pip-tools.lock`, refreshed with
+  `make lock-python-tools`) instead of an unpinned `pip install`.
+- `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
+  that exercise other packages count. The reported total rose from 85.6% to
+  87.8%.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added

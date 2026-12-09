@@ -1,0 +1,33 @@
+# Direct requirements of the /opt/workspace venv (image/desktop/Dockerfile).
+# Version ranges are free here; the lock file holds the exact versions and
+# hashes. Regenerate it with image/lock-python.sh (make lock-python-shipped).
+numpy
+pandas
+scipy
+scikit-learn
+matplotlib
+seaborn
+plotly
+jupyter
+ipython
+requests
+beautifulsoup4
+lxml
+sqlalchemy
+psycopg2-binary
+pyyaml
+toml
+jsonlines
+tqdm
+rich
+openpyxl
+weasyprint
+python-docx
+python-pptx
+pypdf
+csvkit
+nbclient
+ipykernel
+pillow
+xlrd
+striprtf

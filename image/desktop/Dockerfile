@@ -1,6 +1,14 @@
 # Native Open Terminal desktop dependencies. Open Terminal starts the display
 # on demand and carries its authenticated desktop/browser APIs on port 8000.
-ARG BASE=ghcr.io/leon2003m/termiplus-terminal:latest
+# BASE has no default: pass the terminal image (tag or digest) you built or pulled,
+# e.g. --build-arg BASE=ghcr.io/leon2003m/termiplus-terminal:1.2.0
+ARG BASE
+# The workspace lock comes from this stage. A server admin replaces it with
+# --build-context workspace-lock=<dir with requirements-workspace.lock>;
+# image/build-desktop.sh does that for deploy/workspace-packages.lock.
+FROM scratch AS workspace-lock
+COPY requirements-workspace.lock /requirements-workspace.lock
+
 FROM ${BASE}
 ARG DEBIAN_FRONTEND=noninteractive
 LABEL org.opencontainers.image.title="termiplus-desktop" \
@@ -35,12 +43,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # User Python and notebooks share their libraries; the API server keeps its
 # own venv so installing workspace packages cannot replace its dependencies.
-RUN python3 -m venv /opt/workspace \
-    && /opt/workspace/bin/pip install --no-cache-dir \
-        numpy pandas scipy scikit-learn matplotlib seaborn plotly jupyter ipython \
-        requests beautifulsoup4 lxml sqlalchemy psycopg2-binary pyyaml toml \
-        jsonlines tqdm rich openpyxl weasyprint python-docx python-pptx pypdf \
-        csvkit nbclient ipykernel pillow xlrd striprtf \
+# Packages come from requirements-workspace.lock: exact versions with hashes,
+# installed with --require-hashes. Regenerate it with make lock-python-shipped.
+COPY --from=workspace-lock /requirements-workspace.lock /tmp/requirements-workspace.lock
+RUN if ! grep -q -- '--hash=sha256:' /tmp/requirements-workspace.lock; then \
+        echo "workspace lock has no hashes: create it with make lock-python" >&2; exit 1; \
+    fi \
+    && python3 -m venv /opt/workspace \
+    && /opt/workspace/bin/pip install --no-cache-dir --require-hashes --no-deps \
+        -r /tmp/requirements-workspace.lock \
+    && rm /tmp/requirements-workspace.lock \
     && /opt/workspace/bin/python -m ipykernel install --prefix=/opt/open-terminal --name=python3 \
     && chown -R 1000:1000 /opt/workspace
 RUN apt-get update && apt-get install -y --no-install-recommends \

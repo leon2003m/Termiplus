@@ -5,7 +5,12 @@
 #   WEBUI_URL=https://chat.example.com \
 #   KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 #   DESKTOP_PUBLIC_URL=https://desk.example.com \
+#   TERMIPLUS_VERSION=1.2.0 \
 #   deploy/setup-alpha.sh
+#
+# TERMIPLUS_VERSION (release tag of the images) is required. Compose needs it.
+# The script keeps the value of an earlier run in deploy/.env, so you can omit
+# it on a re-run.
 #
 # Secrets go to TERMIPLUS_SECRETS_DIR, an absolute path outside the source
 # checkout (e.g. /opt/docker/termiplus/secrets; create it first with
@@ -44,6 +49,23 @@ esac
 : "${WEBUI_URL:?set WEBUI_URL (how browsers reach Open WebUI, https://...)}"
 : "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL (https://... in front of Keycloak)}"
 : "${DESKTOP_PUBLIC_URL:?set DESKTOP_PUBLIC_URL (https://... in front of desk-auth)}"
+# Release tag of the images. Compose requires it, so keep it in deploy/.env:
+# from the environment, else from the existing deploy/.env.
+VERSION="${TERMIPLUS_VERSION:-}"
+if [ -z "$VERSION" ] && [ -f "$DEPLOY/.env" ]; then
+  VERSION="$(sed -n 's/^TERMIPLUS_VERSION=//p' "$DEPLOY/.env" | tail -n1)"
+  VERSION="${VERSION#\"}"; VERSION="${VERSION%\"}"
+  VERSION="${VERSION#\'}"; VERSION="${VERSION%\'}"
+fi
+case "$VERSION" in
+  *[[:space:]#\$]*)
+    echo "$(basename "$0"): TERMIPLUS_VERSION must be a plain release tag (no comments, spaces or variables)" >&2
+    exit 1 ;;
+esac
+if [ -z "$VERSION" ] && { [ ! -e "$DEPLOY/.env" ] || grep -q '^# written by setup-alpha.sh' "$DEPLOY/.env"; }; then
+  echo "$(basename "$0"): set TERMIPLUS_VERSION to a release tag, e.g. TERMIPLUS_VERSION=1.2.0 (compose needs it and this script writes deploy/.env)" >&2
+  exit 1
+fi
 for u in "$WEBUI_URL" "$KEYCLOAK_PUBLIC_URL" "$DESKTOP_PUBLIC_URL"; do
   case "$u" in
     https://*) ;;
@@ -152,6 +174,7 @@ fi
   echo "MCP_OIDC_ISSUER_URL=$ISSUER"
   echo "KEYCLOAK_PUBLIC_URL=$KEYCLOAK_PUBLIC_URL"
   echo "DESKTOP_PUBLIC_URL=$DESKTOP_PUBLIC_URL"
+  [ -z "$VERSION" ] || echo "TERMIPLUS_VERSION=$VERSION"
   [ -z "$SECRETS_SET" ] || echo "TERMIPLUS_SECRETS_DIR=$SECRETS"
 } >"$ENVFILE"
 [ "$ENVFILE" = /dev/stdout ] || echo "wrote    deploy/.env"

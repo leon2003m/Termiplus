@@ -140,8 +140,8 @@ The current stable release is **1.2.0** on `main`. It targets Open WebUI 0.13.5 
 To use the published images, set these values in `deploy/.env`:
 
 ```dotenv
-TERMIPLUS_VERSION=1.1.2
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.1.2
+TERMIPLUS_VERSION=1.2.0
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.2.0
 ```
 
 Follow these rules for published images:
@@ -150,6 +150,7 @@ Follow these rules for published images:
 - The complete desktop needs amd64 and Sysbox.
 - The service images and the base terminal images also support arm64.
 - Use Compose with `--no-build` to deploy published images.
+- To change the Python packages of the released desktop image, see [Workspace packages](docs/workspace-packages.md).
 
 The local builds below are an alternative for development.
 
@@ -175,7 +176,9 @@ docker info | grep -i runtimes                       # must list sysbox-runc for
 
 # 2. Build the base and complete workspace (pin your deployed image by digest)
 docker build -t ot-terminal:0.18.9 image/
-docker build --build-arg BASE=ot-terminal:0.18.9 -t ot-desktop:0.18.9 image/desktop
+image/build-desktop.sh ot-desktop:0.18.9 ot-terminal:0.18.9
+#    The desktop packages: see docs/workspace-packages.md. To change them, edit
+#    deploy/workspace-packages.in and run make lock-python before this build.
 
 # 3. Secrets, each 64 hex chars. gateway and sockproxy run as uid/gid 65534 and
 #    read them through Compose's file secrets, which keep the host file mode:
@@ -190,6 +193,7 @@ done
 
 # 4. Settings for compose (deploy/.env is gitignored)
 cat > deploy/.env <<ENV
+TERMIPLUS_VERSION=local   # required: tag for the images that --build creates
 TERMINAL_IMAGE=ot-desktop:0.18.9
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV

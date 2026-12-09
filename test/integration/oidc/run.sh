@@ -38,7 +38,7 @@ fi
 
 # The proxy image and command come from the deployment overlay itself. Only
 # mcp-oidc is read, so the base file's required variables get placeholders.
-cfg="$(cd "$ROOT/deploy" && MCP_OIDC_ISSUER_URL="$ISSUER" TERMINAL_IMAGE=unused DOCKER_GID=0 \
+cfg="$(cd "$ROOT/deploy" && MCP_OIDC_ISSUER_URL="$ISSUER" TERMINAL_IMAGE=unused DOCKER_GID=0 TERMIPLUS_VERSION=it \
   docker compose -p "$P" -f docker-compose.yml -f docker-compose.mcp.yml config --format json)"
 PROXY_IMAGE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["mcp-oidc"]["image"])' <<<"$cfg")"
 mapfile -t PROXY_ARGS < <(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["services"]["mcp-oidc"]["command"]))' <<<"$cfg")

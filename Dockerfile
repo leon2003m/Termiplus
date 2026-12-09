@@ -5,9 +5,12 @@
 #   docker build --target gateway   -t termiplus-gateway .
 #   docker build --target sockproxy -t termiplus-sockproxy .
 #   docker build --target mcp       -t termiplus-mcp .
+# The build image is pinned to tag and digest; Updatecli bumps both
+# (updatecli.d/go.yaml).
 ARG GO_VERSION=1.27
+ARG GO_IMAGE_DIGEST=sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 
-FROM golang:${GO_VERSION}-bookworm AS build
+FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS build
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
