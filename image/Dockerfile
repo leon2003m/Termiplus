@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Open Terminal (MIT) in its own venv, outside the user's PATH so the model's
 # pip installs never touch the server.
-# The lock file pins every package with hashes (make lock-python regenerates it
+# The lock file pins every package with hashes (make lock-python-shipped regenerates it
 # from OPEN_TERMINAL_VERSION). pip refuses anything without a matching hash.
 COPY requirements-open-terminal.lock /tmp/requirements-open-terminal.lock
 RUN grep -q "^open-terminal==${OPEN_TERMINAL_VERSION} " /tmp/requirements-open-terminal.lock \

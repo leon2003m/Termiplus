@@ -1,45 +1,129 @@
 #!/usr/bin/env bash
-# Regenerates the Python lock files with hashes:
+# Creates Python lock files with hashes. It runs pip-compile inside the same
+# Debian base image as image/Dockerfile, so the resolver uses the Python of the
+# image. Every hash of every release file is kept, so amd64 and arm64 wheels
+# both verify.
+#
+# Default run (maintainers): regenerates the shipped locks
 #   image/requirements-open-terminal.lock       (Open Terminal venv)
 #   image/desktop/requirements-workspace.lock   (workspace venv)
-# It runs pip-compile inside the same Debian base image as image/Dockerfile,
-# so the resolver uses the Python of the image. Every hash of every release
-# file is kept, so amd64 and arm64 wheels both verify.
-# Edit OPEN_TERMINAL_VERSION in image/Dockerfile or the .in files, then run:
-#   make lock-python
+#   Edit OPEN_TERMINAL_VERSION in image/Dockerfile or the .in files, then run:
+#     make lock-python-shipped
+#
+# Admin run: resolves the shipped workspace packages plus your additions and
+# writes one local lock file (make lock-python does this for
+# deploy/workspace-packages.in). Your pins win over the defaults;
+# a conflict fails with the resolver error of pip. Options:
+#   --add FILE          requirements file with your packages (repeat for more)
+#   --constraints FILE  constraints file (pin versions without adding packages)
+#   --out FILE          output lock file (required with --add or --constraints)
+#   --dry-run           print the plan and exit, without docker
+#     image/lock-python.sh --add my.in --out my.lock
+# See docs/workspace-packages.md.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+ADDS=()
+CONSTRAINTS=""
+OUT=""
+DRY=0
+
+die() { echo "lock-python.sh: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --add) [ $# -ge 2 ] || die "--add needs a file"; ADDS+=("$2"); shift 2 ;;
+    --constraints) [ $# -ge 2 ] || die "--constraints needs a file"; CONSTRAINTS="$2"; shift 2 ;;
+    --out) [ $# -ge 2 ] || die "--out needs a file"; OUT="$2"; shift 2 ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (see --help)" ;;
+  esac
+done
+
+CUSTOM=0
+if [ ${#ADDS[@]} -gt 0 ] || [ -n "$CONSTRAINTS" ] || [ -n "$OUT" ]; then
+  CUSTOM=1
+  [ -n "$OUT" ] || die "--out is required with --add or --constraints"
+  [ ${#ADDS[@]} -gt 0 ] || [ -n "$CONSTRAINTS" ] || die "--out needs --add or --constraints"
+  for f in "${ADDS[@]}" ${CONSTRAINTS:+"$CONSTRAINTS"}; do
+    [ -f "$f" ] || die "no such file: $f"
+  done
+  case "$OUT" in
+    *requirements-workspace.lock|*requirements-open-terminal.lock) die "--out must not name a shipped lock file" ;;
+  esac
+  [ -d "$(dirname "$OUT")" ] || die "output directory does not exist: $(dirname "$OUT")"
+fi
+
 VER="$(sed -n 's/^ARG OPEN_TERMINAL_VERSION=//p' "$HERE/Dockerfile")"
 BASE="$(sed -n 's/^ARG BASE=\(debian:.*\)$/\1/p' "$HERE/Dockerfile")"
 if [ -z "$VER" ] || [ -z "$BASE" ]; then
-  echo "cannot read OPEN_TERMINAL_VERSION or BASE from image/Dockerfile" >&2
-  exit 1
+  die "cannot read OPEN_TERMINAL_VERSION or BASE from image/Dockerfile"
+fi
+
+if [ "$DRY" = 1 ]; then
+  if [ "$CUSTOM" = 1 ]; then
+    echo "mode: custom workspace lock"
+    echo "base: $BASE"
+    echo "inputs: image/desktop/requirements-workspace.in ${ADDS[*]}"
+    echo "constraints: ${CONSTRAINTS:-none}"
+    echo "output: $OUT"
+  else
+    echo "mode: shipped locks"
+    echo "base: $BASE"
+    echo "open-terminal: $VER"
+    echo "output: image/requirements-open-terminal.lock image/desktop/requirements-workspace.lock"
+  fi
+  exit 0
 fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-printf 'open-terminal==%s\n' "$VER" > "$WORK/open-terminal.in"
 cp "$HERE/desktop/requirements-workspace.in" "$WORK/workspace.in"
+NAMES="workspace"
+if [ "$CUSTOM" = 1 ]; then
+  n=0
+  for f in "${ADDS[@]}"; do
+    n=$((n + 1))
+    cp "$f" "$WORK/add$n.in"
+    printf '%s\n' "-r add$n.in" >> "$WORK/workspace.in"
+  done
+  if [ -n "$CONSTRAINTS" ]; then
+    cp "$CONSTRAINTS" "$WORK/constraints.txt"
+    printf '%s\n' "-c constraints.txt" >> "$WORK/workspace.in"
+  fi
+else
+  printf 'open-terminal==%s\n' "$VER" > "$WORK/open-terminal.in"
+  NAMES="open-terminal workspace"
+fi
 
-docker run --rm -v "$WORK:/work" "$BASE" bash -euo pipefail -c '
+docker run --rm -e NAMES="$NAMES" -v "$WORK:/work" "$BASE" bash -euo pipefail -c '
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
     python3 python3-venv python3-pip build-essential python3-dev pkg-config >/dev/null
   python3 -m venv /tmp/tools
   /tmp/tools/bin/pip install -q pip-tools
   cd /work
-  for n in open-terminal workspace; do
+  for n in $NAMES; do
     /tmp/tools/bin/pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras \
       --no-header --annotation-style=line -o "$n.lock" "$n.in"
   done
 '
-{
-  echo "# Generated by image/lock-python.sh (make lock-python). Do not edit."
-  cat "$WORK/open-terminal.lock"
-} > "$HERE/requirements-open-terminal.lock"
-{
-  echo "# Generated by image/lock-python.sh (make lock-python). Do not edit."
-  cat "$WORK/workspace.lock"
-} > "$HERE/desktop/requirements-workspace.lock"
-echo "wrote image/requirements-open-terminal.lock and image/desktop/requirements-workspace.lock"
+
+if [ "$CUSTOM" = 1 ]; then
+  {
+    echo "# Generated by image/lock-python.sh from the shipped workspace packages plus your additions."
+    cat "$WORK/workspace.lock"
+  } > "$OUT"
+  echo "wrote $OUT"
+else
+  {
+    echo "# Generated by image/lock-python.sh (make lock-python). Do not edit."
+    cat "$WORK/open-terminal.lock"
+  } > "$HERE/requirements-open-terminal.lock"
+  {
+    echo "# Generated by image/lock-python.sh (make lock-python). Do not edit."
+    cat "$WORK/workspace.lock"
+  } > "$HERE/desktop/requirements-workspace.lock"
+  echo "wrote image/requirements-open-terminal.lock and image/desktop/requirements-workspace.lock"
+fi

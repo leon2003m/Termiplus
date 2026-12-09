@@ -1,6 +1,6 @@
 # Direct requirements of the /opt/workspace venv (image/desktop/Dockerfile).
 # Version ranges are free here; the lock file holds the exact versions and
-# hashes. Regenerate it with image/lock-python.sh (make lock-python).
+# hashes. Regenerate it with image/lock-python.sh (make lock-python-shipped).
 numpy
 pandas
 scipy

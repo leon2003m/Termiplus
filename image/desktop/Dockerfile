@@ -3,6 +3,12 @@
 # BASE has no default: pass the terminal image (tag or digest) you built or pulled,
 # e.g. --build-arg BASE=ghcr.io/leon2003m/termiplus-terminal:1.2.0
 ARG BASE
+# The workspace lock comes from this stage. A server admin replaces it with
+# --build-context workspace-lock=<dir with requirements-workspace.lock>;
+# image/build-desktop.sh does that for deploy/workspace-packages.lock.
+FROM scratch AS workspace-lock
+COPY requirements-workspace.lock /requirements-workspace.lock
+
 FROM ${BASE}
 ARG DEBIAN_FRONTEND=noninteractive
 LABEL org.opencontainers.image.title="termiplus-desktop" \
@@ -38,9 +44,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # User Python and notebooks share their libraries; the API server keeps its
 # own venv so installing workspace packages cannot replace its dependencies.
 # Packages come from requirements-workspace.lock: exact versions with hashes,
-# installed with --require-hashes. Regenerate it with make lock-python.
-COPY requirements-workspace.lock /tmp/requirements-workspace.lock
-RUN python3 -m venv /opt/workspace \
+# installed with --require-hashes. Regenerate it with make lock-python-shipped.
+COPY --from=workspace-lock /requirements-workspace.lock /tmp/requirements-workspace.lock
+RUN if ! grep -q -- '--hash=sha256:' /tmp/requirements-workspace.lock; then \
+        echo "workspace lock has no hashes: create it with make lock-python" >&2; exit 1; \
+    fi \
+    && python3 -m venv /opt/workspace \
     && /opt/workspace/bin/pip install --no-cache-dir --require-hashes --no-deps \
         -r /tmp/requirements-workspace.lock \
     && rm /tmp/requirements-workspace.lock \
