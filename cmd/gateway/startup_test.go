@@ -19,7 +19,7 @@ func TestStartupChild(t *testing.T) {
 	main()
 }
 
-const gwTestKey = "0123456789abcdef0123456789abcdef"
+const gwTestKey = "0123456789abcdef0123456789abcdef" // gitleaks:allow (fake test key)
 
 // runGatewayChild starts this test binary with a clean explicit environment.
 // An empty value in over deletes the variable.

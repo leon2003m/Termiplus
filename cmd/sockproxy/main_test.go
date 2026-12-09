@@ -25,7 +25,7 @@ func TestMainChild(t *testing.T) {
 	main()
 }
 
-const goodToken = "0123456789abcdef0123456789abcdef" // 32 chars
+const goodToken = "0123456789abcdef0123456789abcdef" // 32 chars, gitleaks:allow (fake test key)
 
 // runChild runs main() with a clean environment: validBase overlaid with
 // overrides (an empty override value removes the variable). It returns the
