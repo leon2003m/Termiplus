@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format is based on 
   the gateway, sockproxy, mcp and dns-forwarder images to `latest`. Set
   `TERMIPLUS_VERSION` (for example in `deploy/.env`) to a release tag. For a
   local build with `--build`, set it to any tag you like, such as `local`.
+  `deploy/setup-alpha.sh` now needs it too. It writes the value to
+  `deploy/.env` and keeps it on a re-run.
 - The desktop image build needs `--build-arg BASE=<terminal image>`. The old
   default `termiplus-terminal:latest` is gone.
 - The Go build image in the root `Dockerfile` is pinned by digest. Updatecli

@@ -3,7 +3,7 @@ REVISION  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 REGISTRY  ?= ghcr.io/leon2003m
 BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lock-python-shipped test-image lint check map build scan clean
+.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lock-python-shipped test-image test-deploy lint check map build scan clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -70,12 +70,15 @@ lock-python-shipped: ## Maintainers: regenerate the shipped lock files (needs do
 test-image: ## Workspace package scripts (no docker needed)
 	test/image/test_workspace_packages.sh
 
+test-deploy: ## setup-alpha.sh keeps TERMIPLUS_VERSION (no docker needed)
+	test/deploy/test_setup_alpha.sh
+
 lint: fmt-check vet staticcheck ## Go linters
-	shellcheck deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh test/image/*.sh image/desktop/files/usr/local/bin/startxfce4
+	shellcheck deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
 	hadolint Dockerfile image/Dockerfile deploy/dns-forwarder/Dockerfile image/desktop/Dockerfile docs/examples/workspace-derived.Dockerfile
 	actionlint .github/workflows/*.yml .forgejo/workflows/*.yml
 	@# Scripts that hosts and tests run directly must stay executable in git.
-	@for f in deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh .github/scripts/*.sh image/lock-python.sh image/build-desktop.sh test/image/*.sh; do \
+	@for f in deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh .github/scripts/*.sh image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh; do \
 	  git ls-files -s "$$f" | grep -q '^100755' || { echo "$$f is not executable in git (git update-index --chmod=+x $$f)"; exit 1; }; \
 	done
 	@# The Open Terminal lock must hold the version named in image/Dockerfile.
@@ -86,7 +89,7 @@ lint: fmt-check vet staticcheck ## Go linters
 	  cmp -s map/CLAUDE.md "$$f" || { echo "$$f differs from map/CLAUDE.md (run make map)"; exit 1; }; \
 	done
 
-check: lint test test-plugin test-firewall test-image## Everything CI checks on code and config
+check: lint test test-plugin test-firewall test-image test-deploy## Everything CI checks on code and config
 
 map: ## Regenerate map/AGENTS.md and map/routing.md from map/CLAUDE.md
 	cp map/CLAUDE.md map/AGENTS.md

@@ -59,6 +59,7 @@ TERMIPLUS_SECRETS_DIR=/opt/docker/termiplus/secrets \
 WEBUI_URL=https://chat.example.com \
 KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 DESKTOP_PUBLIC_URL=https://desk.example.com \
+TERMIPLUS_VERSION=1.2.0 \
 deploy/setup-alpha.sh
 sudo chown -R 65534:65534 deploy/mcp-data deploy/backups
 ```
@@ -76,7 +77,7 @@ Keep the old directory until the stack has come up cleanly on the new path.
 
 1. It creates every missing secret in that directory. It never overwrites a secret.
 2. It renders the Keycloak realm. The clients are `owui`, `termiplus-mcp` and `termiplus-desktop`. The groups are `termiplus-users`, `termiplus-persist` and `termiplus-admin`.
-3. It writes `deploy/.env`.
+3. It writes `deploy/.env`, with `TERMIPLUS_VERSION`. Compose needs this release tag. The script stops if it does not know the tag. On a re-run, it keeps the tag from the existing `deploy/.env` unless you set a new one.
 4. It prints the Open WebUI settings.
 5. It creates `deploy/mcp-data/entitlements.json`. This file denies every workspace until an admin grants them in the console.
 6. It creates `deploy/backups/` for home snapshots (mode 0700).
@@ -94,10 +95,9 @@ Open WebUI and the oauth2-proxies must reach the issuer (`KEYCLOAK_PUBLIC_URL/re
 
 ## 3. Desktop workspaces
 
-For the published amd64 desktop, set these values in `deploy/.env` after you run setup:
+For the published amd64 desktop, set this value in `deploy/.env` after you run setup. `setup-alpha.sh` has already written `TERMIPLUS_VERSION`. Change it there if the tag is wrong. A re-run of the script rewrites `deploy/.env`, so add `TERMINAL_IMAGE` again after each run:
 
 ```dotenv
-TERMIPLUS_VERSION=1.2.0
 TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.2.0
 ```
 
