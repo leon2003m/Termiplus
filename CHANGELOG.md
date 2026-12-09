@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
-- Nightly upstream updates: `scripts/upstream-check.sh` detects new Open WebUI and Open Terminal releases and rewrites the pins. `scripts/nightly.sh` runs the checks and the browser E2E in a disposable VM, merges a green bump to `dev` and can deploy it. `deploy/live-update.sh` deploys a commit to a running stack and rolls back (images and config files) when the health checks fail. The merge waits for the required CI contexts and never outlasts the hard stop; the idle guard ignores the login screen and fails closed. See [docs/nightly-updates.md](docs/nightly-updates.md).
+- Nightly upstream updates: `scripts/upstream-check.sh` detects new Open WebUI and Open Terminal releases and rewrites the pins. `scripts/nightly.sh` runs the checks and the browser E2E in a disposable VM, merges a green bump to `dev` and can deploy it. `deploy/live-update.sh` deploys a commit to a running stack and rolls back (images and config files) when the health checks fail. After an Open Terminal bump it regenerates the shipped Python locks in the bump commit. The merge waits for the required CI contexts and never outlasts the hard stop, then merges locally under the maintainer identity (the Forgejo merge API would write the bot identity); the idle guard ignores the login screen and fails closed. See [docs/nightly-updates.md](docs/nightly-updates.md).
 - Server admins can choose the workspace Python packages and versions of the
   desktop image ([docs/workspace-packages.md](docs/workspace-packages.md)).
   Copy `deploy/workspace-packages.in.example` to

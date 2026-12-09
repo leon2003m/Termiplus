@@ -2,8 +2,8 @@
 # shellcheck disable=SC2317,SC2153 # functions run from traps; VM_START is a config key
 # Nightly upstream update: detect new Open WebUI / Open Terminal releases, bump
 # the pins, run every check (make check plus the browser E2E in a disposable
-# VM) and, only if all is green, merge to dev through the Forgejo API and
-# optionally deploy.
+# VM) and, only if all is green, merge to dev with a local git merge (author and
+# committer from GIT_NAME and GIT_EMAIL) and optionally deploy.
 #
 #   NIGHTLY_CONF=/path/to/nightly.conf scripts/nightly.sh [--dry-run] [--force-window]
 #
@@ -23,7 +23,9 @@
 #     WORK_DIR        (required) path of the temporary worktree; it is removed at the end
 #     STATE_DIR       (required) holds the state file (last green dev commit) and the log
 #     ARTIFACT_DIR    (required) base dir; each run writes to <dir>/<YYYY-MM-DD-HHMM>
-#     GIT_NAME, GIT_EMAIL  author of the bump commit (default: git config of REPO_DIR)
+#     GIT_NAME, GIT_EMAIL  author and committer of the bump commit and of the merge
+#                     commit on dev (default: git config of REPO_DIR). The GitHub
+#                     mirror gate needs the maintainer identity here.
 #
 #   Guards (each one ends the run quietly with a logged reason)
 #     WINDOW_START    earliest start, HH:MM            (default 01:00)
@@ -56,10 +58,15 @@
 #     VM_WAIT_SECONDS seconds to wait for ssh        (default 300)
 #     E2E_ARGS        run.sh arguments               (default all)
 #     CHECK_CMD       local checks in WORK_DIR       (default make check)
+#     LOCK_CMD        runs in WORK_DIR after an Open Terminal bump and regenerates
+#                     the shipped Python locks (needs docker). If it fails, the run
+#                     is red and no PR is opened     (default make lock-python-shipped)
 #
 #   Forgejo and merge
 #     FORGE_API       (required) command that calls the Forgejo API with auth, used as
-#                     $FORGE_API METHOD PATH [curl options]
+#                     $FORGE_API METHOD PATH [curl options]. The merge itself is a
+#                     local git merge, because the Forgejo merge API would write the
+#                     bot identity. The script pushes dev with the origin credentials.
 #     FORGE_OWNER, FORGE_REPO  (required) repository of the pull request
 #     CI_WAIT_MINUTES wait for the required CI on the PR commit (default 45); the wait
 #                     never outlasts the hard stop (the run deadline)
@@ -131,6 +138,7 @@ GAME_PATTERN="${GAME_PATTERN:-steamapps/common/|gamescope|(^|/)wineserver|(^|/)w
 VM_WAIT_SECONDS="${VM_WAIT_SECONDS:-300}"
 E2E_ARGS="${E2E_ARGS:-all}"
 CHECK_CMD="${CHECK_CMD:-make check}"
+LOCK_CMD="${LOCK_CMD:-make lock-python-shipped}"
 CI_WAIT_MINUTES="${CI_WAIT_MINUTES:-45}"
 CI_POLL_SECONDS="${CI_POLL_SECONDS:-30}"
 AUTO_DEPLOY="${AUTO_DEPLOY:-0}"
@@ -232,11 +240,17 @@ for c in req:
 print("success" if ok else "pending")' "$1" "$2"
 }
 
-# merge_pr <pr-number> <head-sha> <body-file>: merges only if the head is still that sha.
-merge_pr() {
-  printf '{"Do":"merge","head_commit_id":"%s"}\n' "$2" >"$3"
+# pr_field <pr-number> <out-file> <key>: GET the pull request, print one field of
+# the response (dotted key, for example head.sha). Fails when the call fails.
+pr_field() {
   # shellcheck disable=SC2086
-  $FORGE_API POST "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$1/merge" -H 'Content-Type: application/json' -d "@$3"
+  $FORGE_API GET "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$1" >"$2" 2>>"${ART:-/dev/null}/forge.log" || return 1
+  python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."):
+    d = d.get(k) if isinstance(d, dict) else None
+print("" if d is None else str(d).lower() if isinstance(d, bool) else d)' "$2" "$3"
 }
 
 # open_pr_for <branch-prefix>: prints the number of an open PR whose head branch
@@ -373,6 +387,68 @@ guard_games() {
   [ -z "$hit" ] || guard_skip "a game process matches GAME_PATTERN (pid $hit)"
 }
 
+remaining() { echo $((DEADLINE - $(date +%s))); }
+
+# local_merge <pr> <pr-sha> <dev-sha> <branch>: run in the worktree. Merges the PR
+# commit into dev with git merge --no-ff and the GIT_NAME/GIT_EMAIL identity, pushes
+# dev, makes sure Forgejo shows the PR as merged and sets MERGED_SHA. The Forgejo
+# merge API is not used: it would write the bot identity, which the GitHub mirror
+# gate rejects. Guards: the PR head is still the tested commit, and dev did not move
+# since the tested base (a moved dev leaves the PR open for a manual merge).
+# On failure it sets MERGE_ERR and returns 1.
+local_merge() {
+  local pr="$1" pr_sha="$2" dev_sha="$3" branch="$4" head_now merged local_sha pr_merge_sha
+  local -a who=()
+  [ -z "${GIT_NAME:-}" ] || who+=(-c "user.name=$GIT_NAME")
+  [ -z "${GIT_EMAIL:-}" ] || who+=(-c "user.email=$GIT_EMAIL")
+  head_now="$(pr_field "$pr" "$ART/pr-check.json" head.sha || true)"
+  [ "$head_now" = "$pr_sha" ] || { MERGE_ERR="head of PR #$pr moved (or the API failed), PR left open, nothing merged or deployed"; return 1; }
+  git fetch --quiet origin dev || { MERGE_ERR="fetch of dev failed, PR #$pr left open, nothing merged"; return 1; }
+  [ "$(git rev-parse --verify origin/dev)" = "$dev_sha" ] \
+    || { MERGE_ERR="dev moved during the run, PR #$pr left open for a manual merge, nothing deployed"; return 1; }
+  git checkout -q --detach "$dev_sha"
+  if ! git "${who[@]}" merge --no-ff -q -m "Merge pull request 'chore(upstream): Open WebUI $OWUI_LAT, Open Terminal $OT_LAT' (#$pr) from $branch into dev" "$pr_sha" >>"$ART/merge.log" 2>&1; then
+    git merge --abort >/dev/null 2>&1 || true
+    MERGE_ERR="local merge of PR #$pr failed, PR left open, nothing deployed"; return 1
+  fi
+  local_sha="$(git rev-parse HEAD)"
+  git push --quiet origin "$local_sha:refs/heads/dev" >>"$ART/merge.log" 2>&1 \
+    || { MERGE_ERR="push of the merge to dev failed (rejected?), PR #$pr left open, nothing deployed"; return 1; }
+  # Forgejo marks the PR merged when it sees the push. Wait for that; close it if it does not.
+  merged=""
+  for _ in 1 2 3 4 5 6; do
+    merged="$(pr_field "$pr" "$ART/pr-after.json" merged || true)"
+    [ "$merged" = true ] && break
+    sleep "${MERGE_POLL_SECONDS:-5}"
+  done
+  if [ "$merged" != true ]; then
+    log "Forgejo did not mark PR #$pr merged, closing it"
+    printf '{"state":"closed"}\n' >"$ART/pr-close.json"
+    # shellcheck disable=SC2086
+    $FORGE_API PATCH "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$pr" -H 'Content-Type: application/json' -d "@$ART/pr-close.json" >/dev/null 2>>"$ART/forge.log" \
+      || log "could not close PR #$pr"
+  fi
+  pr_merge_sha="$(pr_field "$pr" "$ART/pr-after.json" merge_commit_sha || true)"
+  if [[ "$pr_merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    [ "$pr_merge_sha" = "$local_sha" ] \
+      || { MERGE_ERR="merge_commit_sha of PR #$pr differs from the pushed merge, nothing deployed"; return 1; }
+    MERGED_SHA="$pr_merge_sha"
+  else
+    log "PR has no merge_commit_sha, using the pushed merge commit"
+    MERGED_SHA="$local_sha"
+  fi
+}
+
+# regen_locks: run in the worktree after an Open Terminal bump. Sets LOCK_ERR on failure.
+regen_locks() {
+  local rem lrc=0
+  log "regenerating the shipped locks: $LOCK_CMD"
+  rem="$(remaining)"
+  [ "$rem" -gt 0 ] || { LOCK_ERR="timeout before the lock regeneration, nothing pushed, artifacts: $ART"; return 1; }
+  (cd "$WORK_DIR" && timeout --foreground -k 30 "$rem" bash -c "$LOCK_CMD") >"$ART/lock.log" 2>&1 || lrc=$?
+  [ "$lrc" = 0 ] || { LOCK_ERR="lock regeneration failed (exit $lrc), no PR, nothing pushed or deployed, log: $ART/lock.log"; return 1; }
+}
+
 # Tests source this file to call the functions above.
 if [ "${NIGHTLY_SOURCE_ONLY:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 
@@ -418,6 +494,7 @@ get() { sed -n "s/^$1=//p" <<<"$detect_out"; }
 OWUI_CUR="$(get OWUI_CURRENT)"; OWUI_LAT="$(get OWUI_LATEST)"
 OT_CUR="$(get OT_CURRENT)"; OT_LAT="$(get OT_LATEST)"; NEWER="$(get NEWER)"
 OWUI_NEW="$(get OWUI_NEWER)"
+OT_NEW="$(get OT_NEWER)"
 log "pins: OWUI $OWUI_CUR (latest $OWUI_LAT), OT $OT_CUR (latest $OT_LAT)"
 
 if [ "$NEWER" = 0 ] && [ "$DEV_SHA" = "$LAST_GREEN" ]; then
@@ -437,7 +514,9 @@ PLAN (dry run, nothing was changed)
   1. fetch origin/dev, worktree in WORK_DIR
   2. upstream-check --apply, then: $CHECK_CMD
   3. start VM, wait for ssh, remote.sh BUILD=1 $E2E_ARGS, always stop VM
-  4. green: commit on $BRANCH, push that branch, open PR to dev, wait for CI, merge
+  4. green: commit on $BRANCH (with regenerated locks after an Open Terminal bump:
+     ${LOCK_CMD}), push that branch, open PR to dev, wait for CI, merge locally
+     (git merge --no-ff, maintainer identity) and push dev
   5. AUTO_DEPLOY=$AUTO_DEPLOY: ${OWUI_HOOK:+OWUI hook only after live-update; }live-update.sh when 1
   6. notify with a one-line result
 EOF
@@ -490,8 +569,6 @@ finish_red() { # finish_red <text>
   exit 1
 }
 
-remaining() { echo $((DEADLINE - $(date +%s))); }
-
 if [ -e "$WORK_DIR" ]; then
   git -C "$REPO_DIR" worktree remove --force "$WORK_DIR" >/dev/null 2>&1 || rm -rf "$WORK_DIR"
 fi
@@ -501,6 +578,10 @@ WT_CREATED=1
 
 if [ "$NEWER" = 1 ]; then
   "$SCRIPT_DIR/upstream-check.sh" --apply --root "$WORK_DIR" >"$ART/upstream-apply.txt"
+  if [ "$OT_NEW" = 1 ]; then
+    # make lint fails when the shipped lock does not match OPEN_TERMINAL_VERSION.
+    regen_locks || finish_red "$LOCK_ERR"
+  fi
 fi
 
 log "running: $CHECK_CMD"
@@ -566,6 +647,9 @@ case "$BRANCH" in chore/upstream-*) ;; *) finish_red "unsafe branch name, nothin
 cd "$WORK_DIR"
 git checkout -q -b "$BRANCH"
 git add image/Dockerfile test/integration/owui-browser/run.sh
+if [ "$OT_NEW" = 1 ]; then
+  git add image/requirements-open-terminal.lock image/desktop/requirements-workspace.lock
+fi
 author=()
 [ -z "${GIT_NAME:-}" ] || author+=(-c "user.name=$GIT_NAME")
 [ -z "${GIT_EMAIL:-}" ] || author+=(-c "user.email=$GIT_EMAIL")
@@ -604,10 +688,7 @@ while :; do
 done
 log "CI is green"
 
-merge_pr "$PR_NUM" "$PR_SHA" "$ART/pr-merge.json" >"$ART/pr-merge-response.txt" 2>>"$ART/forge.log" \
-  || finish_red "merge of PR #$PR_NUM failed (or the head moved), PR left open, nothing deployed"
-git -C "$REPO_DIR" fetch --quiet origin dev
-MERGED_SHA="$(git -C "$REPO_DIR" rev-parse --verify origin/dev)"
+local_merge "$PR_NUM" "$PR_SHA" "$DEV_SHA" "$BRANCH" || finish_red "$MERGE_ERR"
 echo "$MERGED_SHA" >"$STATE_FILE"
 SUMMARY="OWUI $OWUI_LAT + OT $OT_LAT green, merged to dev"
 log "$SUMMARY ($MERGED_SHA)"

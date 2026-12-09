@@ -11,14 +11,21 @@ The repository holds the tools. The host timer and the host config live outside 
 3. `scripts/upstream-check.sh` reads the pins and asks the GitHub API for the latest release of each upstream. Prereleases and drafts are ignored. A pin is never lowered.
 4. If nothing is new and `dev` has not moved since the last green run, the run ends.
    If an open pull request from a `chore/upstream-*` branch exists for the same target versions, the run ends quietly. The script notifies once ("PR #N for these versions is still open"). If the branch exists on `origin` without an open pull request, the run also ends quietly and notifies once. The script never creates a second branch for the same versions.
-5. The script creates a worktree of `origin/dev`, applies the new pins and runs `make check`. Any finding of `make check` fails the run. No allowlist or bypass is ever added.
+5. The script creates a worktree of `origin/dev` and applies the new pins. After an Open Terminal bump it runs `LOCK_CMD` (default `make lock-python-shipped`, needs docker). This regenerates the shipped locks, so the lock matches `OPEN_TERMINAL_VERSION` and `make lint` passes. If the lock regeneration fails, the run is red and no pull request is opened. Then the script runs `make check`. Any finding of `make check` fails the run. No allowlist or bypass is ever added.
 6. The script starts the VM, waits for ssh and runs `test/integration/owui-browser/remote.sh` with `BUILD=1`. The VM is always stopped at the end, also after a failure or a timeout.
-7. If all is green, the script commits the bump on `chore/upstream-owui-<v>-ot-<v>` and pushes only that branch. It never pushes `main`, never force-pushes and never creates tags.
-8. The script opens a pull request to `dev` through the Forgejo API. It polls the commit status. The combined state must be `success`. Each context in `REQUIRED_CONTEXTS` must also be present with state `success`. The default contexts are `CI / lint (pull_request)` and `CI / test (pull_request)`. The merge request carries `head_commit_id`, so Forgejo refuses the merge if the branch moved. The CI wait ends at the hard stop at the latest. If CI fails or the wait ends, the pull request stays open, the run is red and nothing is merged.
+7. If all is green, the script commits the bump on `chore/upstream-owui-<v>-ot-<v>` and pushes only that branch. The commit holds the pins and, after an Open Terminal bump, both shipped lock files (`image/requirements-open-terminal.lock`, `image/desktop/requirements-workspace.lock`). It never pushes `main`, never force-pushes and never creates tags.
+8. The script opens a pull request to `dev` through the Forgejo API. It polls the commit status. The combined state must be `success`. Each context in `REQUIRED_CONTEXTS` must also be present with state `success`. The default contexts are `CI / lint (pull_request)` and `CI / test (pull_request)`. The CI wait ends at the hard stop at the latest. If CI fails or the wait ends, the pull request stays open, the run is red and nothing is merged.
+   The script then merges locally. It does not use the Forgejo merge API, because that API writes the bot identity and the GitHub mirror gate rejects it. The script checks that the pull request head is still the tested commit and that `dev` has not moved since the run started. Otherwise it leaves the pull request open and the run is red. Then it runs `git merge --no-ff` in the worktree and pushes the result to `dev`. Author and committer are `GIT_NAME` and `GIT_EMAIL`. These must be the maintainer identity. Forgejo marks the pull request merged when it sees the push. If it does not do so within 30 seconds, the script closes the pull request. The merged commit is `merge_commit_sha` of the pull request. If that value differs from the pushed commit, the run is red and nothing is deployed.
 9. If `AUTO_DEPLOY=1`, the script runs `deploy/live-update.sh`. If that succeeds and the Open WebUI version changed, it calls `$OWUI_HOOK <version>`. If `live-update.sh` fails, the hook is not called.
 10. The script sends one short message through `NOTIFY`. The message holds no secret.
 
 If a run is red, nothing is pushed, merged or deployed. The message names the failed check and the artifact directory.
+
+## Python locks
+
+The shipped Python locks hold hashes and must match the pins. `make lint` fails if `image/requirements-open-terminal.lock` does not match `OPEN_TERMINAL_VERSION`. The nightly run therefore regenerates both shipped locks in the bump commit. If you run `scripts/upstream-check.sh --apply` by hand after an Open Terminal bump, run `make lock-python-shipped` too.
+
+Open question: the workspace lock (`image/desktop/requirements-workspace.lock`) is only regenerated together with an Open Terminal bump. Transitive packages in it can age without a bump. A nightly refresh without a version bump would open a pull request on every dependency change, with no upstream release to review. This does not fit the design of the run. Use a separate, reviewed job for it, or run `make lock-python-shipped` by hand.
 
 ## Pins
 
@@ -76,10 +83,10 @@ The skip line in the log names the session id, the type and the `IdleHint` value
 
 The file is a shell `KEY=value` file. Keep it private. `scripts/nightly.conf.example` shows every key with a neutral value. The header of `scripts/nightly.sh` documents each key.
 
-- Repository: `REPO_DIR`, `WORK_DIR`, `STATE_DIR`, `ARTIFACT_DIR`, `GIT_NAME`, `GIT_EMAIL`.
+- Repository: `REPO_DIR`, `WORK_DIR`, `STATE_DIR`, `ARTIFACT_DIR`, `GIT_NAME`, `GIT_EMAIL` (author and committer of the bump and merge commits; use the maintainer identity).
 - Guards: `WINDOW_START`, `LATEST_START`, `LOCK_FILE`, `IDLE_GUARD`, `IDLE_USER`, `IDLE_MIN_MINUTES`, `BUSY_FILE`, `MIN_MEM_GB`, `GAME_PATTERN`.
 - Limits: `HARD_STOP`, `MAX_MINUTES`.
-- VM: `VM_START`, `VM_STOP`, `VM_SSH`, `VM_WAIT_SECONDS`, `E2E_ARGS`, `CHECK_CMD`.
+- VM: `VM_START`, `VM_STOP`, `VM_SSH`, `VM_WAIT_SECONDS`, `E2E_ARGS`, `CHECK_CMD`, `LOCK_CMD`.
 - Forgejo: `FORGE_API`, `FORGE_OWNER`, `FORGE_REPO`, `CI_WAIT_MINUTES`, `CI_POLL_SECONDS`, `REQUIRED_CONTEXTS`.
 - Deploy and report: `AUTO_DEPLOY` (default 0), `LIVE_UPDATE_CONF`, `OWUI_HOOK`, `NOTIFY`.
 

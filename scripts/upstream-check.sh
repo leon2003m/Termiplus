@@ -13,6 +13,7 @@
 # Output (stdout, KEY=VALUE, one per line):
 #   OWUI_CURRENT OWUI_LATEST OWUI_NEWER  OT_CURRENT OT_LATEST OT_NEWER  NEWER
 #   and with --apply also APPLIED=<space separated list: owui ot, or empty>
+# An Open Terminal bump also needs `make lock-python-shipped` (scripts/nightly.sh runs it).
 #
 # Exit codes:
 #   0  up to date (or --apply finished)   10 newer release available (report)
@@ -114,6 +115,7 @@ if [ "$APPLY" = 1 ]; then
     sed -i "s#^\\(ARG OPEN_TERMINAL_VERSION=\\)[0-9][0-9.]*\$#\\1${OT_LAT}#" "$DOCKERFILE"
     [ "$(current_ot)" = "$OT_LAT" ] || die 4 "could not rewrite the Open Terminal pin"
     APPLIED="${APPLIED:+$APPLIED }ot"
+    echo "upstream-check: regenerate the shipped locks now: make lock-python-shipped (needs docker); make lint fails without it" >&2
   fi
 fi
 

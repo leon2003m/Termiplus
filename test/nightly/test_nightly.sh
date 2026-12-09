@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2030,SC2031,SC2317,SC2015 # subshells source the script on purpose
-# Stub tests for scripts/nightly.sh: idle guard, CI status evaluation, merge body,
-# skip counter. No VM, no network. Run: test/nightly/test_nightly.sh
+# Stub tests for scripts/nightly.sh: idle guard, CI status evaluation, local merge,
+# lock regeneration, skip counter. No VM, no network. Run: test/nightly/test_nightly.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 T="$(mktemp -d)"
@@ -118,21 +118,17 @@ chk "contexts success but combined pending -> pending" pending \
 chk "empty REQUIRED_CONTEXTS uses combined only" success "$(ev '{"state":"success","statuses":[]}' "")"
 chk "garbage -> pending" pending "$(ev 'not json' "$ctx")"
 
-# --- merge body and open-PR lookup through a fake FORGE_API
+# --- fake FORGE_API: GET pulls/<n> answers from $T/pr.json, everything else is logged
 cat >"$T/forge" <<EOF2
 #!/usr/bin/env bash
 # fake FORGE_API: METHOD PATH [curl options]
 echo "\$1 \$2" >>"$T/forge.calls"
-if [ "\$1" = GET ]; then cat "$T/forge.get"; exit 0; fi
-while [ \$# -gt 0 ]; do case "\$1" in -d) cp "\${2#@}" "$T/forge.body"; shift ;; esac; shift; done
+if [ "\$1" = GET ]; then
+  case "\$2" in */pulls/[0-9]*) cat "$T/pr.json" ;; *) cat "$T/forge.get" ;; esac
+  exit 0
+fi
 EOF2
 chmod +x "$T/forge"
-( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
-  # shellcheck disable=SC1091
-  . "$ROOT/scripts/nightly.sh" --force-window
-  merge_pr 7 abc123 "$T/body.json" )
-if grep -q '"Do":"merge"' "$T/forge.body" && grep -q '"head_commit_id":"abc123"' "$T/forge.body" \
-  && grep -q 'POST /repos/o/r/pulls/7/merge' "$T/forge.calls"; then ok "merge body has Do and head_commit_id"; else bad "merge body"; fi
 
 echo '[{"number":4,"head":{"ref":"chore/upstream-owui-1.2-ot-3.4"}},{"number":5,"head":{"ref":"feature/x"}}]' >"$T/forge.get"
 got="$( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
@@ -145,6 +141,91 @@ got="$( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
   . "$ROOT/scripts/nightly.sh" --force-window
   open_pr_for chore/upstream-owui-9-ot-9 )"
 chk "no open PR for other versions" "" "$got"
+
+# --- local merge: identity, push to dev, guards (real git, local bare origin)
+GIT_ID_NAME="Test Maintainer"; GIT_ID_EMAIL="maint@example.invalid"
+gitq() { git -c user.name=Setup -c user.email=setup@example.invalid "$@"; }
+mk_repo() { # mk_repo <dir>: bare origin + clone with dev and a PR branch; sets DEV PRSHA
+  rm -rf "$1"; mkdir -p "$1"
+  git init -q --bare -b dev "$1/origin.git"
+  git clone -q "$1/origin.git" "$1/w" 2>/dev/null
+  ( cd "$1/w" && git checkout -q -b dev && echo a >a && git add a && gitq commit -q -m base && git push -q origin dev
+    git checkout -q -b chore/upstream-x && echo b >b && git add b && gitq commit -q -m bump \
+    && git push -q origin chore/upstream-x && git checkout -q dev )
+  DEV="$(git -C "$1/w" rev-parse dev)"; PRSHA="$(git -C "$1/w" rev-parse chore/upstream-x)"
+}
+# lm_run <repo-dir> <pr.json>: run local_merge in the clone; prints "rc|MERGE_ERR|MERGED_SHA"
+lm_run() {
+  cp "$2" "$T/pr.json"; : >"$T/forge.calls"; mkdir -p "$T/art"
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1 GIT_NAME="$GIT_ID_NAME" GIT_EMAIL="$GIT_ID_EMAIL" MERGE_POLL_SECONDS=0
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/nightly.sh" --force-window
+    cd "$1/w" || exit
+    ART="$T/art"; OWUI_LAT=1.2; OT_LAT=3.4; MERGE_ERR=""; MERGED_SHA=""
+    rc=0; local_merge 7 "$PRSHA" "$DEV" chore/upstream-x 2>/dev/null || rc=$?
+    echo "$rc|$MERGE_ERR|$MERGED_SHA" )
+}
+mk_repo "$T/r1"
+echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":true,\"merge_commit_sha\":\"\"}" >"$T/pr-ok.json"
+res="$(lm_run "$T/r1" "$T/pr-ok.json")"
+newdev="$(git -C "$T/r1/origin.git" rev-parse dev)"
+chk "local merge succeeds" 0 "${res%%|*}"
+[ "$newdev" != "$DEV" ] && ok "dev on origin moved" || bad "dev did not move"
+chk "merge commit has two parents" 2 "$(git -C "$T/r1/origin.git" log -1 --format=%P dev | wc -w | tr -d ' ')"
+chk "merge author and committer are the configured identity" \
+  "$GIT_ID_NAME <$GIT_ID_EMAIL> | $GIT_ID_NAME <$GIT_ID_EMAIL>" \
+  "$(git -C "$T/r1/origin.git" log -1 --format='%an <%ae> | %cn <%ce>' dev)"
+chk "MERGED_SHA falls back to the pushed merge when the PR has none" "$newdev" "${res##*|}"
+grep -q 'POST .*/merge' "$T/forge.calls" && bad "Forgejo merge API was called" || ok "Forgejo merge API not called"
+grep -q PATCH "$T/forge.calls" && bad "merged PR was closed again" || ok "PR already merged is not closed"
+
+# merge_commit_sha from the PR is used when valid and equal to the pushed merge
+mk_repo "$T/r2"
+git -C "$T/r2/w" fetch -q origin
+# precompute the merge sha by merging in a scratch clone is not stable (timestamps), so test mismatch instead
+echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":false,\"merge_commit_sha\":\"$(printf 'f%.0s' {1..40})\"}" >"$T/pr-bad.json"
+res="$(lm_run "$T/r2" "$T/pr-bad.json")"
+chk "merge_commit_sha mismatch fails closed" 1 "${res%%|*}"
+grep -q 'PATCH /repos/o/r/pulls/7' "$T/forge.calls" && ok "unmerged PR is closed after the push" || bad "PR not closed"
+
+# head moved
+mk_repo "$T/r3"
+echo '{"head":{"sha":"0000000000000000000000000000000000000000"},"merged":false}' >"$T/pr-moved.json"
+res="$(lm_run "$T/r3" "$T/pr-moved.json")"
+chk "moved PR head: no merge" 1 "${res%%|*}"
+chk "moved PR head: dev unchanged" "$DEV" "$(git -C "$T/r3/origin.git" rev-parse dev)"
+
+# dev moved since the tested base
+mk_repo "$T/r4"
+( cd "$T/r4/w" && echo c >c && git add c && gitq commit -q -m other && git push -q origin dev )
+git -C "$T/r4/w" reset -q --hard "$DEV"
+echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":false}" >"$T/pr-ok2.json"
+res="$(lm_run "$T/r4" "$T/pr-ok2.json")"
+chk "dev moved: no merge" 1 "${res%%|*}"
+[[ "$res" == *"dev moved"* ]] && ok "dev moved is reported" || bad "dev moved message ($res)"
+
+# --- lock regeneration after an Open Terminal bump (stub LOCK_CMD)
+lock_case() { # lock_case <LOCK_CMD> -> prints rc|LOCK_ERR
+  mkdir -p "$T/lockwork" "$T/art"
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/nightly.sh" --force-window
+    WORK_DIR="$T/lockwork"; ART="$T/art"; DEADLINE=$(($(date +%s) + 60)); LOCK_CMD="$1"; LOCK_ERR=""
+    rc=0; regen_locks 2>/dev/null || rc=$?
+    echo "$rc|$LOCK_ERR" )
+}
+rm -f "$T/lockwork/lock-ran"
+res="$(lock_case 'touch lock-ran')"
+[ "${res%%|*}" = 0 ] && [ -f "$T/lockwork/lock-ran" ] && ok "lock command runs in the worktree" || bad "lock command ($res)"
+res="$(lock_case 'echo no docker >&2; exit 3')"
+chk "failing lock command fails closed" 1 "${res%%|*}"
+[[ "$res" == *"exit 3"* ]] && ok "lock failure names the exit code" || bad "lock failure message ($res)"
+
+# --- upstream-check bump + lock in one commit: the default LOCK_CMD is the make target
+grep -q '^LOCK_CMD="${LOCK_CMD:-make lock-python-shipped}"' "$ROOT/scripts/nightly.sh" && ok "default LOCK_CMD is make lock-python-shipped" || bad "default LOCK_CMD"
+if grep -q 'regen_locks || finish_red' "$ROOT/scripts/nightly.sh" && grep -q 'git add image/Dockerfile.*' "$ROOT/scripts/nightly.sh" \
+  && grep -q 'git add image/requirements-open-terminal.lock image/desktop/requirements-workspace.lock' "$ROOT/scripts/nightly.sh"; then
+  ok "bump commit stages both shipped locks"; else bad "bump commit lock staging"; fi
 
 # --- skip counter: notify on the 3rd skip, not before
 rm -f "$T/notified" "$T/state/skip-count"
