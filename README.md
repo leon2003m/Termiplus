@@ -151,7 +151,7 @@ Follow these rules for published images:
 - The service images and the base terminal images also support arm64.
 - Use Compose with `--no-build` to deploy published images.
 - To change the Python packages of the released desktop image, see [Workspace packages](docs/workspace-packages.md).
-- Before a production deploy, read the [admin hardening guide](docs/admin-hardening.md) for confidential workspaces and the Open WebUI checklist.
+- Before a production deploy, read the [admin guide](docs/admin-hardening.md) for confidential workspaces and the Open WebUI items that termiplus depends on.
 
 The local builds below are an alternative for development.
 

@@ -1,9 +1,9 @@
-# Admin guide: confidential workspaces and Open WebUI hardening
+# Admin guide: confidential workspaces
 
 Read this guide before a production deploy. It has two parts:
 
 1. what termiplus isolates in a confidential workspace, and what it does not
-2. a hardening checklist for the Open WebUI instance in front of termiplus
+2. the Open WebUI items that termiplus depends on
 
 The guide does not replace [SECURITY.md](../SECURITY.md) or the [deployment guide](deploy-alpha.md). The README warns that termiplus is experimental and that no independent party has reviewed its security. This guide does not change that warning.
 
@@ -134,59 +134,28 @@ Two limits apply to the isolation itself:
 6. Set `HOME_VOLUME_SIZE`. Protect `BACKUP_DIR`.
 7. Tell users what the administrators can see.
 
-## Part 2. Open WebUI hardening checklist
+## Part 2. Open WebUI items that termiplus depends on
 
-Termiplus trusts OWUI to authenticate users. Any weakness in OWUI becomes a weakness of the workspaces. Harden OWUI as part of the deploy.
+Termiplus trusts Open WebUI to sign users in. The gateway uses the user id that Open WebUI sends. A weak Open WebUI login is a weak workspace login. Harden Open WebUI with its own documentation for your version. This part lists only the items where termiplus depends on Open WebUI.
 
-Many OWUI settings are persistent settings. OWUI may store them in its database, and the value in the environment may only apply at the first start. Check the OWUI documentation for your version. For all names below, check the [OWUI environment variable reference](https://docs.openwebui.com/getting-started/env-configuration) and the [OWUI hardening guide](https://docs.openwebui.com/getting-started/advanced-topics/hardening) for your version.
+### 1. Sign in through SSO only
 
-### 1. Use SSO only
+1. Use the OIDC settings that `deploy/setup-alpha.sh` prints (see [Deployment, Open WebUI](deploy-alpha.md#5-open-webui)).
+2. Turn off local sign-up and the local password login in Open WebUI. The names of these settings are in the Open WebUI documentation.
+3. Require verified e-mail addresses in the identity provider. The printed settings include `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`. That setting merges an OIDC login into a local account with the same address. An unverified address would let someone take over that account.
+4. Do not copy the settings of the browser test fixture (`test/integration/owui-browser/run.sh`). It turns sign-up on. It is a throwaway test.
 
-1. Sign in through OIDC. The shipped setup uses Keycloak. Any OIDC provider that supports PKCE with S256 can work. Use the settings that `deploy/setup-alpha.sh` prints (see [Deployment, Open WebUI](deploy-alpha.md#5-open-webui)). They include `OAUTH_CLIENT_ID`, `OPENID_PROVIDER_URL`, `OAUTH_SCOPES`, `OAUTH_MERGE_ACCOUNTS_BY_EMAIL`, `OAUTH_SESSION_TOKEN_ENCRYPTION_KEY` and `OAUTH_CODE_CHALLENGE_METHOD=S256`.
-2. Require verified e-mail addresses in the identity provider. `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true` merges an OIDC login into a local account with the same e-mail address. An unverified address at the provider would let someone take over that account.
-3. Disable local sign-up. The OWUI documentation lists `ENABLE_SIGNUP` for this.
-4. Disable the local password login. The OWUI documentation lists `ENABLE_PASSWORD_AUTH` (turns off password login at the backend) and `ENABLE_LOGIN_FORM` (hides the e-mail and password form). Check the OWUI docs for the defaults and the exact behavior in your version.
-5. Keep one local admin account only as a break-glass account, if you need one. Give it a long random password. Store the password outside the chat host. Do not use it for daily work.
-6. Control who an OIDC login creates. `ENABLE_OAUTH_SIGNUP=true` creates an account at the first OIDC login. Set the default role of new users to the lowest role that works (`DEFAULT_USER_ROLE`; check the OWUI docs for the values). Let the identity provider decide who may sign in. Use a group or a client policy at the provider.
-7. Do not copy the shipped test settings. The browser test fixture in `test/integration/owui-browser/run.sh` sets `ENABLE_SIGNUP=true`. It is a throwaway test, not a production setting.
+### 2. Keep the gateway key in an admin connection
 
-### 2. Stage the OWUI updates
+Anyone who has the gateway key can act as any user. Add the termiplus connection as an admin connection. Never use a user connection. Then the key never reaches a browser. See [README, Known limits](../README.md#known-limits).
 
-Do not update OWUI in production without a test.
+### 3. Test Open WebUI updates first
 
-1. Pin the OWUI image by version or digest. Do not use a floating tag.
-2. Test the new version in a copy of the stack first. Run the browser end-to-end test (`test/integration/owui-browser/run.sh`) before you merge a version change. Include the terminal, the Desktop, the Browser and the file browser.
-3. Read the OWUI release notes for changes to terminals and machines. OWUI 0.13.5 renamed terminal servers to Machines. See [Native integration](native-integration.md#upgrade-to-open-webui-0135-and-open-terminal-0189).
-4. Update in a maintenance window. Keep the old image for a rollback.
+1. Pin the Open WebUI image by version or digest.
+2. Run the browser end-to-end test (`test/integration/owui-browser/run.sh`) against the new version before production. It covers the terminal, the Desktop, the Browser and the file browser.
+3. Read the release notes for changes to terminals and machines. See [Native integration](native-integration.md#upgrade-to-open-webui-0135-and-open-terminal-0189).
 
-Termiplus targets OWUI 0.13.5 and later. If you update automatically, keep the browser test as a gate before the update reaches production.
-
-### 3. Disable the OWUI features that you do not use
-
-Every feature is attack surface and a path for data to leave. Turn off what you do not need. The [OWUI hardening guide](https://docs.openwebui.com/getting-started/advanced-topics/hardening) and the environment reference list the settings. Check your version. Review at least these areas:
-
-- Web search and web loaders. They fetch URLs from the OWUI server.
-- Code execution and code interpreter in OWUI. Termiplus workspaces replace them. A second execution path bypasses the termiplus isolation.
-- Image generation, speech and other external model connections that you do not use.
-- Community sharing and public sharing of chats, if your data must stay inside.
-- Direct connections for users. A user must not add their own tool server or machine.
-- Functions, tools and pipelines that users can upload. Only admins should install them. They run inside OWUI.
-- API keys for users. If you do not need them, turn them off. Check the OWUI docs for the setting.
-- Open model access for the role `user`. Give users only the models that they need.
-
-The shipped image already turns coding agents off (`OPEN_TERMINAL_ENABLE_AGENTS=false`). See [README, Native Desktop and Browser](../README.md#native-desktop-and-browser).
-
-### 4. Limit the egress of OWUI
-
-OWUI can fetch URLs and call model APIs. Limit where it can connect.
-
-1. Run OWUI in its own network. Allow it to reach only the gateway, the identity provider, your model back ends and the services that you need.
-2. Block OWUI from reaching private ranges and the cloud metadata address, unless a service needs it. Web search, web loaders and image fetching are the usual paths for server-side request forgery.
-3. Do not let OWUI reach the socket proxy, the MCP internals or the Docker socket. OWUI needs only the gateway URL and the MCP front (`mcp-auth`).
-4. Put the egress rules in the host firewall or in the network of your container platform. `deploy/firewall.sh` governs the termiplus sandbox bridges. It does not govern the OWUI network. Add your own rules for OWUI.
-5. Keep TLS on every public URL. The OIDC issuer URL must be identical in OWUI and in the oauth2-proxies. See [Deployment, TLS and names](deploy-alpha.md#2-tls-and-names).
-
-### 5. Keep one API key per service
+### 4. Keep one API key per service
 
 Termiplus uses separate secrets. Never reuse one for another purpose. See the [service keys card](../map/objects/identity/service-keys.md).
 
@@ -195,10 +164,9 @@ Termiplus uses separate secrets. Never reuse one for another purpose. See the [s
 - `KEY_SECRET` derives the per-container keys.
 - The control key of the MCP server, the plugin key of the OWUI tool and the proxy token are separate secrets.
 - Keep the secrets outside the checkout (`TERMIPLUS_SECRETS_DIR`). Rotate them on a schedule and after any suspected leak.
-- Give each model back end its own key. Do not use one key for all users or all services. Then you can revoke one key without a stop of everything.
 - Never type a secret into a chat. The model and the OWUI admin can read it.
 
-### 6. Known gap: folder defaults and machine access in OWUI 0.13.5
+### 5. Known gap: folder defaults and machine access in OWUI 0.13.5
 
 In OWUI 0.13.5, a folder can name a model and a machine as defaults. These defaults are only **preselected** in the interface. They are not enforced. A client can send its own `folder_id` with a request. OWUI then does not apply the `machine_id` check that you expect from the folder. A user can reach a machine through a different folder id, or without a folder.
 
@@ -229,10 +197,7 @@ The gateway has no check that compares a folder machine default with the connect
 | Gateway key only in an admin connection of OWUI | OWUI admin settings, machines | Check that no user connection exists. Check that the key is not in any browser-visible setting |
 | Separate keys per service | secrets directory (`TERMIPLUS_SECRETS_DIR`) | Compare the files. `admin_api_key` and `gateway_api_key` differ. Permissions are strict |
 | OWUI signs in by SSO only | OWUI environment, identity provider | Open the sign-in page. It shows no password form. A password request to the OWUI sign-in API fails |
-| Local sign-up off, default role of new users minimal | OWUI environment or admin settings | Try to create an account. It fails. A new SSO user gets the minimal role |
 | Verified e-mail required at the identity provider | Keycloak realm | Create a test user without a verified address. The sign-in to OWUI must fail or must not merge |
 | OWUI updates staged and pinned | OWUI image reference, CI or test host | The image has a version or digest. A browser end-to-end run passed before the change |
-| Unused OWUI features off | OWUI admin settings | Compare the settings with the OWUI documentation of your version. Test each feature |
-| OWUI egress limited | host firewall or platform network | From the OWUI container, try to reach a private address and the metadata address. Both must fail |
 | Folder default gap covered | OWUI access grants, termiplus entitlements | As a user without the grant, send a request with a changed `folder_id`. The machine must refuse |
 | Users know what admins can see | your policy | Your users have read the section "What the administrator can see and do" |
