@@ -23,6 +23,8 @@ NOTIFY=$T/notify
 VM_START=true
 VM_STOP=true
 VM_SSH=true
+GIT_NAME="\${GIT_NAME-Test Maintainer}"
+GIT_EMAIL="\${GIT_EMAIL-maint@example.invalid}"
 CONF
 cat >"$T/notify" <<EOF2
 #!/usr/bin/env bash
@@ -163,7 +165,7 @@ lm_run() {
     cd "$1/w" || exit
     ART="$T/art"; OWUI_LAT=1.2; OT_LAT=3.4; MERGE_ERR=""; MERGED_SHA=""
     rc=0; local_merge 7 "$PRSHA" "$DEV" chore/upstream-x 2>/dev/null || rc=$?
-    echo "$rc|$MERGE_ERR|$MERGED_SHA" )
+    echo "$rc|$MERGE_ERR|$MERGE_NOTE|$MERGED_SHA" )
 }
 mk_repo "$T/r1"
 echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":true,\"merge_commit_sha\":\"\"}" >"$T/pr-ok.json"
@@ -178,6 +180,29 @@ chk "merge author and committer are the configured identity" \
 chk "MERGED_SHA falls back to the pushed merge when the PR has none" "$newdev" "${res##*|}"
 grep -q 'POST .*/merge' "$T/forge.calls" && bad "Forgejo merge API was called" || ok "Forgejo merge API not called"
 grep -q PATCH "$T/forge.calls" && bad "merged PR was closed again" || ok "PR already merged is not closed"
+[ -z "$(cut -d'|' -f3 <<<"$res")" ] && ok "confirmed merge has no merge note" || bad "unexpected merge note ($res)"
+
+# Forgejo never marks the PR merged: dev is pushed, PR closed, merge note set (caller goes red, no deploy)
+mk_repo "$T/r5"
+echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":false,\"merge_commit_sha\":\"\"}" >"$T/pr-unmarked.json"
+res="$(lm_run "$T/r5" "$T/pr-unmarked.json")"
+chk "unmarked merge: local_merge returns 0" 0 "${res%%|*}"
+[[ "$(cut -d'|' -f3 <<<"$res")" == *"PR closed by hand, not deployed"* ]] && ok "unmarked merge sets the merge note" || bad "merge note missing ($res)"
+grep -q 'PATCH /repos/o/r/pulls/7' "$T/forge.calls" && ok "unmarked PR is closed" || bad "unmarked PR not closed"
+grep -q '\[ -z "\$MERGE_NOTE" \] || finish_red' "$ROOT/scripts/nightly.sh" && ok "merge note ends the run red before deploy" || bad "merge note not handled"
+
+# --- identity fails closed: missing or bot GIT_NAME/GIT_EMAIL stops the run before any push
+id_case() { # id_case <name> <email> -> exit code of sourcing the script
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1 GIT_NAME="$1" GIT_EMAIL="$2"
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/nightly.sh" --force-window ) >/dev/null 2>&1
+  echo $?
+}
+chk "empty GIT_EMAIL is refused" 64 "$(id_case "Test Maintainer" "")"
+chk "empty GIT_NAME is refused" 64 "$(id_case "" "maint@example.invalid")"
+chk "bot identity is refused" 64 "$(id_case "forgejo-bot[bot]" "bot@example.invalid")"
+chk "AI identity is refused" 64 "$(id_case "Claude" "noreply@anthropic.com")"
+chk "maintainer identity is accepted" 0 "$(id_case "Test Maintainer" "maint@example.invalid")"
 
 # merge_commit_sha from the PR is used when valid and equal to the pushed merge
 mk_repo "$T/r2"

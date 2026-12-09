@@ -23,9 +23,9 @@
 #     WORK_DIR        (required) path of the temporary worktree; it is removed at the end
 #     STATE_DIR       (required) holds the state file (last green dev commit) and the log
 #     ARTIFACT_DIR    (required) base dir; each run writes to <dir>/<YYYY-MM-DD-HHMM>
-#     GIT_NAME, GIT_EMAIL  author and committer of the bump commit and of the merge
-#                     commit on dev (default: git config of REPO_DIR). The GitHub
-#                     mirror gate needs the maintainer identity here.
+#     GIT_NAME, GIT_EMAIL  (required) author and committer of the bump commit and of
+#                     the merge commit on dev. Use the maintainer identity: the GitHub
+#                     mirror gate rejects bot identities. A bot or AI identity is refused.
 #
 #   Guards (each one ends the run quietly with a logged reason)
 #     WINDOW_START    earliest start, HH:MM            (default 01:00)
@@ -116,9 +116,17 @@ for k in WORK_DIR STATE_DIR ARTIFACT_DIR; do
   [ -n "${!k:-}" ] || { echo "config key $k is required" >&2; exit 64; }
 done
 if [ "$DRY" = 0 ]; then
-  for k in VM_START VM_STOP VM_SSH FORGE_API FORGE_OWNER FORGE_REPO; do
+  for k in VM_START VM_STOP VM_SSH FORGE_API FORGE_OWNER FORGE_REPO GIT_NAME GIT_EMAIL; do
     [ -n "${!k:-}" ] || { echo "config key $k is required" >&2; exit 64; }
   done
+  # Fail closed: the bump and merge commits must carry the maintainer identity, never
+  # the host git config or a bot identity (the mirror gate rejects those at release).
+  shopt -s nocasematch
+  if [[ "$GIT_NAME $GIT_EMAIL" =~ (claude|anthropic|codex|openai|\[bot\]|bot@) ]]; then
+    echo "GIT_NAME/GIT_EMAIL look like a bot or AI identity; use the maintainer identity" >&2
+    exit 64
+  fi
+  shopt -u nocasematch
 fi
 
 REPO_DIR="${REPO_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
@@ -398,9 +406,8 @@ remaining() { echo $((DEADLINE - $(date +%s))); }
 # On failure it sets MERGE_ERR and returns 1.
 local_merge() {
   local pr="$1" pr_sha="$2" dev_sha="$3" branch="$4" head_now merged local_sha pr_merge_sha
-  local -a who=()
-  [ -z "${GIT_NAME:-}" ] || who+=(-c "user.name=$GIT_NAME")
-  [ -z "${GIT_EMAIL:-}" ] || who+=(-c "user.email=$GIT_EMAIL")
+  local -a who=(-c "user.name=$GIT_NAME" -c "user.email=$GIT_EMAIL")
+  MERGE_NOTE=""
   head_now="$(pr_field "$pr" "$ART/pr-check.json" head.sha || true)"
   [ "$head_now" = "$pr_sha" ] || { MERGE_ERR="head of PR #$pr moved (or the API failed), PR left open, nothing merged or deployed"; return 1; }
   git fetch --quiet origin dev || { MERGE_ERR="fetch of dev failed, PR #$pr left open, nothing merged"; return 1; }
@@ -423,6 +430,7 @@ local_merge() {
   done
   if [ "$merged" != true ]; then
     log "Forgejo did not mark PR #$pr merged, closing it"
+    MERGE_NOTE="dev pushed ($(printf %.8s "$local_sha")), but Forgejo did not mark PR #$pr merged; PR closed by hand, not deployed"
     printf '{"state":"closed"}\n' >"$ART/pr-close.json"
     # shellcheck disable=SC2086
     $FORGE_API PATCH "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$pr" -H 'Content-Type: application/json' -d "@$ART/pr-close.json" >/dev/null 2>>"$ART/forge.log" \
@@ -650,9 +658,7 @@ git add image/Dockerfile test/integration/owui-browser/run.sh
 if [ "$OT_NEW" = 1 ]; then
   git add image/requirements-open-terminal.lock image/desktop/requirements-workspace.lock
 fi
-author=()
-[ -z "${GIT_NAME:-}" ] || author+=(-c "user.name=$GIT_NAME")
-[ -z "${GIT_EMAIL:-}" ] || author+=(-c "user.email=$GIT_EMAIL")
+author=(-c "user.name=$GIT_NAME" -c "user.email=$GIT_EMAIL")
 git "${author[@]}" commit -q -m "chore(upstream): Open WebUI $OWUI_LAT, Open Terminal $OT_LAT" \
   -m "Automated nightly bump. make check and the browser E2E passed in a disposable VM."
 PR_SHA="$(git rev-parse HEAD)"
@@ -690,6 +696,8 @@ log "CI is green"
 
 local_merge "$PR_NUM" "$PR_SHA" "$DEV_SHA" "$BRANCH" || finish_red "$MERGE_ERR"
 echo "$MERGED_SHA" >"$STATE_FILE"
+# The merge is on dev, but Forgejo did not confirm it: report red and do not deploy.
+[ -z "$MERGE_NOTE" ] || finish_red "$MERGE_NOTE"
 SUMMARY="OWUI $OWUI_LAT + OT $OT_LAT green, merged to dev"
 log "$SUMMARY ($MERGED_SHA)"
 

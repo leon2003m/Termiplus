@@ -6,8 +6,9 @@ REPO_DIR=/path/to/termiplus-clone
 WORK_DIR=/path/to/nightly-worktree
 STATE_DIR=/path/to/nightly-state
 ARTIFACT_DIR=/path/to/nightly-artifacts
-#GIT_NAME="Your Name"
-#GIT_EMAIL=you@example.org
+# Required: the maintainer identity for the bump and merge commits.
+GIT_NAME="Your Name"
+GIT_EMAIL=you@example.org
 
 WINDOW_START=01:00
 LATEST_START=01:50
