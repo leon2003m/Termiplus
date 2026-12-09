@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format is based on 
   ([docs/admin-hardening.md](docs/admin-hardening.md)): isolation limits,
   egress and home choices, the Open WebUI items termiplus depends on, and the
   folder/machine gap in Open WebUI 0.13.5.
+
+## [1.3.0] - 2026-12-09
+
+### Added
+
 - Server admins can choose the workspace Python packages and versions of the
   desktop image ([docs/workspace-packages.md](docs/workspace-packages.md)).
   Copy `deploy/workspace-packages.in.example` to
