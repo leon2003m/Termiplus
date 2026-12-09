@@ -104,7 +104,7 @@ do_up() {
     openssl rand -hex 32 | tr -d '\n' >"$WORK/deploy/secrets/$s"
   done
   chmod 0644 "$WORK"/deploy/secrets/*
-  WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
+  WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test TERMIPLUS_VERSION="$TAG" \
     "$WORK/deploy/setup-alpha.sh" >/dev/null
   # Test-only: every workspace open; the entitlement scenarios narrow it.
   printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
