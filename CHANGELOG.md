@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- Server admins can choose the workspace Python packages and versions of the
+  desktop image ([docs/workspace-packages.md](docs/workspace-packages.md)).
+  Copy `deploy/workspace-packages.in.example` to
+  `deploy/workspace-packages.in` (git ignores it), list packages and pins in
+  pip syntax, run `make lock-python`, then `make build`. The lock file keeps
+  hashes and `--require-hashes` stays mandatory. A stale lock stops the build
+  with "run make lock-python". `make build` now also builds the desktop image.
+  `docs/examples/workspace-derived.Dockerfile` shows the same for the released
+  image. Maintainers use `make lock-python-shipped` for the shipped locks.
+
 ### Changed
 
 - **`TERMIPLUS_VERSION` is now required.** The compose files no longer default
@@ -16,10 +28,10 @@ All notable changes to this project are documented here. The format is based on 
   bumps tag and digest together.
 - Both images install Python packages from lock files with hashes
   (`pip install --require-hashes`). This pins the Open Terminal dependencies
-  and the previously unpinned workspace packages of the desktop image. Run
-  `make lock-python` after changing `OPEN_TERMINAL_VERSION` or
-  `image/desktop/requirements-workspace.in`; `make lint` checks the lock
-  against `OPEN_TERMINAL_VERSION`.
+  and the previously unpinned workspace packages of the desktop image.
+  Maintainers run `make lock-python-shipped` after changing
+  `OPEN_TERMINAL_VERSION` or `image/desktop/requirements-workspace.in`;
+  `make lint` checks the lock against `OPEN_TERMINAL_VERSION`.
 - `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
   that exercise other packages count. The reported total rose from 85.6% to
   87.8%.

@@ -109,7 +109,7 @@ Alternatively, build the images yourself:
 2. Build `image/desktop` with that base. Pass it as `--build-arg BASE=<terminal image>`. The build fails without it.
 3. Set `TERMINAL_IMAGE` to that complete desktop image.
 
-Both images install Python packages from lock files with hashes. To change them, edit `OPEN_TERMINAL_VERSION` in `image/Dockerfile` or `image/desktop/requirements-workspace.in`. Then run `make lock-python`.
+Both images install Python packages from lock files with hashes. To choose the workspace packages of the desktop image, see [Workspace packages](workspace-packages.md). Edit `deploy/workspace-packages.in`, run `make lock-python`, then build again.
 
 The socket proxy must allow the same image. Do not change connection keys. Do not rename home volumes.
 
