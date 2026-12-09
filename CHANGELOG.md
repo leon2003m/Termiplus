@@ -34,6 +34,9 @@ All notable changes to this project are documented here. The format is based on 
   Maintainers run `make lock-python-shipped` after changing
   `OPEN_TERMINAL_VERSION` or `image/desktop/requirements-workspace.in`;
   `make lint` checks the lock against `OPEN_TERMINAL_VERSION`.
+- The lock generator `image/lock-python.sh` installs `pip-tools` from a pinned
+  lock with hashes (`image/pip-tools.lock`, refreshed with
+  `make lock-python-tools`) instead of an unpinned `pip install`.
 - `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
   that exercise other packages count. The reported total rose from 85.6% to
   87.8%.

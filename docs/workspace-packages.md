@@ -108,3 +108,5 @@ The build stops with a clear message when the lock has no hashes. Always create 
 ## For maintainers
 
 Run `make lock-python-shipped` to regenerate the shipped lock files. Run it after you change `OPEN_TERMINAL_VERSION` or `image/desktop/requirements-workspace.in`. `make lint` checks that the Open Terminal lock matches `OPEN_TERMINAL_VERSION`. `make test-image` checks the scripts without Docker.
+
+The lock generator is pinned too. `image/pip-tools.lock` holds `pip-tools` and its dependencies with hashes. `image/lock-python.sh` installs them with `--require-hashes`. To update the generator, run `make lock-python-tools` (needs Docker). It installs `pip-tools` from PyPI once, without hashes, and writes a new `image/pip-tools.lock`. Review the diff of that file. Then run `make lock-python-shipped` and check that the shipped locks still change only as you expect.

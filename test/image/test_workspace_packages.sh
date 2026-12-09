@@ -68,4 +68,17 @@ check_grep "Dockerfile installs from the workspace-lock stage" 'COPY --from=work
 check_grep "Dockerfile requires hashes" '--require-hashes' "$DF"
 check_grep "shipped lock has hashes" '--hash=sha256:' "$ROOT/image/desktop/requirements-workspace.lock"
 
+# The lock generator is pinned: a hashed tools lock, installed with --require-hashes.
+expect_ok   "lock-python tools dry run" "mode: tools lock" "$LOCKPY" --dry-run --tools
+expect_fail "lock-python --tools rejects --add" "cannot be combined" "$LOCKPY" --dry-run --tools --add "$W/my.in" --out "$W/my.lock"
+check_grep "tools lock has hashes" '--hash=sha256:' "$ROOT/image/pip-tools.lock"
+check_grep "tools lock pins pip-tools" '^pip-tools==' "$ROOT/image/pip-tools.lock"
+check_grep "lock-python installs the tools with --require-hashes" 'pip install -q --require-hashes -r /work/pip-tools.lock' "$LOCKPY"
+if grep -n 'pip install' "$LOCKPY" | grep -v -- '--require-hashes' | grep -q 'pip-tools'; then
+  # Only the documented bootstrap of --tools may install pip-tools without hashes.
+  if [ "$(grep -c 'pip install -q pip-tools' "$LOCKPY")" = 1 ]; then pass "only the --tools bootstrap installs without hashes"; else fail "unhashed pip-tools install outside the bootstrap"; fi
+else
+  pass "only the --tools bootstrap installs without hashes"
+fi
+
 exit "$FAILED"

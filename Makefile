@@ -3,7 +3,7 @@ REVISION  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 REGISTRY  ?= ghcr.io/leon2003m
 BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lock-python-shipped test-image test-deploy lint check map build scan clean
+.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lock-python-shipped lock-python-tools test-image test-deploy lint check map build scan clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -66,6 +66,9 @@ lock-python: ## Lock deploy/workspace-packages.in into deploy/workspace-packages
 
 lock-python-shipped: ## Maintainers: regenerate the shipped lock files (needs docker)
 	image/lock-python.sh
+
+lock-python-tools: ## Maintainers: refresh image/pip-tools.lock, the pinned lock generator (needs docker)
+	image/lock-python.sh --tools
 
 test-image: ## Workspace package scripts (no docker needed)
 	test/image/test_workspace_packages.sh
