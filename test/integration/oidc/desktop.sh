@@ -2,7 +2,8 @@
 # Browser sign-in test for the console (deploy/docker-compose.desktop.yml)
 # against a real IdP.
 #
-#   test/integration/oidc/desktop.sh
+#   (ECHO_IMAGE is required: a terminal image you built or pulled)
+#   ECHO_IMAGE=ghcr.io/leon2003m/termiplus-terminal:it test/integration/oidc/desktop.sh
 #   BUILD=0 ECHO_IMAGE=ghcr.io/leon2003m/termiplus-terminal:it test/integration/oidc/desktop.sh
 #
 # Starts isolated Keycloak, the real console oauth2-proxy and MCP, plus a
@@ -15,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HERE="$ROOT/test/integration/oidc"
 P="tp-dskauth-it"
 KC_IMAGE="quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
-ECHO_IMAGE="${ECHO_IMAGE:-ghcr.io/leon2003m/termiplus-terminal:latest}"
+ECHO_IMAGE="${ECHO_IMAGE:?set ECHO_IMAGE to a built terminal image, e.g. ghcr.io/leon2003m/termiplus-terminal:it}"
 MCP_IMAGE="termiplus-mcp:oidc-it"
 ISSUER="http://keycloak:8080/realms/termiplus"
 WORK="$(mktemp -d)"
@@ -43,7 +44,7 @@ PORT="$(freeport)"
 PUBLIC="http://127.0.0.1:$PORT" # console (desk-auth)
 
 cfg="$(cd "$ROOT/deploy" && MCP_OIDC_ISSUER_URL="$ISSUER" DESKTOP_PUBLIC_URL="$PUBLIC" \
-  TERMINAL_IMAGE=unused DOCKER_GID=0 \
+  TERMINAL_IMAGE=unused DOCKER_GID=0 TERMIPLUS_VERSION=it \
   docker compose -p "$P" -f docker-compose.yml -f docker-compose.mcp.yml -f docker-compose.desktop.yml \
   config --format json)"
 PROXY_IMAGE="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["desk-auth"]["image"])' <<<"$cfg")"

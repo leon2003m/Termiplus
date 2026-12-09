@@ -1,6 +1,8 @@
 # Native Open Terminal desktop dependencies. Open Terminal starts the display
 # on demand and carries its authenticated desktop/browser APIs on port 8000.
-ARG BASE=ghcr.io/leon2003m/termiplus-terminal:latest
+# BASE has no default: pass the terminal image (tag or digest) you built or pulled,
+# e.g. --build-arg BASE=ghcr.io/leon2003m/termiplus-terminal:1.2.0
+ARG BASE
 FROM ${BASE}
 ARG DEBIAN_FRONTEND=noninteractive
 LABEL org.opencontainers.image.title="termiplus-desktop" \
