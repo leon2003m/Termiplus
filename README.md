@@ -135,13 +135,13 @@ internal/netpolicy/         admin network policy: validation, persistence, confi
 
 ## Release images
 
-The current stable release is **1.2.0** on `main`. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9, adds the workspace panel in the chat and removes screen sharing. See [the changelog](CHANGELOG.md#120---2026-12-02) and the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
+The current stable release is **1.3.0** on `main`. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9. It pins the supply chain (Python lock files with hashes, a Go build image pinned by digest, a required `TERMIPLUS_VERSION`) and lets server admins choose the workspace Python packages. See [the changelog](CHANGELOG.md#130---2026-12-09) and the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
 
 To use the published images, set these values in `deploy/.env`:
 
 ```dotenv
-TERMIPLUS_VERSION=1.2.0
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.2.0
+TERMIPLUS_VERSION=1.3.0
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.0
 ```
 
 Follow these rules for published images:

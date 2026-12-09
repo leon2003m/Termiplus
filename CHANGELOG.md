@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
 ### Added
 
 - Server admins can choose the workspace Python packages and versions of the
@@ -40,6 +42,12 @@ All notable changes to this project are documented here. The format is based on 
 - `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
   that exercise other packages count. The reported total rose from 85.6% to
   87.8%.
+
+### Fixed
+
+- A re-run of `deploy/setup-alpha.sh` keeps all lines of `deploy/.env` that
+  it does not manage, such as `TERMINAL_IMAGE`. Before, it rewrote the file
+  and dropped them. It writes the file atomically, which makes it mode 0600.
 
 ## [1.2.0] - 2026-12-03
 
