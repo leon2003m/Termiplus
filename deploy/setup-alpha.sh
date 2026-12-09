@@ -5,7 +5,7 @@
 #   WEBUI_URL=https://chat.example.com \
 #   KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 #   DESKTOP_PUBLIC_URL=https://desk.example.com \
-#   TERMIPLUS_VERSION=1.2.0 \
+#   TERMIPLUS_VERSION=1.3.0 \
 #   deploy/setup-alpha.sh
 #
 # TERMIPLUS_VERSION (release tag of the images) is required. Compose needs it.
@@ -63,7 +63,7 @@ case "$VERSION" in
     exit 1 ;;
 esac
 if [ -z "$VERSION" ] && { [ ! -e "$DEPLOY/.env" ] || grep -q '^# written by setup-alpha.sh' "$DEPLOY/.env"; }; then
-  echo "$(basename "$0"): set TERMIPLUS_VERSION to a release tag, e.g. TERMIPLUS_VERSION=1.2.0 (compose needs it and this script writes deploy/.env)" >&2
+  echo "$(basename "$0"): set TERMIPLUS_VERSION to a release tag, e.g. TERMIPLUS_VERSION=1.3.0 (compose needs it and this script writes deploy/.env)" >&2
   exit 1
 fi
 for u in "$WEBUI_URL" "$KEYCLOAK_PUBLIC_URL" "$DESKTOP_PUBLIC_URL"; do
@@ -169,14 +169,41 @@ if [ -e "$ENVFILE" ] && ! grep -q '^# written by setup-alpha.sh' "$ENVFILE"; the
   echo "deploy/.env exists and was not written by this script; add these yourself:"
   ENVFILE=/dev/stdout
 fi
-{
+# Keys this run writes. A key the script does not write this time (version or
+# secrets directory unset) is not managed, so an existing line survives.
+MANAGED=" MCP_OIDC_ISSUER_URL KEYCLOAK_PUBLIC_URL DESKTOP_PUBLIC_URL"
+[ -z "$VERSION" ] || MANAGED="$MANAGED TERMIPLUS_VERSION"
+[ -z "$SECRETS_SET" ] || MANAGED="$MANAGED TERMIPLUS_SECRETS_DIR"
+MANAGED="$MANAGED "
+write_env() {
   echo "# written by setup-alpha.sh"
   echo "MCP_OIDC_ISSUER_URL=$ISSUER"
   echo "KEYCLOAK_PUBLIC_URL=$KEYCLOAK_PUBLIC_URL"
   echo "DESKTOP_PUBLIC_URL=$DESKTOP_PUBLIC_URL"
   [ -z "$VERSION" ] || echo "TERMIPLUS_VERSION=$VERSION"
   [ -z "$SECRETS_SET" ] || echo "TERMIPLUS_SECRETS_DIR=$SECRETS"
-} >"$ENVFILE"
+  # Keep what an admin added: every line except the header and managed keys.
+  if [ -f "$DEPLOY/.env" ] && [ "$ENVFILE" != /dev/stdout ]; then
+    awk -v managed="$MANAGED" '
+      $0 == "# written by setup-alpha.sh" { next }
+      /^[A-Za-z_][A-Za-z0-9_]*=/ {
+        key = $0; sub(/=.*/, "", key)
+        if (index(managed, " " key " ")) next
+      }
+      { print }
+    ' "$DEPLOY/.env"
+  fi
+}
+if [ "$ENVFILE" = /dev/stdout ]; then
+  write_env
+else
+  # Temp file in deploy/, then rename: a failure leaves the old file intact.
+  ENVTMP="$(mktemp "$DEPLOY/.env.XXXXXX")"
+  trap 'rm -f "$ENVTMP"' EXIT
+  write_env >"$ENVTMP"
+  mv -f "$ENVTMP" "$ENVFILE"
+  trap - EXIT
+fi
 [ "$ENVFILE" = /dev/stdout ] || echo "wrote    deploy/.env"
 
 cat <<EOF

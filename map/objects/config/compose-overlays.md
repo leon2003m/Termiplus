@@ -58,7 +58,7 @@ Citations: `deploy/docker-compose.yml:1-20`, `:26`, `:55`, `:77`, `:87-102`, `de
 | Surface | Role |
 |---|---|
 | operator | runs `docker compose` with the chosen overlays |
-| `deploy/setup-alpha.sh` | writes secrets, renders the realm |
+| `deploy/setup-alpha.sh` | writes secrets, renders the realm, rewrites `.env` (keeps admin-added keys) |
 | CI integration tests | stack overlays per test |
 
 ## See

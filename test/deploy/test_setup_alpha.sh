@@ -43,4 +43,20 @@ if out="$(run 'TERMIPLUS_VERSION=1.2 0')"; then fail "rejects a bad version"; el
   if grep -q "plain release tag" <<<"$out"; then pass "rejects a bad version"; else fail "rejects a bad version ($out)"; fi
 fi
 
+# Admin keys, comments and the secrets directory survive a re-run.
+fresh
+SD="$W/mysecrets"
+run TERMIPLUS_VERSION=1.2.0 TERMIPLUS_SECRETS_DIR="$SD" >/dev/null || fail "run with secrets dir"
+{ echo "# my note"; echo "TERMINAL_IMAGE=ghcr.io/example/desktop:1.2.0"; } >>"$W/deploy/.env"
+run TERMIPLUS_VERSION=1.3.0 >/dev/null || fail "re-run keeps admin keys"
+has_line 'TERMINAL_IMAGE=ghcr.io/example/desktop:1.2.0' "re-run keeps an admin key"
+has_line '# my note' "re-run keeps an admin comment"
+has_line "TERMIPLUS_SECRETS_DIR=$SD" "re-run keeps TERMIPLUS_SECRETS_DIR from the file"
+has_line 'TERMIPLUS_VERSION=1.3.0' "re-run updates a managed key"
+for k in TERMIPLUS_VERSION TERMIPLUS_SECRETS_DIR MCP_OIDC_ISSUER_URL KEYCLOAK_PUBLIC_URL DESKTOP_PUBLIC_URL; do
+  if [ "$(grep -c "^$k=" "$W/deploy/.env")" = 1 ]; then pass "$k appears once"; else fail "$k appears once"; fi
+done
+if [ "$(head -n1 "$W/deploy/.env")" = "# written by setup-alpha.sh" ]; then pass "header stays first"; else fail "header stays first"; fi
+if ! ls "$W"/deploy/.env.?????? >/dev/null 2>&1; then pass "leaves no temp file"; else fail "leaves no temp file"; fi
+
 exit "$FAILED"
