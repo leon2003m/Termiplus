@@ -57,7 +57,7 @@ fuzz: ## Fuzz every target for FUZZTIME (default 20s) each
 	done
 
 cover: ## Tests with coverage report
-	go test -race -count=1 -coverprofile=coverage.out ./...
+	go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -1
 
 lock-python: ## Regenerate the hashed Python lock files for the images (needs docker)
