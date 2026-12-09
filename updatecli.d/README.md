@@ -153,6 +153,6 @@ shell target after the module bump: `go mod tidy && go mod vendor` with a
 auto-merge (by design here, no auto-merge). `OPEN_TERMINAL_VERSION` in
 `image/Dockerfile` is deliberately not automated: the Open WebUI integration
 is validated against the exact version, with the number repeated in README and
-docs. Change it by hand, then run `make lock-python` to refresh the hashed lock
+docs. Change it by hand, then run `make lock-python-shipped` to refresh the hashed lock
 files (`image/requirements-open-terminal.lock`,
 `image/desktop/requirements-workspace.lock`).
