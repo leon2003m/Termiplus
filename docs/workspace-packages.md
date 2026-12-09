@@ -44,7 +44,7 @@ Rules for this method:
 - Git ignores both `deploy/workspace-packages.in` and `deploy/workspace-packages.lock`. Your pins stay on your server. A `git pull` does not change them.
 - Your lines add to the shipped packages. The shipped packages stay.
 - A pin in your file wins over the shipped version. If a pin conflicts with another package, `make lock-python` stops and prints the pip error. Change the pin and run it again.
-- `make lock-python` needs Docker. It runs in the same Debian image and the same Python as the desktop image. The result holds hashes for amd64 and arm64.
+- `make lock-python` needs Docker. It runs in the same Debian image and the same Python as the desktop image. It resolves on amd64. The lock holds hashes for all wheels of each version, but termiplus tests the build on amd64 only.
 - The build uses `deploy/workspace-packages.lock` when that file exists. Without it, the build uses the shipped lock. You pass no extra option.
 - If `deploy/workspace-packages.in` is newer than the lock, the build stops with "run make lock-python". Run the command and build again.
 - `make build` builds the desktop image on top of the terminal image it builds first. To build only the desktop image, run `image/build-desktop.sh <tag> <terminal image>`.
