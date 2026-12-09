@@ -4,11 +4,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-09
-
 ### Added
 
-- Nightly upstream updates: `scripts/upstream-check.sh` detects new Open WebUI and Open Terminal releases and rewrites the pins. `scripts/nightly.sh` runs the checks and the browser E2E in a disposable VM, merges a green bump to `dev` and can deploy it. `deploy/live-update.sh` deploys a commit to a running stack and rolls back (images and config files) when the health checks fail. After an Open Terminal bump it regenerates the shipped Python locks in the bump commit. The merge waits for the required CI contexts and never outlasts the hard stop, then merges locally under the maintainer identity (the Forgejo merge API would write the bot identity); the idle guard ignores the login screen and fails closed. See [docs/nightly-updates.md](docs/nightly-updates.md).
+- Admin guide for confidential workspaces and Open WebUI hardening
+  ([docs/admin-hardening.md](docs/admin-hardening.md)): isolation limits,
+  egress and home choices, SSO-only checklist, and the folder/machine gap in
+  Open WebUI 0.13.5.
 - Server admins can choose the workspace Python packages and versions of the
   desktop image ([docs/workspace-packages.md](docs/workspace-packages.md)).
   Copy `deploy/workspace-packages.in.example` to
@@ -43,12 +44,6 @@ All notable changes to this project are documented here. The format is based on 
 - `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
   that exercise other packages count. The reported total rose from 85.6% to
   87.8%.
-
-### Fixed
-
-- A re-run of `deploy/setup-alpha.sh` keeps all lines of `deploy/.env` that
-  it does not manage, such as `TERMINAL_IMAGE`. Before, it rewrote the file
-  and dropped them. It writes the file atomically, which makes it mode 0600.
 
 ## [1.2.0] - 2026-12-03
 
