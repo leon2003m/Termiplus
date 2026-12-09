@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+
+- **`TERMIPLUS_VERSION` is now required.** The compose files no longer default
+  the gateway, sockproxy, mcp and dns-forwarder images to `latest`. Set
+  `TERMIPLUS_VERSION` (for example in `deploy/.env`) to a release tag. For a
+  local build with `--build`, set it to any tag you like, such as `local`.
+- The desktop image build needs `--build-arg BASE=<terminal image>`. The old
+  default `termiplus-terminal:latest` is gone.
+- The Go build image in the root `Dockerfile` is pinned by digest. Updatecli
+  bumps tag and digest together.
+- Both images install Python packages from lock files with hashes
+  (`pip install --require-hashes`). This pins the Open Terminal dependencies
+  and the previously unpinned workspace packages of the desktop image. Run
+  `make lock-python` after changing `OPEN_TERMINAL_VERSION` or
+  `image/desktop/requirements-workspace.in`; `make lint` checks the lock
+  against `OPEN_TERMINAL_VERSION`.
+- `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
+  that exercise other packages count. The reported total rose from 85.6% to
+  87.8%.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added
