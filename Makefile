@@ -3,7 +3,7 @@ REVISION  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 REGISTRY  ?= ghcr.io/leon2003m
 BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lint check map build scan clean
+.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lint check map build scan clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -60,14 +60,20 @@ cover: ## Tests with coverage report
 	go test -race -count=1 -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -1
 
+lock-python: ## Regenerate the hashed Python lock files for the images (needs docker)
+	image/lock-python.sh
+
 lint: fmt-check vet staticcheck ## Go linters
-	shellcheck deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/desktop/files/usr/local/bin/startxfce4
+	shellcheck deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/desktop/files/usr/local/bin/startxfce4
 	hadolint Dockerfile image/Dockerfile deploy/dns-forwarder/Dockerfile image/desktop/Dockerfile
 	actionlint .github/workflows/*.yml .forgejo/workflows/*.yml
 	@# Scripts that hosts and tests run directly must stay executable in git.
 	@for f in deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh .github/scripts/*.sh; do \
 	  git ls-files -s "$$f" | grep -q '^100755' || { echo "$$f is not executable in git (git update-index --chmod=+x $$f)"; exit 1; }; \
 	done
+	@# The Open Terminal lock must hold the version named in image/Dockerfile.
+	@v="$$(sed -n 's/^ARG OPEN_TERMINAL_VERSION=//p' image/Dockerfile)"; \
+	  grep -q "^open-terminal==$$v " image/requirements-open-terminal.lock || { echo "image/requirements-open-terminal.lock does not match OPEN_TERMINAL_VERSION=$$v (make lock-python)"; exit 1; }
 	@# map/AGENTS.md and map/routing.md are generated from map/CLAUDE.md (make map).
 	@for f in map/AGENTS.md map/routing.md; do \
 	  cmp -s map/CLAUDE.md "$$f" || { echo "$$f differs from map/CLAUDE.md (run make map)"; exit 1; }; \

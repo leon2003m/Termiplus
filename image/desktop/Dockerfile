@@ -37,12 +37,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # User Python and notebooks share their libraries; the API server keeps its
 # own venv so installing workspace packages cannot replace its dependencies.
+# Packages come from requirements-workspace.lock: exact versions with hashes,
+# installed with --require-hashes. Regenerate it with make lock-python.
+COPY requirements-workspace.lock /tmp/requirements-workspace.lock
 RUN python3 -m venv /opt/workspace \
-    && /opt/workspace/bin/pip install --no-cache-dir \
-        numpy pandas scipy scikit-learn matplotlib seaborn plotly jupyter ipython \
-        requests beautifulsoup4 lxml sqlalchemy psycopg2-binary pyyaml toml \
-        jsonlines tqdm rich openpyxl weasyprint python-docx python-pptx pypdf \
-        csvkit nbclient ipykernel pillow xlrd striprtf \
+    && /opt/workspace/bin/pip install --no-cache-dir --require-hashes --no-deps \
+        -r /tmp/requirements-workspace.lock \
+    && rm /tmp/requirements-workspace.lock \
     && /opt/workspace/bin/python -m ipykernel install --prefix=/opt/open-terminal --name=python3 \
     && chown -R 1000:1000 /opt/workspace
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -106,8 +106,10 @@ When you pin deployed images, prefer digest references. The release assets list 
 Alternatively, build the images yourself:
 
 1. Build the terminal image from `image/`. `make build` does this together with the other images.
-2. Build `image/desktop` with that base.
+2. Build `image/desktop` with that base. Pass it as `--build-arg BASE=<terminal image>`. The build fails without it.
 3. Set `TERMINAL_IMAGE` to that complete desktop image.
+
+Both images install Python packages from lock files with hashes. To change them, edit `OPEN_TERMINAL_VERSION` in `image/Dockerfile` or `image/desktop/requirements-workspace.in`. Then run `make lock-python`.
 
 The socket proxy must allow the same image. Do not change connection keys. Do not rename home volumes.
 
