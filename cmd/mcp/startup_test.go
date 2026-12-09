@@ -19,7 +19,7 @@ func TestStartupChild(t *testing.T) {
 	main()
 }
 
-const mcpTestKey = "0123456789abcdef0123456789abcdef"
+const mcpTestKey = "0123456789abcdef0123456789abcdef" // gitleaks:allow (fake test key)
 
 // runMCPChild starts this test binary with a clean explicit environment. An
 // empty value in over deletes the variable. It returns the exit state and the
