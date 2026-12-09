@@ -63,6 +63,16 @@ sources:
       - findsubmatch:
           pattern: '^([0-9]+\.[0-9]+)\.[0-9]+$'
           captureindex: 1
+  golang-image:
+    name: 'digest of the golang bookworm image'
+    kind: dockerdigest
+    dependson: ['minor']
+    spec:
+      image: golang
+      tag: '{{ source "minor" }}-bookworm'
+      hidetag: true
+    transformers:
+      - trimprefix: '@'
   sha256:
     name: 'checksum of the linux amd64 tarball'
     kind: shell
@@ -81,6 +91,17 @@ targets:
       file: Dockerfile
       matchpattern: 'ARG GO_VERSION=[0-9.]+'
       replacepattern: 'ARG GO_VERSION={{ source "minor" }}'
+  dockerfile-digest:
+    name: 'golang image digest in the Dockerfile'
+    kind: file
+    sourceid: golang-image
+    {{- if .scm.enabled }}
+    scmid: forgejo
+    {{- end }}
+    spec:
+      file: Dockerfile
+      matchpattern: 'ARG GO_IMAGE_DIGEST=sha256:[0-9a-f]{64}'
+      replacepattern: 'ARG GO_IMAGE_DIGEST={{ source "golang-image" }}'
   github-ci:
     name: 'Go {{ source "minor" }} in the GitHub workflows'
     kind: file

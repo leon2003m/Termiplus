@@ -151,6 +151,8 @@ shell target after the module bump: `go mod tidy && go mod vendor` with a
 
 **Not covered here.** Updatecli's gitea action cannot set labels, reviewers or
 auto-merge (by design here, no auto-merge). `OPEN_TERMINAL_VERSION` in
-`image/Dockerfile` is deliberately not automated: it is a pip pin without a
-checksum and the Open WebUI integration is validated against the exact
-version, with the number repeated in README and docs.
+`image/Dockerfile` is deliberately not automated: the Open WebUI integration
+is validated against the exact version, with the number repeated in README and
+docs. Change it by hand, then run `make lock-python-shipped` to refresh the hashed lock
+files (`image/requirements-open-terminal.lock`,
+`image/desktop/requirements-workspace.lock`).

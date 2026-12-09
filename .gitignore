@@ -5,6 +5,10 @@ deploy/secrets/
 .env
 .env.*
 
+# Server-local workspace packages (docs/workspace-packages.md)
+/deploy/workspace-packages.in
+/deploy/workspace-packages.lock
+
 # Build output
 /bin/
 /dist/

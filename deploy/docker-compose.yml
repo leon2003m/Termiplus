@@ -4,8 +4,8 @@
 # Required environment (e.g. in deploy/.env, which is gitignored):
 #   TERMINAL_IMAGE  complete workspace image, ideally pinned: ghcr.io/leon2003m/termiplus-desktop@sha256:...
 #   DOCKER_GID      group id owning /var/run/docker.sock:  stat -c %g /var/run/docker.sock
-# Optional:
-#   TERMIPLUS_VERSION  gateway/sockproxy image tag (default: latest release you pulled)
+# Also required:
+#   TERMIPLUS_VERSION  release tag of the gateway and sockproxy images, e.g. 1.2.0 (no default)
 name: termiplus
 
 x-shared-env: &shared-env
@@ -25,7 +25,7 @@ x-hardening: &hardening
 services:
   sockproxy:
     <<: *hardening
-    image: ghcr.io/leon2003m/termiplus-sockproxy:${TERMIPLUS_VERSION:-latest}
+    image: ghcr.io/leon2003m/termiplus-sockproxy:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
     build: { context: .., target: sockproxy }
     # Not root: nobody plus the socket's group is enough to use the socket.
     user: "65534:65534"
@@ -54,7 +54,7 @@ services:
 
   gateway:
     <<: *hardening
-    image: ghcr.io/leon2003m/termiplus-gateway:${TERMIPLUS_VERSION:-latest}
+    image: ghcr.io/leon2003m/termiplus-gateway:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
     build: { context: .., target: gateway }
     user: "65534:65534"
     depends_on:

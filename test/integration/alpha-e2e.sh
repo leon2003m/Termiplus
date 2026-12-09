@@ -93,7 +93,7 @@ for s in proxy_token gateway_api_key key_secret; do
   openssl rand -hex 32 | tr -d '\n' >"$WORK/deploy/secrets/$s"
 done
 chmod 0644 "$WORK"/deploy/secrets/*
-WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
+WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test TERMIPLUS_VERSION=$TAG \
   "$WORK/deploy/setup-alpha.sh" >/dev/null
 check "setup-alpha.sh starts closed (entitlements deny all)" \
   "$(has "$(cat "$WORK/deploy/mcp-data/entitlements.json")" '"default": "deny"')" "$(cat "$WORK/deploy/mcp-data/entitlements.json" 2>&1)"
@@ -110,7 +110,6 @@ cat >"$WORK/deploy/policies.json" <<JSON
 JSON
 cat >>"$WORK/deploy/.env" <<ENV
 TERMINAL_IMAGE=$REG/termiplus-desktop:$TAG
-TERMIPLUS_VERSION=$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV
 # Test-only: the oauth2-proxies trust Caddy's internal CA, and the sandbox

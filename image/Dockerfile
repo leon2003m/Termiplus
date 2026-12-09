@@ -40,8 +40,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Open Terminal (MIT) in its own venv, outside the user's PATH so the model's
 # pip installs never touch the server.
-RUN python3 -m venv /opt/open-terminal \
-    && /opt/open-terminal/bin/pip install --no-cache-dir "open-terminal==${OPEN_TERMINAL_VERSION}"
+# The lock file pins every package with hashes (make lock-python-shipped regenerates it
+# from OPEN_TERMINAL_VERSION). pip refuses anything without a matching hash.
+COPY requirements-open-terminal.lock /tmp/requirements-open-terminal.lock
+RUN grep -q "^open-terminal==${OPEN_TERMINAL_VERSION} " /tmp/requirements-open-terminal.lock \
+    && python3 -m venv /opt/open-terminal \
+    && /opt/open-terminal/bin/pip install --no-cache-dir --require-hashes --no-deps \
+        -r /tmp/requirements-open-terminal.lock \
+    && rm /tmp/requirements-open-terminal.lock
 
 # Literal $HOME/$PATH are meant for .bashrc, not for expansion at build time.
 # hadolint ignore=SC2016

@@ -59,6 +59,7 @@ TERMIPLUS_SECRETS_DIR=/opt/docker/termiplus/secrets \
 WEBUI_URL=https://chat.example.com \
 KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 DESKTOP_PUBLIC_URL=https://desk.example.com \
+TERMIPLUS_VERSION=1.3.0 \
 deploy/setup-alpha.sh
 sudo chown -R 65534:65534 deploy/mcp-data deploy/backups
 ```
@@ -76,7 +77,7 @@ Keep the old directory until the stack has come up cleanly on the new path.
 
 1. It creates every missing secret in that directory. It never overwrites a secret.
 2. It renders the Keycloak realm. The clients are `owui`, `termiplus-mcp` and `termiplus-desktop`. The groups are `termiplus-users`, `termiplus-persist` and `termiplus-admin`.
-3. It writes `deploy/.env`.
+3. It writes `deploy/.env`, with `TERMIPLUS_VERSION`. Compose needs this release tag. The script stops if it does not know the tag. On a re-run, it keeps the tag from the existing `deploy/.env` unless you set a new one. A re-run also keeps every other line of that file, such as `TERMINAL_IMAGE`. It only updates the keys it manages: `MCP_OIDC_ISSUER_URL`, `KEYCLOAK_PUBLIC_URL`, `DESKTOP_PUBLIC_URL`, `TERMIPLUS_VERSION` and `TERMIPLUS_SECRETS_DIR`.
 4. It prints the Open WebUI settings.
 5. It creates `deploy/mcp-data/entitlements.json`. This file denies every workspace until an admin grants them in the console.
 6. It creates `deploy/backups/` for home snapshots (mode 0700).
@@ -94,11 +95,10 @@ Open WebUI and the oauth2-proxies must reach the issuer (`KEYCLOAK_PUBLIC_URL/re
 
 ## 3. Desktop workspaces
 
-For the published amd64 desktop, set these values in `deploy/.env` after you run setup:
+For the published amd64 desktop, set this value in `deploy/.env` after you run setup. `setup-alpha.sh` has already written `TERMIPLUS_VERSION`. Change it there if the tag is wrong. A re-run of the script keeps this line:
 
 ```dotenv
-TERMIPLUS_VERSION=1.1.2
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.1.2
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.0
 ```
 
 When you pin deployed images, prefer digest references. The release assets list the digests.
@@ -106,8 +106,10 @@ When you pin deployed images, prefer digest references. The release assets list 
 Alternatively, build the images yourself:
 
 1. Build the terminal image from `image/`. `make build` does this together with the other images.
-2. Build `image/desktop` with that base.
+2. Build `image/desktop` with that base. Pass it as `--build-arg BASE=<terminal image>`. The build fails without it.
 3. Set `TERMINAL_IMAGE` to that complete desktop image.
+
+Both images install Python packages from lock files with hashes. To choose the workspace packages of the desktop image, see [Workspace packages](workspace-packages.md). Edit `deploy/workspace-packages.in`, run `make lock-python`, then build again.
 
 The socket proxy must allow the same image. Do not change connection keys. Do not rename home volumes.
 

@@ -19,7 +19,7 @@ name: termiplus
 
 services:
   dns-forwarder:
-    image: ghcr.io/leon2003m/termiplus-dns-forwarder:${TERMIPLUS_VERSION:-latest}
+    image: ghcr.io/leon2003m/termiplus-dns-forwarder:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
     build: { context: ./dns-forwarder }
     read_only: true
     cap_drop: [ALL]

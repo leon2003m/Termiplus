@@ -94,6 +94,16 @@ termiplus has these protections:
 - Changes reach `main` only through pull requests with all checks green.
 - The maintainer must approve a release before it is published.
 
+## Secret scanning
+
+The history contains three known findings of the gitleaks rule `generic-api-key`. They are test placeholders, not secrets:
+
+- Commit `cb289c8` put fixed hex keys into `cmd/mcp/startup_test.go`, `cmd/gateway/startup_test.go` and `cmd/sockproxy/main_test.go`. These keys open nothing. The tests now build their keys at run time.
+- `.gitleaksignore` lists the three exact fingerprints. Gitleaks reads this file by default.
+- A scan with `--ignore-gitleaks-allow` or with an external allowlist must exclude the same three fingerprints, and nothing more.
+
+Report any other finding as described in [Reporting a vulnerability](#reporting-a-vulnerability).
+
 ## Workspace source identity
 
 ### Required host firewall behavior

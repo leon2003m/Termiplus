@@ -1,0 +1,6 @@
+# Known test placeholders, not secrets. See SECURITY.md, "Secret scanning".
+# Commit cb289c8 put fixed hex test keys into three Go tests. PR #100 replaced
+# them with values built at run time, but the commit stays in the history.
+cb289c8ca7a48ef55d1d16f3cfa4064dad267e85:cmd/mcp/startup_test.go:generic-api-key:22
+cb289c8ca7a48ef55d1d16f3cfa4064dad267e85:cmd/gateway/startup_test.go:generic-api-key:22
+cb289c8ca7a48ef55d1d16f3cfa4064dad267e85:cmd/sockproxy/main_test.go:generic-api-key:28

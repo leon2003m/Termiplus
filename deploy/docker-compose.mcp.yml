@@ -55,7 +55,7 @@ name: termiplus
 services:
   # The endpoint Open WebUI calls. Same image as mcp; no secrets, no auth.
   mcp-auth:
-    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:-latest}
+    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
     build: { context: .., target: mcp }
     entrypoint: ["/mcpfront"]
     healthcheck:
@@ -118,7 +118,7 @@ services:
     pids_limit: 64
 
   mcp:
-    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:-latest}
+    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
     build: { context: .., target: mcp }
     read_only: true
     cap_drop: [ALL]

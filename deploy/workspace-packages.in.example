@@ -1,0 +1,13 @@
+# Workspace packages for the desktop image. Plain pip requirement syntax.
+# Copy to deploy/workspace-packages.in, edit, then run:
+#   make lock-python
+#   make build
+# The shipped packages stay. Your lines add to them, or pin them.
+# A conflict stops make lock-python with the pip resolver error.
+# See docs/workspace-packages.md.
+
+# Pin a shipped package:
+# numpy==1.26.4
+
+# Add a package:
+# polars==1.9.0
