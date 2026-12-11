@@ -14,7 +14,12 @@ WINDOW_START=01:00
 LATEST_START=01:50
 HARD_STOP=03:20
 MAX_MINUTES=120
+# A deploy starts only if this many seconds remain before the deadline.
+#DEPLOY_MIN_SECONDS=900
+# Failed retries of a pending deploy before the script gives up (default 3).
+#DEPLOY_MAX_RETRIES=3
 
+# On a host without logind, set IDLE_GUARD=0. A failing probe skips the run.
 IDLE_GUARD=1
 #IDLE_USER=username
 #IDLE_MIN_MINUTES=30

@@ -31,7 +31,7 @@ The guide does not replace [SECURITY.md](../SECURITY.md) or the [deployment guid
 Termiplus keeps these things apart:
 
 - **Users from each other.** Each user and policy gets its own terminal container. Each container has its own API key. The gateway key never reaches a container. See [README, How it works with Open WebUI](../README.md#how-it-works-with-open-webui).
-- **Workspaces from Docker.** Only the socket proxy holds the Docker socket. It denies every call that its allowlist does not name. It rebuilds each create request from checked fields. It refuses the runtime `runc`. See [README, What the socket proxy allows](../README.md#what-the-socket-proxy-allows).
+- **Workspaces from Docker.** Only the socket proxy holds the Docker socket. It denies every call that its allowlist does not name. It rebuilds each create request from checked fields. The socket proxy refuses to start with `runc` in `ALLOWED_RUNTIMES`, unless `ALLOW_RUNC_INSECURE=1` is set. Never set it in production. See [README, What the socket proxy allows](../README.md#what-the-socket-proxy-allows).
 - **Workspaces from the host and from the LAN.** The host firewall (`deploy/firewall.sh`) blocks other terminals, private ranges, the metadata address and the host itself. It also pins every container to its bridge port, MAC address and IPv4 address. See [README, Network isolation](../README.md#network-isolation) and [SECURITY.md, Workspace source identity](../SECURITY.md#workspace-source-identity).
 - **Workspaces from the service containers.** The gateway and the socket proxy run as non-root, with a read-only file system, all capabilities dropped and `no-new-privileges`. See [README, Container hardening](../README.md#container-hardening).
 - **Models from administration.** Network policy, entitlements, users, groups and audit queries are not model tools. The MCP transport rejects direct calls to them, also for an admin account. A model cannot delete, restore or prune snapshots. See [MCP](mcp.md#model-tools).
@@ -68,7 +68,7 @@ Limits of egress control:
 - An ephemeral policy (`"storage": "ephemeral"`) has no volume. The container and its files disappear when the container stops or goes idle. Use it when no data may stay.
 - Policies with the same `home` value share the files of one user. Give confidential workspaces their own `home` value.
 - Set `HOME_VOLUME_SIZE` on the socket proxy to cap new home volumes. It needs XFS project quotas. Set `CONTAINER_ROOTFS_SIZE` to cap the container layer.
-- Snapshots and departed-user archives live under the gateway `BACKUP_DIR`. Protect that directory. It holds complete copies of homes. The setup script creates `deploy/backups/` with mode 0700.
+- Snapshots and departed-user archives live under the gateway `BACKUP_DIR`. Protect that directory. It holds complete copies of homes. The setup script creates `deploy/backups/` with mode 0700. With the MCP overlay, the gateway writes backups to `BACKUP_DIR` (`/data/backups` in the container, `deploy/backups` on the host). The owner is uid 65534.
 - The socket proxy allows the delete of a home volume only with `ALLOW_HOME_REMOVE=1`. The default is off. Turn it on only if you need factory reset or the removal of departed users. See [MCP, Console, homes and access](mcp.md#console-homes-and-access).
 
 ### Who can open a workspace
@@ -78,7 +78,7 @@ Four checks decide this. Set all four.
 1. **OWUI connection access.** The gateway trusts the OWUI relay. The relay sends the gateway key and the user id (`X-User-Id`). Anyone who has the gateway key can act as any user. The gateway cannot tell the difference. Use an admin connection in OWUI. Never use a user connection. Then the gateway key never reaches a browser. See [README, Known limits](../README.md#known-limits).
 2. **Entitlements.** The file `deploy/mcp-data/entitlements.json` denies every workspace by default. An admin grants workspaces to users or groups in the console. Entitlements apply to MCP tools and console operations. They do not replace the connection access of OWUI. See [MCP, Console, homes and access](mcp.md#console-homes-and-access).
 3. **Roles.** The Keycloak group `termiplus-persist` lets a user request persistent workspaces. The group `termiplus-admin` gives console administration. See [Deployment, Users](deploy-alpha.md#6-users).
-4. **Sign-in.** The console and the MCP plugin use OIDC through oauth2-proxy. A change of a group takes effect in the console within about 5 minutes. A sign-in lasts at most 8 hours.
+4. **Sign-in.** The console signs in through `desk-auth` (oauth2-proxy). A group change takes effect in the console within about 5 minutes. A console sign-in lasts at most 8 hours. The MCP server checks the bearer token on each call.
 
 ### What the administrator can see and do
 
@@ -122,14 +122,14 @@ A workspace user cannot:
 Two limits apply to the isolation itself:
 
 - The Sysbox policies in this repository are affected by the 1.0.0 source-address attack. The host source pins fix it. Install them before you allow untrusted workspaces. Without them, treat workspace source IPs as untrusted. See [SECURITY.md, The 1.0.0 problem](../SECURITY.md#the-100-problem).
-- The gateway does not verify the identity of a terminal. It authenticates its own requests with a per-container key. The firewall pins prevent redirection. They do not add a proof of identity. If you suspect interception, rotate `KEY_SECRET` and recreate the workspaces.
+- The gateway does not verify the identity of a terminal. It authenticates its own requests with a per-container key. The firewall pins prevent redirection. They do not add a proof of identity. If you suspect interception, rotate `KEY_SECRET`. The gateway then recreates the workspaces.
 
 ### Confidential workspace checklist (summary)
 
 1. Put the workspace on `"egress": "offline"` with its own `home` value, or make it ephemeral.
 2. Keep the entitlement default at `deny`. Grant only named users or groups.
-3. Install the host firewall, the port watcher and the firewall timer. Keep them enabled.
-4. Use `gVisor` or Sysbox. Never use `runc`.
+3. Install the host firewall, the port watcher (`termiplus-portlock.service`) and the firewall timer. Keep them enabled.
+4. Use `gVisor` or Sysbox. Never use `runc`. Leave `ALLOW_RUNC_INSECURE` unset.
 5. Pin images by digest and verify the release signatures. See [SECURITY.md, Verifying a release](../SECURITY.md#verifying-a-release).
 6. Set `HOME_VOLUME_SIZE`. Protect `BACKUP_DIR`.
 7. Tell users what the administrators can see.
@@ -186,16 +186,16 @@ The gateway has no check that compares a folder machine default with the connect
 | Item | Where | How to verify |
 |---|---|---|
 | Release images pinned by digest and signature verified | compose files, `deploy/.env` | Run the `cosign verify` commands in SECURITY.md. Compare the digests with the release assets |
-| Runtime is gVisor or Sysbox, never `runc` | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. `docker inspect` a workspace and check its runtime |
-| Host firewall, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service` | `systemctl status` of the units. `ebtables -t nat -L PREROUTING` shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains |
+| Runtime is gVisor or Sysbox, never `runc`. `ALLOW_RUNC_INSECURE` is unset | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. `docker inspect` a workspace and check its runtime |
+| Host firewall, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service`, `.path` and `.timer` units | `systemctl status` of `termiplus-portlock.service`, `termiplus-firewall.service`, `termiplus-firewall.path` and `termiplus-firewall-watch.timer`. `ebtables -t nat -L PREROUTING` shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains |
 | Confidential policy uses `"egress": "offline"` | `deploy/policies.json`, `docker-compose.offline.yml` | From inside the workspace, try to reach a public address and a DNS name. Both must fail |
-| Internal egress entries are minimal | admin network policy, `deploy/netpolicy/egress.rules` | `GET /admin/netpolicy` with the admin key. Check each entry |
+| Internal egress entries are minimal | admin network policy, `deploy/netpolicy/egress.rules` (created at run time by the gateway) | `GET /admin/netpolicy` with the admin key. Check each entry |
 | Home quotas set | `HOME_VOLUME_SIZE`, `CONTAINER_ROOTFS_SIZE` on the socket proxy | Fill a test home. The workspace shows "No space left on device" and the host stays healthy |
 | `ALLOW_HOME_REMOVE` is off unless needed | `deploy/.env` | Read `deploy/.env`. Without it, a delete call of a home volume is refused |
-| Backup directory protected | `BACKUP_DIR`, `deploy/backups/` | `ls -ld` shows mode 0700 and the owner of the gateway |
+| Backup directory protected | `BACKUP_DIR`, `deploy/backups/` | `ls -ld` shows mode 0700 and owner uid 65534 |
 | Entitlements default to `deny` and list only named users | `deploy/mcp-data/entitlements.json`, console | Read the file. Sign in as a user without a grant. The workspace list is empty |
 | Gateway key only in an admin connection of OWUI | OWUI admin settings, machines | Check that no user connection exists. Check that the key is not in any browser-visible setting |
-| Separate keys per service | secrets directory (`TERMIPLUS_SECRETS_DIR`) | Compare the files. `admin_api_key` and `gateway_api_key` differ. Permissions are strict |
+| Separate keys per service | secrets directory (`TERMIPLUS_SECRETS_DIR`) | Compare the files. `admin_api_key` and `gateway_api_key` differ. The directory has mode 0700. Files that non-root services read have mode 0644 or are readable by group 65534 only (see README step 3 and `deploy/setup-alpha.sh`) |
 | OWUI signs in by SSO only | OWUI environment, identity provider | Open the sign-in page. It shows no password form. A password request to the OWUI sign-in API fails |
 | Verified e-mail required at the identity provider | Keycloak realm | Create a test user without a verified address. The sign-in to OWUI must fail or must not merge |
 | OWUI updates staged and pinned | OWUI image reference, CI or test host | The image has a version or digest. A browser end-to-end run passed before the change |

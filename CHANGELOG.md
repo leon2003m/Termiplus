@@ -25,6 +25,10 @@ All notable changes to this project are documented here. The format is based on 
   `docs/examples/workspace-derived.Dockerfile` shows the same for the released
   image. Maintainers use `make lock-python-shipped` for the shipped locks.
 
+### Fixed
+
+- Nightly upstream updates (audit fixes): the hard stop now kills the whole process group of the checks, the lock step and the E2E run; a leftover local branch no longer blocks the next run; every failure path notifies; an E2E run without usable results is red; a deploy needs `DEPLOY_MIN_SECONDS` (default 900) before the deadline; a failed or skipped deploy is retried the next night while `dev` has not moved; the commits are checked for the maintainer identity before the push; `live-update.sh` rolls back on SIGTERM, SIGINT and SIGHUP; the idle guard skips the run when its probe fails; the start window is validated. See [docs/nightly-updates.md](docs/nightly-updates.md).
+
 ### Changed
 
 - **`TERMIPLUS_VERSION` is now required.** The compose files no longer default

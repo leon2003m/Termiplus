@@ -36,8 +36,12 @@
 #                   empty = skip)
 #   SUDO            privilege command for firewall.sh (default sudo)
 #
+# Signals: after the images are tagged :pre, SIGTERM, SIGINT and SIGHUP start the
+# rollback. The script then exits 3 (rolled back, healthy) or 2 (still unhealthy).
+#
 # Exit codes: 0 deployed and healthy; 1 failed, rolled back, healthy again;
-# 2 failed and still unhealthy after the rollback; 64 usage or config error.
+# 2 failed or interrupted, and still unhealthy after the rollback; 3 interrupted
+# by a signal, rolled back, healthy again; 64 usage or config error.
 set -euo pipefail
 
 DRY=0
@@ -221,11 +225,28 @@ health_wait() {
 deploy() {
   local s
   for s in backup tag_pre checkout build up firewall health; do
+    CURRENT_STEP="$s"
     log "step: $s"
     if [ "$s" = health ]; then health_wait || { FAILED_STEP=health; return 1; }
     else "step_$s" || { FAILED_STEP="$s"; return 1; }
     fi
+    # From here a rollback is possible. A signal rolls back instead of leaving a half-updated stack.
+    if [ "$s" = tag_pre ]; then trap 'on_signal' TERM INT HUP; fi
   done
+}
+
+# on_signal: roll back, exit 3 when healthy again, else 2. Further signals are ignored during the rollback.
+on_signal() {
+  trap '' TERM INT HUP
+  FAILED_STEP="signal"
+  log "interrupted by a signal at step ${CURRENT_STEP:-unknown}, rolling back"
+  if rollback; then
+    log "SUMMARY: update to $COMMIT was interrupted; rolled back to ${PREV_COMMIT:-unknown}, health OK"
+    exit 3
+  else
+    log "SUMMARY: update to $COMMIT was interrupted and the stack is NOT healthy after the rollback; manual action needed"
+  fi
+  exit 2
 }
 
 # Copy the files saved by step_backup back to their places (mode and owner kept
@@ -270,6 +291,7 @@ PREV_COMMIT="$(git -C "$LIVE_DIR" rev-parse HEAD 2>/dev/null || true)"
 log "target $COMMIT, previous ${PREV_COMMIT:-unknown}, stamp $STAMP"
 
 if deploy; then
+  trap - TERM INT HUP
   OWUI_TARGET=""
   pin="$LIVE_DIR/test/integration/owui-browser/run.sh"
   if [ "$DRY" = 0 ] && [ -f "$pin" ]; then
@@ -281,6 +303,7 @@ if deploy; then
   exit 0
 fi
 
+trap '' TERM INT HUP   # nothing may interrupt the rollback
 log "FAILED at step: $FAILED_STEP"
 if rollback; then
   log "rolled back to ${PREV_COMMIT:-unknown}, health OK. SUMMARY: update to $COMMIT failed at $FAILED_STEP, old version restored"
