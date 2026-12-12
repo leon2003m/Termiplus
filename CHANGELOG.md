@@ -11,6 +11,14 @@ All notable changes to this project are documented here. The format is based on 
   egress and home choices, the Open WebUI items termiplus depends on, and the
   folder/machine gap in Open WebUI 0.13.5.
 
+### Security
+
+- With `MCP_AUTH=proxy`, the MCP listener answers only connections from
+  `mcp-oidc` (setting `MCP_TRUSTED_PEER`). The gateway shares a network with
+  this listener; before, a compromised gateway that also had the plugin key
+  could set the identity headers and act as any user. Every other peer now
+  gets 401.
+
 ## [1.3.0] - 2026-12-09
 
 ### Added

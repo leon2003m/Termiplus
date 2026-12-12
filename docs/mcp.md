@@ -236,6 +236,7 @@ The MCP process accepts these settings:
 - `UI_LISTEN_ADDR`
 - `CONSOLE_PUBLIC_URL`
 
+- With `MCP_AUTH=proxy`, the MCP listener answers only connections from the address of `MCP_TRUSTED_PEER` (default `mcp-oidc`).
 - The console listener answers only connections from the address of `UI_TRUSTED_PEER` (default `desk-auth`).
 - Every other peer gets 401. Only the sign-in proxy may set the identity headers that the listener trusts.
 

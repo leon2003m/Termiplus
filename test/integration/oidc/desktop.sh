@@ -310,6 +310,14 @@ for netname in "$P-desk" "$P-gwnet"; do
   check "OIDC-03: mcp:8091 with forged identity headers from $netname is refused (not its proxy)" "$([[ "$code" = 401 || "$code" = 403 || "$code" = ERR ]] && echo 0 || echo 1)" "$code"
 done
 
+# The MCP listener answers only mcp-oidc (MCP_TRUSTED_PEER). No container here
+# has that name, so forged identity headers plus the plugin key get 401 from
+# the gateway network and the console network.
+for netname in "$P-desk" "$P-gwnet"; do
+  code="$(probe "$netname" "http://mcp:8090/mcp" "${FWDH[@]}" "X-Termiplus-Owui-Key: plugin-key-it-0123456789abcdef0123456789" "X-Termiplus-Owui-User: owui-alice")"
+  check "OIDC-03: mcp:8090 with forged identity headers from $netname is refused (not mcp-oidc)" "$([ "$code" = 401 ] && echo 0 || echo 1)" "$code"
+done
+
 # --- OIDC-04: group claim shape ----------------------------------------------
 # The realm's group mapper uses full.path=false, so a subgroup is forwarded by
 # its bare name; a group whose name contains a comma becomes two groups once

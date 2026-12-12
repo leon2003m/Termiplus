@@ -180,8 +180,21 @@ func main() {
 	}
 
 	log.Printf("termiplus mcp %s listening on %s, gateway %s, auth: %s, %s", version, addr, gatewayURL, authDesc, entDesc)
-	s := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	s := &http.Server{Addr: addr, Handler: mainHandler(srv), ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(s.ListenAndServe())
+}
+
+// mainHandler guards the MCP listener. In proxy mode it trusts the
+// X-Forwarded-User and X-Forwarded-Groups headers that mcp-oidc sets. The
+// gateway shares a network with this listener, so it answers only connections
+// from MCP_TRUSTED_PEER (default mcp-oidc); every other peer gets 401.
+func mainHandler(srv http.Handler) http.Handler {
+	if config.Get("MCP_AUTH", "") != "proxy" {
+		return srv
+	}
+	peer := config.Get("MCP_TRUSTED_PEER", "mcp-oidc")
+	log.Printf("MCP listener only for %s", peer)
+	return mcp.OnlyFrom(peer, srv)
 }
 
 func splitRoles(s string) []string {

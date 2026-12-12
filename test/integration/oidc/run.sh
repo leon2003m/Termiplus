@@ -99,7 +99,9 @@ docker create --name "$P-proxy" --network "$P-net" -p 127.0.0.1::4180 \
   -v "$WORK/client_secret:/run/secrets/mcp_oidc_client_secret:ro" \
   -v "$WORK/cookie_secret:/run/secrets/mcp_oidc_cookie_secret:ro" \
   "$PROXY_IMAGE" "${PROXY_ARGS[@]}" >/dev/null
-docker network connect "$P-auth" "$P-proxy"
+# The alias matches the compose service name: the MCP listener answers only
+# connections from mcp-oidc (MCP_TRUSTED_PEER).
+docker network connect --alias mcp-oidc "$P-auth" "$P-proxy"
 docker start "$P-proxy" >/dev/null
 PROXY="http://$(docker port "$P-proxy" 4180/tcp | head -1)"
 for _ in $(seq 1 30); do
