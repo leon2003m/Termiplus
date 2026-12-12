@@ -23,6 +23,29 @@ The guide does not replace [SECURITY.md](../SECURITY.md) or the [deployment guid
 | connection | The link from OWUI to one gateway policy. OWUI 0.13.5 calls it a machine |
 | SSO | Single sign-on. One identity provider signs the user in |
 | OIDC | OpenID Connect. The protocol of the SSO sign-in |
+| API | Application programming interface. A way for programs to send requests to a service |
+| LAN | Local area network. The private network of your site |
+| uid | User id. The number that identifies a user on Linux |
+| TLS | Transport Layer Security. The encryption of web traffic |
+| runtime | The program that starts a container. Examples: `runc`, gVisor, Sysbox. `runc` gives a container real root rights on the host |
+| container, image | A container is one running isolated process group. An image is the read-only template that a container starts from |
+| Docker volume | Storage that Docker keeps outside the container, so the files stay when the container stops |
+| compose file | A YAML file that tells Docker Compose which services to start. An overlay is an extra compose file that you add to change the base setup |
+| Keycloak | The identity provider that termiplus uses in its reference setup |
+| MCP | Model Context Protocol. The protocol that models use to call tools |
+| Sysbox, gVisor | Two sandbox runtimes. Each one keeps container root separate from host root |
+| bridge port, MAC address | The virtual network port and the hardware address of one container on the host bridge |
+| `KEY_SECRET` | The secret in the gateway settings that derives the per-container keys |
+| admin key | The value of `ADMIN_API_KEY`. Use it to call the admin API |
+| policy | One entry in `deploy/policies.json`. It sets image, runtime, egress, storage and limits of one workspace type |
+| model | The AI language model (LLM) that works for a user and calls the tools |
+| snapshot | A saved copy of a home at one point in time |
+| source pin | A host firewall rule that ties one container to its own bridge port, MAC address and IPv4 address. Packets with another source address are dropped |
+| port watcher | The service `termiplus-portlock.service`. It keeps the firewall rules current when containers start or stop |
+| folder | An OWUI object that groups chats. It can name a default model and a default machine |
+| ebtables, cosign | `ebtables` lists the bridge firewall rules (a chain is one list of rules). `cosign` verifies the signature of an image |
+| XFS project quota | A size limit per directory tree. It needs an XFS file system with the `prjquota` mount option |
+| digest | The hash (`sha256:...`) that identifies one exact image |
 
 ## Part 1. Confidential workspaces
 
@@ -31,7 +54,7 @@ The guide does not replace [SECURITY.md](../SECURITY.md) or the [deployment guid
 Termiplus keeps these things apart:
 
 - **Users from each other.** Each user and policy gets its own terminal container. Each container has its own API key. The gateway key never reaches a container. See [README, How it works with Open WebUI](../README.md#how-it-works-with-open-webui).
-- **Workspaces from Docker.** Only the socket proxy holds the Docker socket. It denies every call that its allowlist does not name. It rebuilds each create request from checked fields. The socket proxy refuses to start with `runc` in `ALLOWED_RUNTIMES`, unless `ALLOW_RUNC_INSECURE=1` is set. Never set it in production. See [README, What the socket proxy allows](../README.md#what-the-socket-proxy-allows).
+- **Workspaces from Docker.** Only the socket proxy holds the Docker socket. It denies every call that its allowlist does not name. It rebuilds each create request from checked fields. The socket proxy refuses to start when `ALLOWED_RUNTIMES` contains `runc`. The variable `ALLOW_RUNC_INSECURE=1` removes this refusal. Never set `ALLOW_RUNC_INSECURE` in production, because `runc` gives a container real root rights on the host. See [README, What the socket proxy allows](../README.md#what-the-socket-proxy-allows).
 - **Workspaces from the host and from the LAN.** The host firewall (`deploy/firewall.sh`) blocks other terminals, private ranges, the metadata address and the host itself. It also pins every container to its bridge port, MAC address and IPv4 address. See [README, Network isolation](../README.md#network-isolation) and [SECURITY.md, Workspace source identity](../SECURITY.md#workspace-source-identity).
 - **Workspaces from the service containers.** The gateway and the socket proxy run as non-root, with a read-only file system, all capabilities dropped and `no-new-privileges`. See [README, Container hardening](../README.md#container-hardening).
 - **Models from administration.** Network policy, entitlements, users, groups and audit queries are not model tools. The MCP transport rejects direct calls to them, also for an admin account. A model cannot delete, restore or prune snapshots. See [MCP](mcp.md#model-tools).
@@ -54,7 +77,7 @@ Follow these rules for confidential data:
 
 Without the overlay, the gateway refuses to start a policy with `"egress": "offline"`. It never falls back to the internet. See [README, Offline workspaces](../README.md#offline-workspaces).
 
-For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list (loopback, link-local, the CGNAT range, the sandbox subnet and the offline subnet). Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
+For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list. The deny-list contains loopback, link-local, the CGNAT range (carrier-grade NAT, 100.64.0.0/10), the sandbox subnet and the offline subnet. Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
 
 Limits of egress control:
 
@@ -67,18 +90,18 @@ Limits of egress control:
 - A persistent policy keeps one Docker volume per user and home group (`ot-home-<user>-<home>`) at `/home/user`. Stopping a container keeps the home.
 - An ephemeral policy (`"storage": "ephemeral"`) has no volume. The container and its files disappear when the container stops or goes idle. Use it when no data may stay.
 - Policies with the same `home` value share the files of one user. Give confidential workspaces their own `home` value.
-- Set `HOME_VOLUME_SIZE` on the socket proxy to cap new home volumes. It needs XFS project quotas. Set `CONTAINER_ROOTFS_SIZE` to cap the container layer.
-- Snapshots and departed-user archives live under the gateway `BACKUP_DIR`. Protect that directory. It holds complete copies of homes. The setup script creates `deploy/backups/` with mode 0700. With the MCP overlay, the gateway writes backups to `BACKUP_DIR` (`/data/backups` in the container, `deploy/backups` on the host). The owner is uid 65534.
+- Set `HOME_VOLUME_SIZE` on the socket proxy to cap new home volumes. The host file system for Docker volumes must be XFS with project quotas on. Set `CONTAINER_ROOTFS_SIZE` to cap the container layer.
+- Snapshots and departed-user archives live under the gateway `BACKUP_DIR`. Protect that directory. It holds complete copies of homes. The setup script creates `deploy/backups/` with mode 0700. With the MCP overlay, the gateway writes backups to `BACKUP_DIR`. The path is `/data/backups` in the container and `deploy/backups` on the host. The owner of the directory is the user id (uid) 65534, which is the user of the gateway container.
 - The socket proxy allows the delete of a home volume only with `ALLOW_HOME_REMOVE=1`. The default is off. Turn it on only if you need factory reset or the removal of departed users. See [MCP, Console, homes and access](mcp.md#console-homes-and-access).
 
 ### Who can open a workspace
 
 Four checks decide this. Set all four.
 
-1. **OWUI connection access.** The gateway trusts the OWUI relay. The relay sends the gateway key and the user id (`X-User-Id`). Anyone who has the gateway key can act as any user. The gateway cannot tell the difference. Use an admin connection in OWUI. Never use a user connection. Then the gateway key never reaches a browser. See [README, Known limits](../README.md#known-limits).
+1. **OWUI connection access.** The gateway trusts the OWUI relay. The relay sends the gateway key and the user id (`X-User-Id`). Anyone who has the gateway key can act as any user. The gateway cannot see the difference. Add the termiplus connection in OWUI as an admin connection. Never add it as a user connection. Then the gateway key never reaches a browser. See [README, Known limits](../README.md#known-limits).
 2. **Entitlements.** The file `deploy/mcp-data/entitlements.json` denies every workspace by default. An admin grants workspaces to users or groups in the console. Entitlements apply to MCP tools and console operations. They do not replace the connection access of OWUI. See [MCP, Console, homes and access](mcp.md#console-homes-and-access).
 3. **Roles.** The Keycloak group `termiplus-persist` lets a user request persistent workspaces. The group `termiplus-admin` gives console administration. See [Deployment, Users](deploy-alpha.md#6-users).
-4. **Sign-in.** The console signs in through `desk-auth` (oauth2-proxy). A group change takes effect in the console within about 5 minutes. A console sign-in lasts at most 8 hours. The MCP server checks the bearer token on each call.
+4. **Sign-in.** The console signs users in through `desk-auth`. `desk-auth` is an oauth2-proxy container (a proxy that does the OIDC sign-in). A group change takes effect in the console within about 5 minutes. A console sign-in lasts at most 8 hours. The MCP server checks the bearer token (the access token that the client sends) on each call.
 
 ### What the administrator can see and do
 
@@ -112,7 +135,7 @@ A workspace user, and a model that works for that user, can:
 - read and change every file in the workspace, including the manifest `~/AGENTS.md` and the skills. None of these is a security boundary. See [Models in a workspace](agents.md).
 - copy any data in the workspace to a public destination, if the policy has `internet` egress.
 - keep processes running after a client disconnect. The idle timeout stops them.
-- use the CPU, memory and process limits of the policy. The limits stay in effect, but the user can use all of them.
+- use the CPU, memory and process limits of the policy. The limits stay in effect, but the user can use up to the full limit.
 
 A workspace user cannot:
 
@@ -121,15 +144,15 @@ A workspace user cannot:
 
 Two limits apply to the isolation itself:
 
-- The Sysbox policies in this repository are affected by the 1.0.0 source-address attack. The host source pins fix it. Install them before you allow untrusted workspaces. Without them, treat workspace source IPs as untrusted. See [SECURITY.md, The 1.0.0 problem](../SECURITY.md#the-100-problem).
-- The gateway does not verify the identity of a terminal. It authenticates its own requests with a per-container key. The firewall pins prevent redirection. They do not add a proof of identity. If you suspect interception, rotate `KEY_SECRET`. The gateway then recreates the workspaces.
+- The Sysbox policies in this repository are affected by a source-address attack that SECURITY.md names "the 1.0.0 problem". In this attack, a workspace sends packets with the source address of another container. The host source pins fix it. Install them before you allow untrusted workspaces. Without them, treat workspace source IPs as untrusted. See [SECURITY.md, The 1.0.0 problem](../SECURITY.md#the-100-problem).
+- The gateway does not verify the identity of a terminal. It authenticates its own requests with a per-container key. The firewall pins stop another container from sending traffic as this terminal. They do not prove the identity of the terminal. If you suspect interception, set a new `KEY_SECRET` and restart the gateway. After the restart, the gateway recreates the workspaces. A persistent home stays, because it is a Docker volume.
 
 ### Confidential workspace checklist (summary)
 
 1. Put the workspace on `"egress": "offline"` with its own `home` value, or make it ephemeral.
 2. Keep the entitlement default at `deny`. Grant only named users or groups.
-3. Install the host firewall, the port watcher (`termiplus-portlock.service`) and the firewall timer. Keep them enabled.
-4. Use `gVisor` or Sysbox. Never use `runc`. Leave `ALLOW_RUNC_INSECURE` unset.
+3. Install the host firewall, the port watcher (`termiplus-portlock.service`) and the firewall timer (`termiplus-firewall-watch.timer`). Keep them enabled.
+4. Use `gVisor` or Sysbox as the runtime. Never use `runc`. Leave `ALLOW_RUNC_INSECURE` unset.
 5. Pin images by digest and verify the release signatures. See [SECURITY.md, Verifying a release](../SECURITY.md#verifying-a-release).
 6. Set `HOME_VOLUME_SIZE`. Protect `BACKUP_DIR`.
 7. Tell users what the administrators can see.
@@ -142,12 +165,12 @@ Termiplus trusts Open WebUI to sign users in. The gateway uses the user id that 
 
 1. Use the OIDC settings that `deploy/setup-alpha.sh` prints (see [Deployment, Open WebUI](deploy-alpha.md#5-open-webui)).
 2. Turn off local sign-up and the local password login in Open WebUI. The names of these settings are in the Open WebUI documentation.
-3. Require verified e-mail addresses in the identity provider. The printed settings include `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`. That setting merges an OIDC login into a local account with the same address. An unverified address would let someone take over that account.
+3. Require verified e-mail addresses in the identity provider. The printed settings include `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`. That setting merges an OIDC login into a local account with the same address. With an unverified address, an attacker can take over that account.
 4. Do not copy the settings of the browser test fixture (`test/integration/owui-browser/run.sh`). It turns sign-up on. It is a throwaway test.
 
 ### 2. Keep the gateway key in an admin connection
 
-Anyone who has the gateway key can act as any user. Add the termiplus connection as an admin connection. Never use a user connection. Then the key never reaches a browser. See [README, Known limits](../README.md#known-limits).
+Anyone who has the gateway key can act as any user. Add the termiplus connection in OWUI as an admin connection. Never use a user connection. Then the key never reaches a browser. See [README, Known limits](../README.md#known-limits).
 
 ### 3. Test Open WebUI updates first
 
@@ -176,7 +199,7 @@ Do not use folder defaults as an access control. To separate machines:
 
 1. Give each machine (connection) its own **access grants** in OWUI. Grant it only to the users or groups that may use it. Do not grant a confidential machine to all users.
 2. Set the termiplus entitlements for the same users and groups. This covers the MCP tools and the console.
-3. Keep the gateway checks on. The gateway authenticates the connection key, uses the user id that OWUI sends and never starts a container before authentication succeeds. The gateway routes each user to the own container of that user. The gateway does not read the folder defaults of OWUI. The user id picks the container, so a wrong folder id cannot give a user the container of another user. The connection that the request uses picks the policy. That connection must carry the access grants of step 1.
+3. Keep the gateway checks on. The gateway checks the connection key before it starts a container. The user id that OWUI sends picks the container. A wrong folder id cannot give a user the container of another user. The gateway does not read the folder defaults of OWUI. The connection that the request uses picks the policy. That connection must carry the access grants of step 1.
 4. Use a separate OWUI instance, or a separate gateway with a separate policy set, for data with a very strict separation need.
 
 The gateway has no check that compares a folder machine default with the connection that a request uses. Do not assume that one exists. Test your grants: sign in as a user without the grant and try to reach the machine with a changed `folder_id`.
@@ -186,16 +209,16 @@ The gateway has no check that compares a folder machine default with the connect
 | Item | Where | How to verify |
 |---|---|---|
 | Release images pinned by digest and signature verified | compose files, `deploy/.env` | Run the `cosign verify` commands in SECURITY.md. Compare the digests with the release assets |
-| Runtime is gVisor or Sysbox, never `runc`. `ALLOW_RUNC_INSECURE` is unset | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. `docker inspect` a workspace and check its runtime |
-| Host firewall, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service`, `.path` and `.timer` units | `systemctl status` of `termiplus-portlock.service`, `termiplus-firewall.service`, `termiplus-firewall.path` and `termiplus-firewall-watch.timer`. `ebtables -t nat -L PREROUTING` shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains |
+| Runtime is gVisor or Sysbox, never `runc`. `ALLOW_RUNC_INSECURE` is unset | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. Run `docker inspect` on a workspace and check its runtime |
+| Host firewall, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service`, `.path` and `.timer` units | As root, run `systemctl status` for `termiplus-portlock.service`, `termiplus-firewall.service`, `termiplus-firewall.path` and `termiplus-firewall-watch.timer`. Run `ebtables -t nat -L PREROUTING`. It shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains |
 | Confidential policy uses `"egress": "offline"` | `deploy/policies.json`, `docker-compose.offline.yml` | From inside the workspace, try to reach a public address and a DNS name. Both must fail |
 | Internal egress entries are minimal | admin network policy, `deploy/netpolicy/egress.rules` (created at run time by the gateway) | `GET /admin/netpolicy` with the admin key. Check each entry |
 | Home quotas set | `HOME_VOLUME_SIZE`, `CONTAINER_ROOTFS_SIZE` on the socket proxy | Fill a test home. The workspace shows "No space left on device" and the host stays healthy |
 | `ALLOW_HOME_REMOVE` is off unless needed | `deploy/.env` | Read `deploy/.env`. Without it, a delete call of a home volume is refused |
-| Backup directory protected | `BACKUP_DIR`, `deploy/backups/` | `ls -ld` shows mode 0700 and owner uid 65534 |
+| Backup directory protected | `BACKUP_DIR`, `deploy/backups/` | Run `ls -ld`. It shows mode 0700 and owner uid 65534 |
 | Entitlements default to `deny` and list only named users | `deploy/mcp-data/entitlements.json`, console | Read the file. Sign in as a user without a grant. The workspace list is empty |
 | Gateway key only in an admin connection of OWUI | OWUI admin settings, machines | Check that no user connection exists. Check that the key is not in any browser-visible setting |
-| Separate keys per service | secrets directory (`TERMIPLUS_SECRETS_DIR`) | Compare the files. `admin_api_key` and `gateway_api_key` differ. The directory has mode 0700. Files that non-root services read have mode 0644 or are readable by group 65534 only (see README step 3 and `deploy/setup-alpha.sh`) |
+| Separate keys per service | secrets directory (`TERMIPLUS_SECRETS_DIR`) | Compare the files. `admin_api_key` and `gateway_api_key` differ. The directory has mode 0700. Each file that a non-root service reads has mode 0644, or mode 0640 with group 65534. See step 3 of the setup in the main README and `deploy/setup-alpha.sh` |
 | OWUI signs in by SSO only | OWUI environment, identity provider | Open the sign-in page. It shows no password form. A password request to the OWUI sign-in API fails |
 | Verified e-mail required at the identity provider | Keycloak realm | Create a test user without a verified address. The sign-in to OWUI must fail or must not merge |
 | OWUI updates staged and pinned | OWUI image reference, CI or test host | The image has a version or digest. A browser end-to-end run passed before the change |
