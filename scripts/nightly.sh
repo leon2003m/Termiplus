@@ -12,7 +12,8 @@
 #   --force-window  ignore WINDOW_START / LATEST_START and HARD_STOP (manual runs).
 #                   The deadline is MAX_MINUTES only. All other guards stay on.
 #
-# Exit codes: 0 done or quietly skipped, 1 red run or error, 64 usage/config.
+# Exit codes: 0 done or quietly skipped, 1 red run or error, 64 usage/config,
+# 143 stopped by SIGTERM, SIGINT or SIGHUP (the running command is stopped too).
 #
 # Config file: shell KEY=value lines (sourced; keep it private, mode 600).
 # Required keys have no default.
@@ -21,8 +22,10 @@
 #     REPO_DIR        git clone with remote "origin" used to create worktrees
 #                     (default: the repository that holds this script)
 #     WORK_DIR        (required) path of the temporary worktree; it is removed at the end.
-#                     The script refuses /, $HOME, REPO_DIR, their parents, and an existing
-#                     directory that is neither a registered worktree nor a stale one.
+#                     The script refuses /, $HOME, REPO_DIR and their parents. An existing
+#                     path is accepted only if it is an empty directory or a worktree that
+#                     this script created (marker "nightly-owned" in its git dir). Any other
+#                     directory, also a developer worktree of REPO_DIR, is refused.
 #     STATE_DIR       (required) holds the state file (last green dev commit) and the log
 #     ARTIFACT_DIR    (required) base dir; each run writes to <dir>/<YYYY-MM-DD-HHMM>
 #     GIT_NAME, GIT_EMAIL  (required) author and committer of the bump commit and of
@@ -102,11 +105,12 @@
 #                     $STATE_DIR/deploy-pending before the deploy and removes it after
 #                     a healthy deploy. If a deploy fails or is skipped, the next
 #                     night deploys the same commit again (without a new E2E run) as
-#                     long as dev has not moved.
+#                     long as dev has not moved. A skipped retry counts as a try.
 #     DEPLOY_MAX_RETRIES  failed retries of a pending deploy before the script gives up,
 #                     drops deploy-pending, notifies once and lets new bumps run (default 3)
-#     LIVE_UPDATE_CONF  config file for deploy/live-update.sh (needed when AUTO_DEPLOY=1;
-#                     if it is empty the run is red)
+#     LIVE_UPDATE_CONF  config file for deploy/live-update.sh. AUTO_DEPLOY=1 needs a readable
+#                     file, and DEPLOY_MIN_SECONDS must be less than MAX_MINUTES*60.
+#                     Else the script stops at startup with exit 64.
 #     OWUI_HOOK       command called as $OWUI_HOOK <version> after a successful live
 #                     update when the Open WebUI version changed (only the version
 #                     is passed). Skipped when empty.
@@ -187,6 +191,18 @@ for v in WINDOW_START LATEST_START HARD_STOP; do
 done
 [[ "$DEPLOY_MIN_SECONDS" =~ ^[0-9]+$ ]] || { echo "DEPLOY_MIN_SECONDS must be a number" >&2; exit 64; }
 [[ "$DEPLOY_MAX_RETRIES" =~ ^[0-9]+$ ]] || { echo "DEPLOY_MAX_RETRIES must be a number" >&2; exit 64; }
+[[ "$MAX_MINUTES" =~ ^[0-9]+$ ]] || { echo "MAX_MINUTES must be a number" >&2; exit 64; }
+if [ "$AUTO_DEPLOY" = 1 ]; then
+  # A deploy that can never start must not block the bumps for ever: refuse it at startup.
+  if [ -z "$LIVE_UPDATE_CONF" ] || [ ! -f "$LIVE_UPDATE_CONF" ] || [ ! -r "$LIVE_UPDATE_CONF" ]; then
+    echo "AUTO_DEPLOY=1 needs LIVE_UPDATE_CONF to name a readable file" >&2
+    exit 64
+  fi
+  if [ "$DEPLOY_MIN_SECONDS" -ge $((MAX_MINUTES * 60)) ]; then
+    echo "DEPLOY_MIN_SECONDS ($DEPLOY_MIN_SECONDS) must be less than MAX_MINUTES*60 ($((MAX_MINUTES * 60))); the deploy could never start" >&2
+    exit 64
+  fi
+fi
 # HH:MM strings compare correctly as text. A window across midnight is not supported.
 if [[ "$LATEST_START" < "$WINDOW_START" ]]; then
   echo "LATEST_START ($LATEST_START) is earlier than WINDOW_START ($WINDOW_START); a window across midnight is not supported" >&2
@@ -202,17 +218,14 @@ NOW="$(date +%s)"
 LOG_FILE="$STATE_DIR/nightly.log"
 STATE_FILE="$STATE_DIR/last-green"
 SKIP_FILE="$STATE_DIR/skip-count"
-NOTIFIED_FILE="$STATE_DIR/last-notified"
+NOTIFIED_DIR="$STATE_DIR/notified"
 PENDING_FILE="$STATE_DIR/deploy-pending"
 DETECT_FAIL_FILE="$STATE_DIR/detect-failed"
 
-# The traps are set before the first write to STATE_DIR (tests source the file only).
-if [ "${NIGHTLY_SOURCE_ONLY:-0}" != 1 ]; then
-  trap on_exit EXIT
-  trap on_signal TERM INT HUP
-fi
-mkdir -p "$STATE_DIR"
-
+# log, notify and NOTIFIED are defined before the traps, so a failure of the first
+# command after the traps (for example mkdir of STATE_DIR) is still reported.
+NOTIFIED=0
+CHILD_PID=""
 log() {
   local line
   line="$(date '+%F %T') nightly: $*"
@@ -237,14 +250,26 @@ on_exit() {
 }
 on_signal() {
   trap - TERM INT HUP
+  stop_child || true
   log "terminated by signal" || true
   notify "termiplus nightly: terminated by a signal, the run was stopped, see $LOG_FILE" || true
   exit 143
 }
 
+# stop_child: stop the command that run_timed runs (timeout puts it in its own process
+# group, so a signal to this script alone would not reach it). TERM first, KILL after 3 s.
+stop_child() {
+  [ -n "$CHILD_PID" ] || return 0
+  kill -TERM -- "-$CHILD_PID" 2>/dev/null || kill -TERM "$CHILD_PID" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6; do
+    kill -0 "$CHILD_PID" 2>/dev/null || return 0
+    sleep 0.5
+  done
+  kill -KILL -- "-$CHILD_PID" 2>/dev/null || kill -KILL "$CHILD_PID" 2>/dev/null || true
+}
+
 quiet_exit() { log "skip: $*"; exit 0; }
 
-NOTIFIED=0
 notify() {
   NOTIFIED=1
   if [ "$DRY" = 1 ]; then log "would notify: $1"; return 0; fi
@@ -256,6 +281,12 @@ notify() {
 # All git calls run with the lock fd 9 closed, so a background "git gc --auto" can
 # never keep the flock after this script ends.
 git() { command git "$@" 9>&-; }
+python3() { command python3 "$@" 9>&-; }
+# forge_api <METHOD> <PATH> [curl options]: FORGE_API without the lock fd.
+forge_api() {
+  # shellcheck disable=SC2086
+  $FORGE_API "$@" 9>&-
+}
 
 # git_id <git args>: run git with the configured identity. The GIT_AUTHOR_* and
 # GIT_COMMITTER_* variables beat -c user.*, so they are set to the same values.
@@ -270,11 +301,26 @@ assert_identity() {
   [ "$(git log -1 --format='%an|%ae|%cn|%ce' "$1" 2>/dev/null)" = "$GIT_NAME|$GIT_EMAIL|$GIT_NAME|$GIT_EMAIL" ]
 }
 
+# The traps are set before the first write to STATE_DIR (tests source the file only).
+if [ "${NIGHTLY_SOURCE_ONLY:-0}" != 1 ]; then
+  trap on_exit EXIT
+  trap on_signal TERM INT HUP
+fi
+mkdir -p "$STATE_DIR"
+
 # run_timed <seconds> <kill-after-seconds> <command...>: plain timeout, no
 # --foreground, so the signal reaches the whole process group (make, docker, go).
-# Children do not inherit the lock fd.
+# Children do not inherit the lock fd. RT_DIR, when set, is the working directory.
+# The command runs in the background and this function waits for it, so a signal to
+# this script is handled at once (on_signal stops the command through CHILD_PID).
 run_timed() {
-  timeout -k "$2" "$1" "${@:3}" 9>&-
+  local rc=0
+  ( if [ -n "${RT_DIR:-}" ]; then cd "$RT_DIR" || exit 126; fi
+    exec timeout -k "$2" "$1" "${@:3}" 9>&- ) &
+  CHILD_PID=$!
+  wait "$CHILD_PID" || rc=$?
+  CHILD_PID=""
+  return "$rc"
 }
 
 # work_dir_ok: refuse a WORK_DIR that must never be deleted.
@@ -288,12 +334,11 @@ work_dir_ok() {
   case "$r/" in "$w"/*) return 1 ;; esac
   case "$h/" in "$w"/*) return 1 ;; esac
   [ -e "$w" ] || return 0
-  # An existing path must be a worktree of REPO_DIR (registered, or a stale one whose
-  # .git file points into REPO_DIR/.git/worktrees/) or an empty directory.
+  # An existing path must be an empty directory or a worktree that this script created
+  # (marker file "nightly-owned" in its git dir under REPO_DIR/.git/worktrees/). A
+  # developer worktree of REPO_DIR has no marker and is never removed.
   [ -d "$w" ] || return 1
-  local wl common gd
-  wl="$(git -C "$REPO_DIR" worktree list --porcelain 2>/dev/null || true)"
-  grep -qxF "worktree $w" <<<"$wl" && return 0
+  local common gd
   if [ -f "$w/.git" ]; then
     common="$(git -C "$REPO_DIR" rev-parse --git-common-dir 2>/dev/null || true)"
     [ -n "$common" ] || return 1
@@ -301,7 +346,7 @@ work_dir_ok() {
     gd="$(sed -n '1s/^gitdir: //p' "$w/.git")"
     [ -n "$gd" ] || return 1
     gd="$(cd "$w" && realpath -m -- "$gd")"
-    case "$gd" in "$common"/worktrees/?*) return 0 ;; esac
+    case "$gd" in "$common"/worktrees/?*) [ -f "$gd/nightly-owned" ] && return 0 ;; esac
     return 1
   fi
   [ -z "$(ls -A -- "$w" 2>/dev/null)" ]
@@ -351,11 +396,19 @@ guard_skip() { # guard_skip <reason>
   exit 0
 }
 
-# Send a notification once per key value (for example per branch name).
+# Send a notification once per key value (for example per branch name). Each key is a
+# file in $NOTIFIED_DIR, so alternating failures do not notify again every night. The
+# 20 newest keys are kept.
 notify_once() { # notify_once <key> <text>
-  if [ "$(cat "$NOTIFIED_FILE" 2>/dev/null || true)" = "$1" ]; then return 0; fi
+  local f
+  f="$NOTIFIED_DIR/$(tr -c 'A-Za-z0-9._-' '_' <<<"$1")"
+  if [ -e "$f" ]; then return 0; fi
   notify "$2"
-  if [ "$DRY" = 0 ]; then echo "$1" >"$NOTIFIED_FILE"; fi
+  if [ "$DRY" = 0 ]; then
+    { mkdir -p "$NOTIFIED_DIR" && : >"$f"; } || log "cannot record the notice key"
+    # shellcheck disable=SC2012
+    ls -t "$NOTIFIED_DIR" 2>/dev/null | tail -n +21 | while read -r old; do rm -f -- "$NOTIFIED_DIR/$old"; done
+  fi
 }
 
 api_json() { # api_json <file> <key>
@@ -400,8 +453,7 @@ print("success" if ok else "pending")' "$1" "$2"
 # pr_field <pr-number> <out-file> <key>: GET the pull request, print one field of
 # the response (dotted key, for example head.sha). Fails when the call fails.
 pr_field() {
-  # shellcheck disable=SC2086
-  $FORGE_API GET "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$1" >"$2" 2>>"${ART:-/dev/null}/forge.log" || return 1
+  forge_api GET "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$1" >"$2" 2>>"${ART:-/dev/null}/forge.log" || return 1
   python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -414,8 +466,7 @@ print("" if d is None else str(d).lower() if isinstance(d, bool) else d)' "$2" "
 # <branch> (empty when none). Returns 1 when the API call fails.
 open_pr_for() {
   local out
-  # shellcheck disable=SC2086
-  out="$($FORGE_API GET "/repos/$FORGE_OWNER/$FORGE_REPO/pulls?state=open&limit=50" 2>/dev/null)" || return 1
+  out="$(forge_api GET "/repos/$FORGE_OWNER/$FORGE_REPO/pulls?state=open&limit=50" 2>/dev/null)" || return 1
   python3 -I -c '
 import json, sys
 try:
@@ -550,6 +601,13 @@ guard_games() {
 
 remaining() { echo $((DEADLINE - $(date +%s))); }
 
+# record_pending <sha>: dev was pushed but the run ends without a deploy; with AUTO_DEPLOY=1
+# the next night deploys that commit (0 retries done).
+record_pending() {
+  [ "$AUTO_DEPLOY" = 1 ] || return 0
+  echo "$1 ${OWUI_NEW:-0} ${OWUI_LAT:-none} 0" >"$PENDING_FILE" || log "cannot write $PENDING_FILE"
+}
+
 # local_merge <pr> <pr-sha> <dev-sha> <branch>: run in the worktree. Merges the PR
 # commit into dev with git merge --no-ff and the GIT_NAME/GIT_EMAIL identity, pushes
 # dev, makes sure Forgejo shows the PR as merged and sets MERGED_SHA. The Forgejo
@@ -587,14 +645,14 @@ local_merge() {
     log "Forgejo did not mark PR #$pr merged, closing it"
     MERGE_NOTE="dev pushed ($(printf %.8s "$local_sha")), but Forgejo did not mark PR #$pr merged; PR closed by hand, not deployed"
     printf '{"state":"closed"}\n' >"$ART/pr-close.json" || log "could not write pr-close.json"
-    # shellcheck disable=SC2086
-    $FORGE_API PATCH "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$pr" -H 'Content-Type: application/json' -d "@$ART/pr-close.json" >/dev/null 2>>"$ART/forge.log" \
+    forge_api PATCH "/repos/$FORGE_OWNER/$FORGE_REPO/pulls/$pr" -H 'Content-Type: application/json' -d "@$ART/pr-close.json" >/dev/null 2>>"$ART/forge.log" \
       || log "could not close PR #$pr"
   fi
   pr_merge_sha="$(pr_field "$pr" "$ART/pr-after.json" merge_commit_sha || true)"
   if [[ "$pr_merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
     [ "$pr_merge_sha" = "$local_sha" ] \
-      || { MERGE_ERR="merge_commit_sha of PR #$pr differs from the pushed merge, nothing deployed"; return 1; }
+      || { record_pending "$local_sha"
+           MERGE_ERR="merge_commit_sha of PR #$pr differs from the pushed merge; dev was pushed, the next night deploys the pushed merge (AUTO_DEPLOY=1)"; return 1; }
     MERGED_SHA="$pr_merge_sha"
   else
     log "PR has no merge_commit_sha, using the pushed merge commit"
@@ -608,7 +666,7 @@ regen_locks() {
   log "regenerating the shipped locks (LOCK_CMD)"
   rem="$(remaining)"
   [ "$rem" -gt 0 ] || { LOCK_ERR="timeout before the lock regeneration, nothing pushed, artifacts: $ART"; return 1; }
-  (cd "$WORK_DIR" && run_timed "$rem" 30 bash -c "$LOCK_CMD") >"$ART/lock.log" 2>&1 || lrc=$?
+  RT_DIR="$WORK_DIR" run_timed "$rem" 30 bash -c "$LOCK_CMD" >"$ART/lock.log" 2>&1 || lrc=$?
   [ "$lrc" = 0 ] || { LOCK_ERR="lock regeneration failed (exit $lrc), no PR, nothing pushed or deployed, log: $ART/lock.log"; return 1; }
 }
 
@@ -631,6 +689,12 @@ do_deploy() {
   # A deploy that fails or is skipped is tried again the next night.
   echo "$MERGED_SHA ${OWUI_NEW:-0} ${OWUI_LAT:-none} ${PENDING_TRIES:-0}" >"$PENDING_FILE" \
     || finish_red "$SUMMARY, cannot write $PENDING_FILE, not deployed"
+  if [ "${DEPLOY_ONLY:-0}" = 1 ]; then
+    # Count this retry before anything can skip or crash it, so DEPLOY_MAX_RETRIES
+    # always ends the loop (also when the deploy is skipped for lack of time).
+    echo "$MERGED_SHA ${OWUI_NEW:-0} ${OWUI_LAT:-none} $((${PENDING_TRIES:-0} + 1))" >"$PENDING_FILE" \
+      || finish_red "$SUMMARY, cannot write $PENDING_FILE, not deployed"
+  fi
   rem="$(remaining)"
   if [ "$rem" -lt "$DEPLOY_MIN_SECONDS" ]; then
     # A deploy that starts late could overlap the backup window.
@@ -638,11 +702,6 @@ do_deploy() {
     exit 1
   fi
   [ -n "$LIVE_UPDATE_CONF" ] || { notify "termiplus nightly: $SUMMARY, deploy skipped: LIVE_UPDATE_CONF is not set"; exit 1; }
-  if [ "${DEPLOY_ONLY:-0}" = 1 ]; then
-    # count this retry before it runs, so a crash in the deploy also counts
-    echo "$MERGED_SHA ${OWUI_NEW:-0} ${OWUI_LAT:-none} $((${PENDING_TRIES:-0} + 1))" >"$PENDING_FILE" \
-      || finish_red "$SUMMARY, cannot write $PENDING_FILE, not deployed"
-  fi
   log "deploying $MERGED_SHA"
   "$WORK_DIR/deploy/live-update.sh" --config "$LIVE_UPDATE_CONF" "$MERGED_SHA" >"$ART/deploy.log" 2>&1 9>&- || drc=$?
   if [ "$drc" = 2 ]; then
@@ -706,7 +765,7 @@ DETECT_DIR="$(mktemp -d)"
 git -C "$REPO_DIR" archive origin/dev image/Dockerfile test/integration/owui-browser/run.sh | tar -x -C "$DETECT_DIR" \
   || finish_red "cannot read the pins from origin/dev, nothing done"
 rc=0
-detect_out="$("$SCRIPT_DIR/upstream-check.sh" --root "$DETECT_DIR")" || rc=$?
+detect_out="$("$SCRIPT_DIR/upstream-check.sh" --root "$DETECT_DIR" 9>&-)" || rc=$?
 case "$rc" in
   0|10) rm -f "$DETECT_FAIL_FILE" ;;
   *)
@@ -821,7 +880,7 @@ cleanup() {
 }
 # systemd stops the unit with SIGTERM: on_signal notifies and exits, so on_exit stops the VM.
 
-work_dir_ok || finish_red "WORK_DIR is not safe to delete (it must not be /, HOME, the repository or a parent of them, and an existing path must be a worktree of the repository or an empty directory), nothing done"
+work_dir_ok || finish_red "WORK_DIR is not safe to delete (it must not be /, HOME, the repository or a parent of them, and an existing path must be an empty directory or a worktree that this script created), nothing done"
 if [ -e "$WORK_DIR" ]; then
   # work_dir_ok passed: this is a worktree of REPO_DIR or an empty directory. Nothing else is removed.
   git -C "$REPO_DIR" worktree remove --force "$WORK_DIR" >/dev/null 2>&1 \
@@ -833,6 +892,9 @@ git -C "$REPO_DIR" worktree prune \
 git -C "$REPO_DIR" worktree add --detach "$WORK_DIR" "$DEV_SHA" >/dev/null \
   || finish_red "cannot create the worktree, nothing done, artifacts: $ART"
 WT_CREATED=1
+# Mark the worktree as ours: work_dir_ok removes an existing WORK_DIR only with this marker.
+: >"$(git -C "$WORK_DIR" rev-parse --absolute-git-dir)/nightly-owned" \
+  || finish_red "cannot mark the worktree, nothing done, artifacts: $ART"
 
 if [ "$DEPLOY_ONLY" = 1 ]; then
   MERGED_SHA="$PENDING_SHA"
@@ -843,7 +905,7 @@ if [ "$DEPLOY_ONLY" = 1 ]; then
 fi
 
 if [ "$NEWER" = 1 ]; then
-  "$SCRIPT_DIR/upstream-check.sh" --apply --root "$WORK_DIR" >"$ART/upstream-apply.txt" \
+  "$SCRIPT_DIR/upstream-check.sh" --apply --root "$WORK_DIR" >"$ART/upstream-apply.txt" 9>&- \
     || finish_red "upstream-check --apply failed, nothing pushed or deployed, artifacts: $ART"
   pins_match "$WORK_DIR" \
     || finish_red "pins after --apply differ from the detected versions (a release landed in between?), nothing pushed, artifacts: $ART"
@@ -857,7 +919,7 @@ log "running the local checks (CHECK_CMD)"
 rem="$(remaining)"
 [ "$rem" -gt 0 ] || finish_red "timeout before the local checks, nothing deployed, artifacts: $ART"
 crc=0
-(cd "$WORK_DIR" && PATH="$HOME/.local/bin:$PATH" run_timed "$rem" 30 bash -c "$CHECK_CMD") >"$ART/check.log" 2>&1 || crc=$?
+RT_DIR="$WORK_DIR" PATH="$HOME/.local/bin:$PATH" run_timed "$rem" 30 bash -c "$CHECK_CMD" >"$ART/check.log" 2>&1 || crc=$?
 if [ "$crc" != 0 ]; then
   if [ "$crc" = 124 ] || [ "$crc" = 137 ]; then
     finish_red "timeout during local checks, nothing deployed, artifacts: $ART"
@@ -924,6 +986,12 @@ git_id commit -q -m "chore(upstream): Open WebUI $OWUI_LAT, Open Terminal $OT_LA
   -m "Automated nightly bump. make check and the browser E2E passed in a disposable VM." \
   || finish_red "commit failed, nothing pushed, artifacts: $ART"
 PR_SHA="$(git rev-parse HEAD)" || finish_red "cannot read the bump commit, nothing pushed"
+# The checks and the E2E ran on the whole working tree, the commit holds only the pins and
+# locks. Any other change means dev would get a tree that was not tested.
+dirty="$(git status --porcelain --untracked-files=all 2>&1)" \
+  || finish_red "git status failed after the commit, nothing pushed, artifacts: $ART"
+[ -z "$dirty" ] \
+  || finish_red "the worktree has changes outside the bump commit (the tested tree differs from the commit), nothing pushed, artifacts: $ART, first: $(head -n1 <<<"$dirty")"
 assert_identity "$PR_SHA" || finish_red "bump commit does not carry GIT_NAME/GIT_EMAIL, nothing pushed, artifacts: $ART"
 git push --quiet origin "refs/heads/$BRANCH:refs/heads/$BRANCH" \
   || finish_red "push of $BRANCH failed, nothing merged or deployed"
@@ -931,8 +999,7 @@ git push --quiet origin "refs/heads/$BRANCH:refs/heads/$BRANCH" \
 REPO_PATH="/repos/$FORGE_OWNER/$FORGE_REPO"
 printf '{"title":"chore(upstream): Open WebUI %s, Open Terminal %s","head":"%s","base":"dev","body":"Automated nightly bump. make check and the browser E2E passed in a disposable VM."}\n' \
   "$OWUI_LAT" "$OT_LAT" "$BRANCH" >"$ART/pr-create.json"
-# shellcheck disable=SC2086
-$FORGE_API POST "$REPO_PATH/pulls" -H 'Content-Type: application/json' -d "@$ART/pr-create.json" >"$ART/pr-response.json" 2>>"$ART/forge.log" \
+forge_api POST "$REPO_PATH/pulls" -H 'Content-Type: application/json' -d "@$ART/pr-create.json" >"$ART/pr-response.json" 2>>"$ART/forge.log" \
   || finish_red "could not open the pull request, branch $BRANCH pushed, nothing merged, artifacts: $ART"
 PR_NUM="$(api_json "$ART/pr-response.json" number || true)"
 [[ "$PR_NUM" =~ ^[0-9]+$ ]] || finish_red "pull request response unusable, branch $BRANCH pushed, nothing merged, artifacts: $ART"
@@ -943,8 +1010,7 @@ ci_deadline=$(($(date +%s) + CI_WAIT_MINUTES * 60))
 [ "$ci_deadline" -le "$DEADLINE" ] || ci_deadline="$DEADLINE"
 ci_state=""
 while :; do
-  # shellcheck disable=SC2086
-  $FORGE_API GET "$REPO_PATH/commits/$PR_SHA/status" >"$ART/ci-status.json" 2>>"$ART/forge.log" || true
+  forge_api GET "$REPO_PATH/commits/$PR_SHA/status" >"$ART/ci-status.json" 2>>"$ART/forge.log" || true
   ci_state="$(ci_eval "$ART/ci-status.json" "$REQUIRED_CONTEXTS" 2>/dev/null || echo pending)"
   case "$ci_state" in
     success) break ;;

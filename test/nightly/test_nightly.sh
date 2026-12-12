@@ -66,12 +66,12 @@ idle_case() {
     export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
     # shellcheck disable=SC1091
     . "$ROOT/scripts/nightly.sh" --force-window
-    guard_idle 2>/dev/null
+    guard_idle 2>"$T/idle.err"
     echo PASSED
   )"
-  if [ "$want" = pass ] && [[ "$got" == *PASSED ]]; then ok "$name"
-  elif [ "$want" = skip ] && [[ "$got" != *PASSED ]]; then ok "$name"
-  else bad "$name (wanted $want, got '$got')"; fi
+  if [ "$want" = pass ] && [[ "$got" == *PASSED ]] && ! grep -q 'nightly: skip:' "$T/idle.err"; then ok "$name"
+  elif [ "$want" = skip ] && [[ "$got" != *PASSED ]] && grep -q 'nightly: skip:' "$T/idle.err"; then ok "$name"
+  else bad "$name (wanted $want, got '$got', log '$(cat "$T/idle.err")')"; fi
 }
 
 # A PATH without busctl and gdbus, but with loginctl and the coreutils the script needs.
@@ -133,8 +133,14 @@ cat >"$T/forge" <<EOF2
 #!/usr/bin/env bash
 # fake FORGE_API: METHOD PATH [curl options]
 echo "\$1 \$2" >>"$T/forge.calls"
+[ -e /proc/self/fd/9 ] && echo open >>"$T/forge.fd9" || echo closed >>"$T/forge.fd9"
 if [ "\$1" = GET ]; then
-  case "\$2" in */pulls/[0-9]*) cat "$T/pr.json" ;; *) cat "$T/forge.get" ;; esac
+  case "\$2" in
+    */pulls/[0-9]*)
+      if [ -n "\${LM_ORIGIN:-}" ]; then sed "s/__DEV__/\$(git --git-dir="\$LM_ORIGIN" rev-parse dev)/" "$T/pr.json"
+      else cat "$T/pr.json"; fi ;;
+    *) cat "$T/forge.get" ;;
+  esac
   exit 0
 fi
 EOF2
@@ -152,6 +158,13 @@ got="$( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
   open_pr_for chore/upstream-owui-9-ot-9 )"
 chk "no open PR for other versions" "" "$got"
 
+nightly_fn() { # nightly_fn <shell code>: source the script in a subshell and run the code
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/nightly.sh" --force-window
+    eval "$1" )
+}
+
 # --- local merge: identity, push to dev, guards (real git, local bare origin)
 GIT_ID_NAME="Test Maintainer"; GIT_ID_EMAIL="maint@example.invalid"
 gitq() { git -c user.name=Setup -c user.email=setup@example.invalid "$@"; }
@@ -167,7 +180,7 @@ mk_repo() { # mk_repo <dir>: bare origin + clone with dev and a PR branch; sets 
 # lm_run <repo-dir> <pr.json>: run local_merge in the clone; prints "rc|MERGE_ERR|MERGED_SHA"
 lm_run() {
   cp "$2" "$T/pr.json"; : >"$T/forge.calls"; mkdir -p "$T/art"
-  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1 GIT_NAME="$GIT_ID_NAME" GIT_EMAIL="$GIT_ID_EMAIL" MERGE_POLL_SECONDS=0
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1 GIT_NAME="$GIT_ID_NAME" GIT_EMAIL="$GIT_ID_EMAIL" MERGE_POLL_SECONDS=0 LM_ORIGIN="$1/origin.git"
     # shellcheck disable=SC1091
     . "$ROOT/scripts/nightly.sh" --force-window
     cd "$1/w" || exit
@@ -197,7 +210,15 @@ res="$(lm_run "$T/r5" "$T/pr-unmarked.json")"
 chk "unmarked merge: local_merge returns 0" 0 "${res%%|*}"
 [[ "$(cut -d'|' -f3 <<<"$res")" == *"PR closed by hand, not deployed"* ]] && ok "unmarked merge sets the merge note" || bad "merge note missing ($res)"
 grep -q 'PATCH /repos/o/r/pulls/7' "$T/forge.calls" && ok "unmarked PR is closed" || bad "unmarked PR not closed"
-grep -q '\[ -z "\$MERGE_NOTE" \] || finish_red' "$ROOT/scripts/nightly.sh" && ok "merge note ends the run red before deploy" || bad "merge note not handled"
+
+# merge_commit_sha of the PR equals the pushed merge: it is used as MERGED_SHA
+mk_repo "$T/r8"
+echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":true,\"merge_commit_sha\":\"__DEV__\"}" >"$T/pr-match.json"
+res="$(lm_run "$T/r8" "$T/pr-match.json")"
+newdev="$(git -C "$T/r8/origin.git" rev-parse dev)"
+chk "merge success path (merge_commit_sha matches): returns 0" 0 "${res%%|*}"
+chk "merge success path: MERGED_SHA is the merge_commit_sha of the PR" "$newdev" "${res##*|}"
+[ "$newdev" != "$DEV" ] && ok "merge success path: dev moved" || bad "merge success path: dev did not move"
 
 # --- identity fails closed: missing or bot GIT_NAME/GIT_EMAIL stops the run before any push
 id_case() { # id_case <name> <email> -> exit code of sourcing the script
@@ -220,6 +241,15 @@ echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":false,\"merge_commit_sha\":\"$(p
 res="$(lm_run "$T/r2" "$T/pr-bad.json")"
 chk "merge_commit_sha mismatch fails closed" 1 "${res%%|*}"
 grep -q 'PATCH /repos/o/r/pulls/7' "$T/forge.calls" && ok "unmerged PR is closed after the push" || bad "PR not closed"
+# the push succeeded: with AUTO_DEPLOY=1 the pushed merge is recorded, so the next night deploys it
+chk "mismatch without AUTO_DEPLOY writes no pending file" absent "$([ -e "$T/state/deploy-pending" ] && echo present || echo absent)"
+mk_repo "$T/r2b"
+echo "{\"head\":{\"sha\":\"$PRSHA\"},\"merged\":false,\"merge_commit_sha\":\"$(printf 'f%.0s' {1..40})\"}" >"$T/pr-bad.json"
+res="$(AUTO_DEPLOY=1 LIVE_UPDATE_CONF="$T/conf" lm_run "$T/r2b" "$T/pr-bad.json")"
+chk "mismatch after the push still returns 1" 1 "${res%%|*}"
+chk "mismatch after the push: deploy-pending holds the pushed dev commit, 0 tries" \
+  "$(git -C "$T/r2b/origin.git" rev-parse dev) 0 1.2 0" "$(cat "$T/state/deploy-pending" 2>/dev/null)"
+rm -f "$T/state/deploy-pending"
 
 # head moved
 mk_repo "$T/r3"
@@ -254,11 +284,8 @@ res="$(lock_case 'echo no docker >&2; exit 3')"
 chk "failing lock command fails closed" 1 "${res%%|*}"
 [[ "$res" == *"exit 3"* ]] && ok "lock failure names the exit code" || bad "lock failure message ($res)"
 
-# --- upstream-check bump + lock in one commit: the default LOCK_CMD is the make target
-grep -q '^LOCK_CMD="${LOCK_CMD:-make lock-python-shipped}"' "$ROOT/scripts/nightly.sh" && ok "default LOCK_CMD is make lock-python-shipped" || bad "default LOCK_CMD"
-if grep -q 'regen_locks || finish_red' "$ROOT/scripts/nightly.sh" && grep -q 'git add image/Dockerfile.*' "$ROOT/scripts/nightly.sh" \
-  && grep -q 'git add image/requirements-open-terminal.lock image/desktop/requirements-workspace.lock' "$ROOT/scripts/nightly.sh"; then
-  ok "bump commit stages both shipped locks"; else bad "bump commit lock staging"; fi
+# --- default LOCK_CMD (the bump commit stages both locks: checked in the full run below)
+chk "default LOCK_CMD is make lock-python-shipped" "make lock-python-shipped" "$(nightly_fn 'echo "$LOCK_CMD"' 2>/dev/null)"
 
 # --- skip counter: notify on the 3rd skip, not before
 rm -f "$T/notified" "$T/state/skip-count"
@@ -275,13 +302,6 @@ grep -q "test reason" "$T/notified" && ok "notify names the reason" || bad "noti
 # =====================================================================
 # Behaviour tests for the audit fixes
 # =====================================================================
-nightly_fn() { # nightly_fn <shell code>: source the script in a subshell and run the code
-  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1
-    # shellcheck disable=SC1091
-    . "$ROOT/scripts/nightly.sh" --force-window
-    eval "$1" )
-}
-
 # --- F1: run_timed kills the whole process group (no --foreground); F14: no lock fd in the child
 rm -f "$T/orphan.pid"
 nightly_fn 'run_timed 1 1 bash -c "sleep 311 & echo \$! >\"$T/orphan.pid\"; wait"' >/dev/null 2>&1
@@ -291,7 +311,6 @@ orphan="$(cat "$T/orphan.pid" 2>/dev/null || true)"
 chk "F1 timeout returns 124" 124 "$rc"
 if [ -n "$orphan" ] && ! kill -0 "$orphan" 2>/dev/null; then ok "F1 the child of the command is killed too"
 else bad "F1 orphan process $orphan survived"; [ -z "$orphan" ] || kill "$orphan" 2>/dev/null; fi
-grep -q -- '--foreground' <(grep -v '^#' "$ROOT/scripts/nightly.sh") && bad "F1 --foreground is still used" || ok "F1 no --foreground in code"
 chk "F14 the child does not inherit lock fd 9" closed \
   "$(nightly_fn 'exec 9>"$T/fd9"; run_timed 5 1 bash -c "[ -e /proc/self/fd/9 ] && echo open || echo closed"')"
 
@@ -343,12 +362,16 @@ chk "F11 a parent of the repository is refused" refused "$(wd "$T/r1")"
 mkdir -p "$T/data-dir" && echo x >"$T/data-dir/file"
 chk "F11 an existing plain directory is refused" refused "$(wd "$T/data-dir")"
 chk "F11 a missing path is accepted" ok "$(wd "$T/new-work")"
-git -C "$T/r1/w" worktree add -q --detach "$T/stale-wt" HEAD 2>/dev/null
-chk "F11 a registered worktree is accepted" ok "$(wd "$T/stale-wt")"
-git -C "$T/r1/w" worktree remove --force "$T/stale-wt" 2>/dev/null
-# a stale worktree directory whose .git file points into REPO_DIR/.git/worktrees/ is accepted
-mkdir -p "$T/stale2" && echo "gitdir: $T/r1/w/.git/worktrees/gone" >"$T/stale2/.git"
-chk "F11 a stale worktree dir of this repository is accepted" ok "$(wd "$T/stale2")"
+git -C "$T/r1/w" worktree add -q --detach "$T/dev-wt" HEAD 2>/dev/null
+chk "F11 a developer worktree of the repository (no marker) is refused" refused "$(wd "$T/dev-wt")"
+: >"$(git -C "$T/dev-wt" rev-parse --absolute-git-dir)/nightly-owned"
+chk "F11 a worktree this script created (marker) is accepted" ok "$(wd "$T/dev-wt")"
+git -C "$T/r1/w" worktree remove --force "$T/dev-wt" 2>/dev/null
+# a stale worktree directory whose .git file points into REPO_DIR/.git/worktrees/ needs the marker too
+mkdir -p "$T/stale2" "$T/r1/w/.git/worktrees/gone" && echo "gitdir: $T/r1/w/.git/worktrees/gone" >"$T/stale2/.git"
+chk "F11 a stale worktree dir without marker is refused" refused "$(wd "$T/stale2")"
+: >"$T/r1/w/.git/worktrees/gone/nightly-owned"
+chk "F11 a stale worktree dir with marker is accepted" ok "$(wd "$T/stale2")"
 # a worktree of an unrelated repository is refused
 mk_repo "$T/unrel"
 git -C "$T/unrel/w" worktree add -q --detach "$T/unrel-wt" HEAD 2>/dev/null
@@ -373,6 +396,19 @@ win() { # win <WINDOW_START> <LATEST_START> <HARD_STOP> -> exit code and message
 [[ "$(win 02:00 01:00 03:20)" == *"across midnight"* ]] && ok "S8 the message names the reason" || bad "S8 message"
 [[ "$(win 01:00 01:50 01:30)" == *"rc=64" ]] && ok "S8 HARD_STOP before LATEST_START is refused" || bad "S8 hard stop"
 [[ "$(win 01:00 01:50 03:20)" == *"rc=0" ]] && ok "S8 the default window is accepted" || bad "S8 default"
+
+# --- item 1: startup validation of AUTO_DEPLOY, and a skipped deploy counts as a try
+startup() { # startup <env assignments...> -> exit code of sourcing the script
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1 "$@"
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/nightly.sh" --force-window ) >/dev/null 2>&1
+  echo $?
+}
+chk "AUTO_DEPLOY=1 without LIVE_UPDATE_CONF is refused" 64 "$(startup AUTO_DEPLOY=1 LIVE_UPDATE_CONF=)"
+chk "AUTO_DEPLOY=1 with a missing LIVE_UPDATE_CONF file is refused" 64 "$(startup AUTO_DEPLOY=1 LIVE_UPDATE_CONF="$T/none.conf")"
+chk "AUTO_DEPLOY=1 with DEPLOY_MIN_SECONDS >= MAX_MINUTES*60 is refused" 64 "$(startup AUTO_DEPLOY=1 LIVE_UPDATE_CONF="$T/conf" DEPLOY_MIN_SECONDS=3600 MAX_MINUTES=60)"
+chk "AUTO_DEPLOY=1 with a valid setup is accepted" 0 "$(startup AUTO_DEPLOY=1 LIVE_UPDATE_CONF="$T/conf")"
+chk "AUTO_DEPLOY=0 does not need LIVE_UPDATE_CONF" 0 "$(startup AUTO_DEPLOY=0 LIVE_UPDATE_CONF=)"
 
 # --- F9 and F3: do_deploy writes deploy-pending, keeps it after a failure, removes it after success
 mkdir -p "$T/dwork/deploy" "$T/art"
@@ -401,6 +437,20 @@ chk "good deploy exits 0" 0 "$(dep 0 1)"
 [ ! -f "$T/state/deploy-pending" ] && ok "F9 good deploy removes deploy-pending" || bad "F9 pending kept after success"
 chk "F8 too little time left: deploy skipped, exit 1" 1 "$(dep 0 1 60)"
 grep -q "DEPLOY_MIN_SECONDS" "$T/notified" && [ -f "$T/state/deploy-pending" ] && ok "F8 skipped deploy is reported and retried" || bad "F8 message/pending"
+# a retry that is skipped (no time left, or LIVE_UPDATE_CONF lost) still counts as a try
+retry_skip() { # retry_skip <deadline offset> <LIVE_UPDATE_CONF> -> pending tries after one skipped retry
+  rm -f "$T/state/deploy-pending"
+  ( export NIGHTLY_CONF="$T/conf" NIGHTLY_SOURCE_ONLY=1 AUTO_DEPLOY=1 LIVE_UPDATE_CONF="$T/conf"
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/nightly.sh" --force-window
+    LIVE_UPDATE_CONF="$2"
+    WORK_DIR="$T/dwork"; ART="$T/art"; DEADLINE=$(($(date +%s) + $1)); MERGED_SHA="$(printf 'a%.0s' {1..40})"
+    SUMMARY=s; OWUI_NEW=0; OWUI_LAT=none; DEPLOY_ONLY=1; PENDING_TRIES=1
+    do_deploy ) >/dev/null 2>&1
+  awk '{print $4}' "$T/state/deploy-pending"
+}
+chk "skipped retry (not enough time) counts as a try" 2 "$(retry_skip 60 "$T/conf")"
+chk "skipped retry (no LIVE_UPDATE_CONF) counts as a try" 2 "$(retry_skip 3600 "")"
 chk "AUTO_DEPLOY=0 does not deploy and exits 0" 0 "$(dep 0 0)"
 [ ! -f "$T/state/deploy-pending" ] && ok "AUTO_DEPLOY=0 writes no deploy-pending" || bad "pending with AUTO_DEPLOY=0"
 
@@ -467,6 +517,7 @@ EOF2
 cat >"$T/forge_fr" <<'EOF2'
 #!/usr/bin/env bash
 # fake Forgejo for the full run: METHOD PATH [curl options]
+[ -e /proc/self/fd/9 ] && echo open >>"$FR_ORIGIN/../fd9.log" || echo closed >>"$FR_ORIGIN/../fd9.log"
 case "$1 $2" in
   "GET "*"/pulls?state=open"*) echo '[]' ;;
   "POST "*"/pulls") echo '{"number":7}' ;;
@@ -474,7 +525,7 @@ case "$1 $2" in
   "GET "*"/pulls/7")
     br="$(git --git-dir="$FR_ORIGIN" for-each-ref --format='%(refname)' 'refs/heads/chore/*' | head -n1)"
     sha="$(git --git-dir="$FR_ORIGIN" rev-parse --verify -q "$br")"
-    echo "{\"head\":{\"sha\":\"$sha\"},\"merged\":true,\"merge_commit_sha\":\"\"}" ;;
+    echo "{\"head\":{\"sha\":\"$sha\"},\"merged\":${FR_MERGED:-true},\"merge_commit_sha\":\"\"}" ;;
   *) echo '{}' ;;
 esac
 EOF2
@@ -522,7 +573,7 @@ VM_START=true
 VM_STOP=true
 VM_SSH=true
 CHECK_CMD=true
-LOCK_CMD=true
+LOCK_CMD='echo regen >>image/requirements-open-terminal.lock; echo regen >>image/desktop/requirements-workspace.lock'
 REQUIRED_CONTEXTS=
 CI_POLL_SECONDS=1
 MERGE_POLL_SECONDS=0
@@ -561,6 +612,9 @@ chk "F10 full run: bump commit identity" "$GIT_ID_NAME <$GIT_ID_EMAIL> | $GIT_ID
 chk "F10 full run: merge commit identity" "$GIT_ID_NAME <$GIT_ID_EMAIL> | $GIT_ID_NAME <$GIT_ID_EMAIL>" \
   "$(git -C "$FR/origin.git" log -1 --format='%an <%ae> | %cn <%ce>' dev)"
 grep -q 'not deployed' "$T/notified" && ok "full run notifies the result" || bad "full run notification"
+chk "bump commit holds both regenerated shipped locks" "image/Dockerfile image/desktop/requirements-workspace.lock image/requirements-open-terminal.lock test/integration/owui-browser/run.sh" \
+  "$(git -C "$FR/origin.git" diff-tree --no-commit-id --name-only -r chore/upstream-owui-0.2-ot-1.1 | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+grep -q open "$FR/fd9.log" && bad "FORGE_API call inherited the lock fd" || ok "FORGE_API calls do not inherit the lock fd (full run)"
 
 # F7: no usable E2E result is red, nothing is pushed
 for mode in none empty; do
@@ -643,9 +697,67 @@ chk "state write failure: exit 1" 1 "$rc"
 [ -s "$T/notified" ] && ok "state write failure notifies" || bad "state write failure: no notification"
 [ "$(wc -l <"$T/notified")" = 1 ] && ok "state write failure notifies once" || bad "state write: more than one notice"
 
+# Item 2: a change outside the bump commit (the tested tree differs from the commit) is red
+for kind in untracked tracked; do
+  fr_setup "dirty-$kind"
+  if [ "$kind" = untracked ]; then
+    sed -i "s|^CHECK_CMD=.*|CHECK_CMD='echo junk >stray.txt'|" "$FR/conf"
+  else
+    sed -i "s|^CHECK_CMD=.*|CHECK_CMD='echo junk >>deploy/live-update.sh'|" "$FR/conf"
+  fi
+  before="$(git -C "$FR/origin.git" rev-parse dev)"
+  rc="$(fr_run)"
+  chk "dirty tree ($kind): red" 1 "$rc"
+  grep -q 'changes outside the bump commit' "$T/notified" && ok "dirty tree ($kind): notified" || bad "dirty tree ($kind) notice ($(cat "$T/notified" 2>/dev/null))"
+  chk "dirty tree ($kind): dev unchanged" "$before" "$(git -C "$FR/origin.git" rev-parse dev)"
+  git -C "$FR/origin.git" for-each-ref 'refs/heads/chore/*' | grep -q . && bad "dirty tree ($kind): pushed a branch" || ok "dirty tree ($kind): pushed no branch"
+done
+
+# Item 3: a developer worktree of REPO_DIR (no marker) as WORK_DIR is refused and kept
+fr_setup wdev
+git -C "$FR/repo" worktree add -q --detach "$FR/work" HEAD 2>/dev/null
+echo precious >"$FR/work/keep.txt"
+rc="$(fr_run)"
+chk "item 3 developer worktree as WORK_DIR: red" 1 "$rc"
+[ "$(cat "$FR/work/keep.txt" 2>/dev/null)" = precious ] && ok "item 3 developer worktree was not deleted" || bad "item 3 developer worktree deleted"
+# a leftover worktree of an earlier run (SIGKILL) carries the marker and is replaced
+fr_setup wleft
+git -C "$FR/repo" worktree add -q --detach "$FR/work" HEAD 2>/dev/null
+: >"$(git -C "$FR/work" rev-parse --absolute-git-dir)/nightly-owned"
+rc="$(fr_run)"
+chk "item 3 leftover worktree of the script itself is replaced" 0 "$rc"
+
+# Item 7: an early failure (STATE_DIR cannot be created) is still reported
+fr_setup early
+echo x >"$FR/afile"
+sed -i "s|^STATE_DIR=.*|STATE_DIR=$FR/afile/sub|" "$FR/conf"
+rc="$(fr_run)"
+chk "item 7 early failure: exit 1" 1 "$rc"
+grep -q 'unexpected exit' "$T/notified" && ok "item 7 early failure is notified" || bad "item 7 early failure not notified ($(cat "$T/notified" 2>/dev/null); $(cat "$FR/run.out"))"
+
+# merge note: Forgejo does not mark the PR merged -> red, and no deploy even with AUTO_DEPLOY=1
+fr_setup unmarked
+echo 0 >"$FR/lu.rc"; : >"$FR/lu.calls"
+rc="$(fr_run AUTO_DEPLOY=1 FR_MERGED=false)"
+chk "unmarked merge in a full run: red" 1 "$rc"
+[ ! -s "$FR/lu.calls" ] && ok "unmarked merge: nothing deployed" || bad "unmarked merge deployed"
+grep -q 'PR closed by hand' "$T/notified" && ok "unmarked merge: notified" || bad "unmarked merge notice"
+
+# Item 9: notify_once remembers several keys
+rm -f "$T/notified"; rm -rf "$T/state/notified"
+nightly_fn 'notify_once a "msg a"; notify_once b "msg b"; notify_once a "msg a"; notify_once b "msg b"; notify_once "c/x y" "msg c"; notify_once "c/x y" "msg c"' >/dev/null 2>&1
+chk "item 9 alternating keys notify once each" 3 "$(wc -l <"$T/notified")"
+
+# Item 8: python3, FORGE_API and git calls do not inherit the lock fd
+: >"$T/forge.fd9"
+nightly_fn 'exec 9>"$T/fd9p"; ART="$T/art"; pr_field 7 "$T/pf.json" head.sha' >/dev/null 2>&1
+grep -q open "$T/forge.fd9" && bad "item 8 forge_api inherited the lock fd" || ok "item 8 forge_api does not inherit the lock fd"
+chk "item 8 python3 does not inherit the lock fd" closed \
+  "$(nightly_fn 'exec 9>"$T/fd9q"; python3 -I -c "import os; print(\"open\" if os.path.exists(\"/proc/self/fd/9\") else \"closed\")"')"
+
 # SIGTERM during the checks: notice, exit 143, worktree removed
 fr_setup sig
-sed -i "s|^CHECK_CMD=.*|CHECK_CMD='touch $FR/check-started; sleep 60'|" "$FR/conf"
+sed -i "s|^CHECK_CMD=.*|CHECK_CMD='touch $FR/check-started; sleep 61 \& echo \$! >$FR/check.pid; wait'|" "$FR/conf"
 rm -f "$T/notified" "$FR/check-started"
 python3 -I "$T/api.py" >"$T/api.out" & apipid=$!
 for _ in $(seq 1 50); do port="$(head -n1 "$T/api.out")"; [ -n "$port" ] && break; sleep 0.1; done
@@ -654,9 +766,16 @@ for _ in $(seq 1 50); do port="$(head -n1 "$T/api.out")"; [ -n "$port" ] && brea
   exec "$ROOT/scripts/nightly.sh" --force-window >"$FR/run.out" 2>&1 ) &
 npid=$!
 for _ in $(seq 1 100); do [ -f "$FR/check-started" ] && break; sleep 0.2; done
+sleep 0.5
+t0=$SECONDS
 kill -TERM "$npid"; wait "$npid"; rc=$?
+elapsed=$((SECONDS - t0))
 kill "$apipid" 2>/dev/null; wait "$apipid" 2>/dev/null
 chk "SIGTERM: exit 143" 143 "$rc"
+[ "$elapsed" -le 10 ] && ok "SIGTERM: the script ends promptly (${elapsed}s)" || bad "SIGTERM: took ${elapsed}s"
+kid="$(cat "$FR/check.pid" 2>/dev/null || true)"
+if [ -n "$kid" ] && ! kill -0 "$kid" 2>/dev/null; then ok "SIGTERM: the CHECK_CMD child is gone"
+else bad "SIGTERM: CHECK_CMD child $kid still runs"; [ -z "$kid" ] || kill "$kid" 2>/dev/null; fi
 grep -q 'terminated by a signal' "$T/notified" && ok "SIGTERM notifies" || bad "SIGTERM notification ($(cat "$T/notified" 2>/dev/null))"
 [ ! -e "$FR/work" ] && ok "SIGTERM: worktree cleaned up" || bad "SIGTERM: worktree left"
 
