@@ -765,8 +765,8 @@ for _ in $(seq 1 50); do port="$(head -n1 "$T/api.out")"; [ -n "$port" ] && brea
     LU_CALLS="$FR/lu.calls" LU_RC="$FR/lu.rc" PATH="$T/fbin:$PATH"
   exec "$ROOT/scripts/nightly.sh" --force-window >"$FR/run.out" 2>&1 ) &
 npid=$!
-for _ in $(seq 1 100); do [ -f "$FR/check-started" ] && break; sleep 0.2; done
-sleep 0.5
+for _ in $(seq 1 100); do [ -s "$FR/check.pid" ] && break; sleep 0.2; done
+sleep 0.3
 t0=$SECONDS
 kill -TERM "$npid"; wait "$npid"; rc=$?
 elapsed=$((SECONDS - t0))
