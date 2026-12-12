@@ -231,6 +231,10 @@ func TestProxyForwardsOnlyRebuiltRequests(t *testing.T) {
 		"/containers/" + term + "/stop?t=5&signal=KILL",
 		"/containers/" + term + "?force=1&link=1",
 		"/containers/" + term + "?v=1",
+		"/containers/" + term + "/stop?t=1&t=junk",
+		"/containers/" + term + "/stop?t=1&t=2",
+		"/containers/" + term + "?force=1&force=0",
+		"/containers/" + term + "?force=1&force=1",
 		"/containers/create?name=" + name + "&platform=x",
 		"/containers/create?name=" + name + "&name=" + other,
 	} {

@@ -75,9 +75,13 @@ func TestStartupRefusals(t *testing.T) {
 		want string
 	}{
 		{"terminal image missing", map[string]string{"TERMINAL_IMAGE": ""}, "TERMINAL_IMAGE is required"},
-		{"runc without opt-in", map[string]string{"ALLOWED_RUNTIMES": "runc"}, "runc gives containers real root"},
-		{"runc with spaces", map[string]string{"ALLOWED_RUNTIMES": "runsc, runc"}, "runc gives containers real root"},
-		{"runc opt-in value other than 1", map[string]string{"ALLOWED_RUNTIMES": "runc", "ALLOW_RUNC_INSECURE": "true"}, "runc gives containers real root"},
+		{"runc without opt-in", map[string]string{"ALLOWED_RUNTIMES": "runc"}, "is not a known sandbox runtime"},
+		{"runc with spaces", map[string]string{"ALLOWED_RUNTIMES": "runsc, runc"}, "is not a known sandbox runtime"},
+		{"runc opt-in value other than 1", map[string]string{"ALLOWED_RUNTIMES": "runc", "ALLOW_RUNC_INSECURE": "true"}, "is not a known sandbox runtime"},
+		{"containerd runc shim", map[string]string{"ALLOWED_RUNTIMES": "io.containerd.runc.v2"}, "is not a known sandbox runtime"},
+		{"unknown runtime name", map[string]string{"ALLOWED_RUNTIMES": "fastbox"}, "is not a known sandbox runtime"},
+		{"runsc shim without version", map[string]string{"ALLOWED_RUNTIMES": "io.containerd.runsc."}, "is not a known sandbox runtime"},
+		{"unknown runtime after a good one", map[string]string{"ALLOWED_RUNTIMES": "runsc,my-alias"}, "is not a known sandbox runtime"},
 		{"allowed dns not an ip", map[string]string{"ALLOWED_DNS": "dns.example.com"}, "ALLOWED_DNS must be an IP address"},
 		{"home volume size unparsable", map[string]string{"HOME_VOLUME_SIZE": "lots"}, "HOME_VOLUME_SIZE: volume size"},
 		{"home volume size below 64M", map[string]string{"HOME_VOLUME_SIZE": "10M"}, "HOME_VOLUME_SIZE: volume size"},
@@ -119,10 +123,29 @@ func TestRuncOptInStillNeedsToken(t *testing.T) {
 	if !failed {
 		t.Fatalf("want non-zero exit, got success: %q", out)
 	}
-	if strings.Contains(out, "runc gives containers real root") {
+	if strings.Contains(out, "is not a known sandbox runtime") {
 		t.Fatalf("ALLOW_RUNC_INSECURE=1 did not lift the runc refusal: %q", out)
 	}
 	if !strings.Contains(out, "PROXY_TOKEN is required") {
 		t.Fatalf("want refusal on PROXY_TOKEN, got %q", out)
+	}
+}
+
+// Known sandbox runtimes pass the runtime guard without any opt-in and startup
+// stops at the (still mandatory) token.
+func TestSandboxRuntimesAccepted(t *testing.T) {
+	for _, rt := range []string{"runsc", "sysbox-runc", "io.containerd.runsc.v1", "runsc,sysbox-runc"} {
+		t.Run(rt, func(t *testing.T) {
+			out, failed := runChild(t, map[string]string{"ALLOWED_RUNTIMES": rt})
+			if !failed {
+				t.Fatalf("want non-zero exit, got success: %q", out)
+			}
+			if strings.Contains(out, "is not a known sandbox runtime") {
+				t.Fatalf("runtime %q was refused: %q", rt, out)
+			}
+			if !strings.Contains(out, "PROXY_TOKEN is required") {
+				t.Fatalf("want refusal on PROXY_TOKEN, got %q", out)
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- Nightly upstream updates: `scripts/upstream-check.sh` detects new Open WebUI and Open Terminal releases and rewrites the pins. `scripts/nightly.sh` runs the checks and the browser E2E in a disposable VM, merges a green bump to `dev` and can deploy it. `deploy/live-update.sh` deploys a commit to a running stack and rolls back (images and config files) when the health checks fail. After an Open Terminal bump it regenerates the shipped Python locks in the bump commit. The merge waits for the required CI contexts and never outlasts the hard stop, then merges locally under the maintainer identity (the Forgejo merge API would write the bot identity); the idle guard ignores the login screen and fails closed. See [docs/nightly-updates.md](docs/nightly-updates.md).
 - Admin guide for confidential workspaces
   ([docs/admin-hardening.md](docs/admin-hardening.md)): isolation limits,
   egress and home choices, the Open WebUI items termiplus depends on, and the
@@ -13,11 +14,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
-- With `MCP_AUTH=proxy`, the MCP listener answers only connections from
-  `mcp-oidc` (setting `MCP_TRUSTED_PEER`). The gateway shares a network with
-  this listener; before, a compromised gateway that also had the plugin key
-  could set the identity headers and act as any user. Every other peer now
-  gets 401.
+- The socket proxy now accepts only known sandbox runtimes in
+  `ALLOWED_RUNTIMES`: `runsc`, `sysbox-runc` and `io.containerd.runsc.*`.
+  Before, only the exact name `runc` was refused, so `io.containerd.runc.v2`
+  or a daemon alias of runc could give terminals plain runc. Any other name
+  stops the start unless `ALLOW_RUNC_INSECURE=1` (local tests only).
+- The socket proxy refuses a container `stop` or `DELETE` request when a query
+  key (`t`, `force`) appears more than once. Before, only the first value was
+  checked and sent.
 
 ## [1.3.0] - 2026-12-09
 
@@ -32,10 +36,6 @@ All notable changes to this project are documented here. The format is based on 
   with "run make lock-python". `make build` now also builds the desktop image.
   `docs/examples/workspace-derived.Dockerfile` shows the same for the released
   image. Maintainers use `make lock-python-shipped` for the shipped locks.
-
-### Fixed
-
-- Nightly upstream updates (audit fixes): the hard stop now kills the whole process group of the checks, the lock step and the E2E run; a leftover local branch no longer blocks the next run; every failure path notifies; an E2E run without usable results is red; a deploy needs `DEPLOY_MIN_SECONDS` (default 900) before the deadline; a failed or skipped deploy is retried the next night while `dev` has not moved; the commits are checked for the maintainer identity before the push; `live-update.sh` rolls back on SIGTERM, SIGINT and SIGHUP; the idle guard skips the run when its probe fails; the start window is validated. See [docs/nightly-updates.md](docs/nightly-updates.md).
 
 ### Changed
 
@@ -61,6 +61,12 @@ All notable changes to this project are documented here. The format is based on 
 - `make cover` counts coverage across packages (`-coverpkg=./...`), so tests
   that exercise other packages count. The reported total rose from 85.6% to
   87.8%.
+
+### Fixed
+
+- A re-run of `deploy/setup-alpha.sh` keeps all lines of `deploy/.env` that
+  it does not manage, such as `TERMINAL_IMAGE`. Before, it rewrote the file
+  and dropped them. It writes the file atomically, which makes it mode 0600.
 
 ## [1.2.0] - 2026-12-03
 

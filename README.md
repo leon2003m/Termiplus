@@ -566,7 +566,7 @@ There are two ways to read the counts:
 | `TERMINAL_IMAGE` | both | Required. It must be identical in both |
 | `SANDBOX_NETWORK` | both | `ot-sandbox` |
 | `PROXY_TOKEN` / `PROXY_TOKEN_FILE` | both | Optional. Recommended |
-| `ALLOWED_RUNTIMES` | sockproxy | `runsc,sysbox-runc` |
+| `ALLOWED_RUNTIMES` | sockproxy | `runsc,sysbox-runc`. Only `runsc`, `sysbox-runc` and `io.containerd.runsc.*` are accepted. Other names (also `io.containerd.runc.v2` and aliases of runc) stop the start |
 | `MAX_MEMORY_MB`, `MAX_CPUS`, `MAX_PIDS` | sockproxy | `8192`, `4`, `2048` |
 | `EXTRA_IMAGES` | sockproxy | Empty. Comma-separated list of further images that policies can name with `image` |
 | `CONTAINER_ROOTFS_SIZE` | sockproxy | Empty (no limit). A cap on the container layer of each terminal, for example `10G` |
@@ -620,7 +620,7 @@ RUNTIME=sysbox-runc test/integration/run.sh
 
 CI runs this test under gVisor for every pull request to `main`.
 
-For a quick manual test without gVisor or Sysbox, run the proxy with `ALLOWED_RUNTIMES=runc ALLOW_RUNC_INSECURE=1`. Use policies with `"runtime": "runc"`. Never do this in production. With runc, sudo inside the container is real root on the host kernel.
+For a quick manual test without gVisor or Sysbox, run the proxy with `ALLOWED_RUNTIMES=runc ALLOW_RUNC_INSECURE=1`. Use policies with `"runtime": "runc"`. `ALLOW_RUNC_INSECURE=1` also lifts the check on runtime names. Never do this in production. With runc, sudo inside the container is real root on the host kernel.
 
 For a smoke test, run these commands from any container in the `owui` network:
 

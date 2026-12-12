@@ -412,6 +412,7 @@ scenario V13 "mandatory PROXY_TOKEN"
 SP_IMG="$REG/termiplus-sockproxy:$TAG"
 sp_env=(-e TERMINAL_IMAGE=x -e ALLOWED_RUNTIMES="$RUNTIME" -e SANDBOX_NETWORK=ot-sandbox)
 expect "sockproxy refuses to start without PROXY_TOKEN" 0 refuses "PROXY_TOKEN is required" "${sp_env[@]}" "$SP_IMG"
+expect "sockproxy refuses the containerd runc shim as a runtime" 0 refuses "not a known sandbox runtime" -e TERMINAL_IMAGE=x -e ALLOWED_RUNTIMES=io.containerd.runc.v2 -e PROXY_TOKEN="$(openssl rand -hex 32)" "$SP_IMG"
 expect "sockproxy refuses a short PROXY_TOKEN" 0 refuses "PROXY_TOKEN is required" "${sp_env[@]}" -e PROXY_TOKEN=short "$SP_IMG"
 docker rm -f tp-val-sp >/dev/null 2>&1 || true
 docker run -d --name tp-val-sp "${sp_env[@]}" -e PROXY_TOKEN="$(openssl rand -hex 32)" "$SP_IMG" >/dev/null

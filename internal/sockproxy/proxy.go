@@ -241,7 +241,7 @@ func (p *Proxy) containerOp(w http.ResponseWriter, r *http.Request, parts []stri
 		needTerminal = true
 		method, action = http.MethodPost, "stop"
 		for k := range q {
-			if k != "t" || !digits.MatchString(q.Get("t")) {
+			if k != "t" || len(q["t"]) != 1 || !digits.MatchString(q.Get("t")) {
 				return deny("query %q not allowed", k)
 			}
 			out.Set("t", q.Get("t"))
@@ -250,7 +250,7 @@ func (p *Proxy) containerOp(w http.ResponseWriter, r *http.Request, parts []stri
 		method, action = http.MethodDelete, ""
 		for k := range q {
 			// "v" (remove volumes) is deliberately not allowed.
-			if k != "force" || (q.Get("force") != "1" && q.Get("force") != "true") {
+			if k != "force" || len(q["force"]) != 1 || (q.Get("force") != "1" && q.Get("force") != "true") {
 				return deny("query %q not allowed", k)
 			}
 			out.Set("force", "1")

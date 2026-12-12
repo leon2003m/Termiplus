@@ -76,8 +76,8 @@ func main() {
 	rules.AllowHomeRemove = os.Getenv("ALLOW_HOME_REMOVE") == "1"
 	for _, rt := range strings.Split(config.Get("ALLOWED_RUNTIMES", "runsc,sysbox-runc"), ",") {
 		if rt = strings.TrimSpace(rt); rt != "" {
-			if rt == "runc" && os.Getenv("ALLOW_RUNC_INSECURE") != "1" {
-				log.Fatal("runc gives containers real root on the host kernel; set ALLOW_RUNC_INSECURE=1 only for local testing")
+			if !sandboxRuntime(rt) && os.Getenv("ALLOW_RUNC_INSECURE") != "1" {
+				log.Fatalf("ALLOWED_RUNTIMES: %q is not a known sandbox runtime (runsc, sysbox-runc, io.containerd.runsc.*); runc and aliases of it give containers real root on the host kernel; set ALLOW_RUNC_INSECURE=1 only for local testing", rt)
 			}
 			rules.Runtimes[rt] = true
 		}
@@ -92,6 +92,18 @@ func main() {
 	log.Printf("termiplus sockproxy %s listening on %s, images=%v runtimes=%v network=%s offline-network=%s home-volume-size=%s rootfs-size=%s home-remove=%v", version, addr, append([]string{rules.Image}, rules.ExtraImages...), keys(rules.Runtimes), rules.Network, orNone(rules.OfflineNetwork), orNone(rules.HomeVolumeSize), orNone(rules.RootfsSize), rules.AllowHomeRemove)
 	srv := &http.Server{Addr: addr, Handler: p, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// sandboxRuntime reports whether rt names a runtime that isolates the guest
+// kernel: gVisor (runsc or an io.containerd.runsc.* shim) or Sysbox. Any other
+// name, including io.containerd.runc.v2 and daemon.json aliases, may be plain
+// runc and is refused unless ALLOW_RUNC_INSECURE=1.
+func sandboxRuntime(rt string) bool {
+	if rt == "runsc" || rt == "sysbox-runc" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(rt, "io.containerd.runsc.")
+	return ok && rest != ""
 }
 
 func keys(m map[string]bool) []string {
