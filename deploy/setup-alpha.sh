@@ -119,22 +119,32 @@ fi
 
 # The realm import only runs while the realm does not exist yet, so later
 # renders do not touch a running Keycloak.
-python3 - "$DEPLOY/keycloak/realm-termiplus.json.tmpl" "$SECRETS/realm-termiplus.json" <<PY
-import json, sys
+# Values reach Python through the environment and argv, never through the
+# program text, so a quote in a value cannot change the code. They are
+# JSON-escaped before they go into the template.
+WEBUI_URL="$WEBUI_URL" DESKTOP_PUBLIC_URL="$DESKTOP_PUBLIC_URL" RENDER_SECRETS_DIR="$SECRETS" \
+python3 -I - "$DEPLOY/keycloak/realm-termiplus.json.tmpl" "$SECRETS/realm-termiplus.json" <<'PY'
+import json, os, sys
 src, dst = sys.argv[1], sys.argv[2]
+secrets = os.environ["RENDER_SECRETS_DIR"]
+def secret(name):
+    with open(os.path.join(secrets, name)) as f:
+        return f.read()
 values = {
-    "__WEBUI_URL__": "$WEBUI_URL",
-    "__DESKTOP_PUBLIC_URL__": "$DESKTOP_PUBLIC_URL",
-    "__OWUI_CLIENT_SECRET__": open("$SECRETS/owui_oidc_client_secret").read(),
-    "__MCP_CLIENT_SECRET__": open("$SECRETS/mcp_oidc_client_secret").read(),
-    "__MCP_ADMIN_CLIENT_SECRET__": open("$SECRETS/mcp_kc_admin_client_secret").read(),
-    "__DESK_CLIENT_SECRET__": open("$SECRETS/desk_oidc_client_secret").read(),
+    "__WEBUI_URL__": os.environ["WEBUI_URL"],
+    "__DESKTOP_PUBLIC_URL__": os.environ["DESKTOP_PUBLIC_URL"],
+    "__OWUI_CLIENT_SECRET__": secret("owui_oidc_client_secret"),
+    "__MCP_CLIENT_SECRET__": secret("mcp_oidc_client_secret"),
+    "__MCP_ADMIN_CLIENT_SECRET__": secret("mcp_kc_admin_client_secret"),
+    "__DESK_CLIENT_SECRET__": secret("desk_oidc_client_secret"),
 }
-text = open(src).read()
+with open(src) as f:
+    text = f.read()
 for k, v in values.items():
-    text = text.replace(k, v)
+    text = text.replace(k, json.dumps(v)[1:-1])
 json.loads(text)  # must still be valid JSON
-open(dst, "w").write(text)
+with open(dst, "w") as f:
+    f.write(text)
 PY
 chmod 0644 "$SECRETS/realm-termiplus.json" # read by Keycloak (uid 1000)
 echo "rendered secrets/realm-termiplus.json"

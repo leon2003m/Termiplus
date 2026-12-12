@@ -54,7 +54,7 @@ Follow these rules for confidential data:
 
 Without the overlay, the gateway refuses to start a policy with `"egress": "offline"`. It never falls back to the internet. See [README, Offline workspaces](../README.md#offline-workspaces).
 
-For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list (loopback, link-local, the CGNAT range, the sandbox subnet and the offline subnet). Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
+For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list (loopback, link-local, the CGNAT range, the special-use ranges, the sandbox subnet and the offline subnet). Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
 
 Limits of egress control:
 

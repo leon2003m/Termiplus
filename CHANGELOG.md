@@ -14,14 +14,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
-- The socket proxy now accepts only known sandbox runtimes in
-  `ALLOWED_RUNTIMES`: `runsc`, `sysbox-runc` and `io.containerd.runsc.*`.
-  Before, only the exact name `runc` was refused, so `io.containerd.runc.v2`
-  or a daemon alias of runc could give terminals plain runc. Any other name
-  stops the start unless `ALLOW_RUNC_INSECURE=1` (local tests only).
-- The socket proxy refuses a container `stop` or `DELETE` request when a query
-  key (`t`, `force`) appears more than once. Before, only the first value was
-  checked and sent.
+- `deploy/firewall.sh` now checks the Compose service label of the gateway and the offline gateway, as it did for the DNS forwarder. A workspace that holds the gateway address gets no gateway pin or allow rule.
+- The fixed deny-list (firewall and policy validation) now also covers `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15`, `224.0.0.0/4` and `240.0.0.0/4`. They are no longer treated as public, and no admin entry can open them.
+- `deploy/live-update.sh` creates its backups with umask 077 and keeps the full path of each file, so two files with the same name cannot overwrite each other on rollback.
+- `deploy/setup-alpha.sh` passes URLs and paths to Python through the environment, not through the program text, and runs `python3 -I`.
 
 ## [1.3.0] - 2026-12-09
 

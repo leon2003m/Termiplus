@@ -58,6 +58,11 @@ var denyList = mustPrefixes(
 	"100.64.0.0/10",  // CGNAT / tailnet range
 	"172.30.0.0/24",  // the sandbox subnet itself (other terminals, gateway, forwarder, host bridge)
 	"172.30.1.0/24",  // the offline subnet (offline terminals, gateway, host bridge)
+	"0.0.0.0/8",      // "this network"
+	"192.0.0.0/24",   // IETF protocol assignments
+	"198.18.0.0/15",  // benchmarking
+	"224.0.0.0/4",    // multicast
+	"240.0.0.0/4",    // reserved, incl. broadcast
 )
 
 // Validated is a policy that passed Validate: every value is well-formed and

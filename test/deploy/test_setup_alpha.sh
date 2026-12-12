@@ -59,4 +59,11 @@ done
 if [ "$(head -n1 "$W/deploy/.env")" = "# written by setup-alpha.sh" ]; then pass "header stays first"; else fail "header stays first"; fi
 if ! ls "$W"/deploy/.env.?????? >/dev/null 2>&1; then pass "leaves no temp file"; else fail "leaves no temp file"; fi
 
+# A quote in a URL cannot break the realm render or inject code.
+fresh
+if run TERMIPLUS_VERSION=1.2.0 'WEBUI_URL=https://chat.test/a"b' >/dev/null &&
+  python3 -I -c 'import json,sys; t=open(sys.argv[1]).read(); json.loads(t); sys.exit(0 if "https://chat.test/a\\\"b" in t else 1)' "$W/deploy/secrets/realm-termiplus.json"; then
+  pass "quote in a URL stays data"
+else fail "quote in a URL stays data"; fi
+
 exit "$FAILED"

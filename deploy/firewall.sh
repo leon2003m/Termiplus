@@ -77,7 +77,7 @@ policy_destination_ok() {
     }
     size=2^(host ? 0 : 32-p[2]); if (ip % size) exit 1
     last=ip+size-1
-    split("2130706432:16777216 2851995648:65536 1681915904:4194304 2887647232:512",deny," ")
+    split("2130706432:16777216 2851995648:65536 1681915904:4194304 2887647232:512 0:16777216 3221225472:256 3323068416:131072 3758096384:268435456 4026531840:268435456",deny," ")
     for (i in deny) {
       split(deny[i],d,":"); if (ip <= d[1]+d[2]-1 && last >= d[1]) exit 1
     }
@@ -667,6 +667,9 @@ snapshot_discovery() {
 snapshot_services() {
   mac=$(mac_of "$GATEWAY")
   port=$(port_of "$GATEWAY" "$BRIDGE")
+  if [ -n "$mac" ] && ! service_owned "$GATEWAY" "$BRIDGE" "$mac" gateway; then
+    mac=; port=
+  fi
   forwarder_mac=$(mac_of "$FORWARDER")
   forwarder_port=$(port_of "$FORWARDER" "$BRIDGE")
   if [ -n "$forwarder_mac" ] && ! service_owned "$FORWARDER" "$BRIDGE" "$forwarder_mac" dns-forwarder; then
@@ -674,6 +677,9 @@ snapshot_services() {
   fi
   offline_gateway_mac=$(mac_of "$OFFLINE_GATEWAY" "$OFFLINE_BRIDGE")
   offline_gateway_port=$(port_of "$OFFLINE_GATEWAY" "$OFFLINE_BRIDGE")
+  if [ -n "$offline_gateway_mac" ] && ! service_owned "$OFFLINE_GATEWAY" "$OFFLINE_BRIDGE" "$offline_gateway_mac" gateway; then
+    offline_gateway_mac=; offline_gateway_port=
+  fi
 
 }
 
@@ -801,14 +807,14 @@ render_ipv4() {
   filter_rule -A TERMIPLUS -i "$BRIDGE" -s "$SANDBOX" -d "$SANDBOX" -j DROP
   # Fixed deny-list: dropped before any admin allow rule can match it, so these
   # ranges can never be opened by the network policy.
-  for net in 127.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.30.1.0/24; do
+  for net in 127.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.30.1.0/24 0.0.0.0/8 192.0.0.0/24 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
     filter_rule -A TERMIPLUS -i "$BRIDGE" -s "$SANDBOX" -d "$net" -j DROP
   done
   # Admin-set allowances for specific internal destinations (default-deny for
   # private ranges; public egress stays allowed by the implicit RETURN below).
   apply_egress_allow || return 1
   # Everything else private stays denied unless an allow rule above returned first.
-  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 0.0.0.0/8 192.0.0.0/24 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
     filter_rule -A TERMIPLUS -i "$BRIDGE" -s "$SANDBOX" -d "$net" -j DROP
   done
 

@@ -104,15 +104,22 @@ image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
 # ------------------------------------------------------------------- steps
 
 step_backup() {
-  local f
-  run mkdir -p "$BACKUP_DIR/$STAMP" || return 1
+  local f dest old_umask
+  # Backups hold secrets: only the owner may read them. Each file keeps its
+  # full path below the stamp directory, so equal basenames cannot collide.
+  old_umask=$(umask)
+  umask 077
+  run mkdir -p "$BACKUP_DIR/$STAMP" || { umask "$old_umask"; return 1; }
   for f in $BACKUP_FILES; do
     if [ "$DRY" = 1 ] || [ -e "$f" ]; then
-      run cp -a "$f" "$BACKUP_DIR/$STAMP/" || return 1
+      dest="$BACKUP_DIR/$STAMP/${f#/}"
+      run mkdir -p "$(dirname "$dest")" || { umask "$old_umask"; return 1; }
+      run cp -a "$f" "$dest" || { umask "$old_umask"; return 1; }
     else
       log "backup: $f does not exist, skipped"
     fi
   done
+  umask "$old_umask"
 }
 
 step_tag_pre() {
@@ -254,7 +261,7 @@ on_signal() {
 restore_backup() {
   local f src rc=0
   for f in $BACKUP_FILES; do
-    src="$BACKUP_DIR/$STAMP/$(basename "$f")"
+    src="$BACKUP_DIR/$STAMP/${f#/}"
     if [ "$DRY" = 1 ] || [ -e "$src" ]; then
       run cp -a "$src" "$f" || { log "restore of $f failed"; rc=1; }
     fi

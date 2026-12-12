@@ -447,7 +447,7 @@ The proxy also rejects:
 `deploy/firewall.sh` adds iptables rules for the `ot-sandbox` bridge (172.30.0.0/24):
 
 - Terminals can reach the internet.
-- Terminals cannot reach each other. They cannot reach private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16). They cannot reach the VM itself.
+- Terminals cannot reach each other. They cannot reach private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, 169.254/16) or special-use ranges (0/8, 192.0.0/24, 198.18/15, 224/4, 240/4). They cannot reach the VM itself.
 - The gateway (172.30.0.2) can reach every terminal.
 - Every container on `ot-sandbox` and `ot-offline` is bound to its bridge port, MAC and IPv4/ARP sender address. Docker assigns the bridge port. The binding exists before the bridge can learn addresses by itself. The firewall denies unknown ports. So one workspace cannot claim the address of another workspace.
 - There is no IPv6. The firewall drops v6 on FORWARD and INPUT. It also drops v6 between containers (through the v6 bridge-netfilter sysctl). So terminals have no IPv6 to each other, to the host or beyond.
@@ -470,6 +470,7 @@ The egress model for the internet does not change. The model is tighter for ever
 - the CGNAT range
 - the sandbox subnet itself (other terminals, the gateway, the forwarder, the host bridge)
 - the offline subnet `172.30.1.0/24`
+- special-use ranges: `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15`, multicast `224.0.0.0/4` and reserved `240.0.0.0/4`
 
 How the parts work together:
 

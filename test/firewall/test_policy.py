@@ -161,7 +161,10 @@ class Policy(unittest.TestCase):
         good = ("10.0.0.0/8", "192.0.2.1/32", "192.168.0.0/16", "172.31.0.0/16")
         bad = ("999.1.1.1/32", "1.2.3.4/33", "1.2.3.4/00", "010.0.0.0/8",
                "1.2.3.4/24", "127.0.0.0/8", "100.64.0.0/9", "172.0.0.0/8",
-               "0.0.0.0/0", "169.254.1.1/32", "172.30.1.2/32", "1.2.3.4/32/1")
+               "0.0.0.0/0", "169.254.1.1/32", "172.30.1.2/32", "1.2.3.4/32/1",
+               "0.0.0.0/8", "0.1.2.3/32", "192.0.0.0/24", "192.0.0.9/32",
+               "198.18.0.0/15", "198.19.1.1/32", "224.0.0.0/4", "239.1.1.1/32",
+               "240.0.0.0/4", "255.255.255.255/32", "128.0.0.0/1")
         code = "\n".join("policy_destination_ok " + shlex.quote(x) for x in good)
         code += "\n" + "\n".join("! policy_destination_ok " + shlex.quote(x) for x in bad)
         self.shell(code)
@@ -174,6 +177,19 @@ class Policy(unittest.TestCase):
         self.assertEqual(verdict(text, dst="10.2.1.1"), "RETURN")
         for dst in ("10.1.2.3", "192.168.1.2", "127.0.0.1", "172.30.1.150", "100.64.1.1"):
             self.assertEqual(verdict(text, dst=dst), "DROP", dst)
+
+    def test_special_use_ranges_are_denied_and_cannot_be_allowed(self):
+        self.rules.write_text("224.0.0.0/4 any tcp\n240.0.0.0/4 any tcp\n"
+                              "198.18.0.0/16 any tcp\n192.0.0.0/24 any tcp\n"
+                              "0.0.0.0/8 any tcp\n10.2.0.0/16 443 tcp")
+        text = self.shell("render_ipv4")
+        for dst in ("0.1.2.3", "192.0.0.5", "198.19.1.1", "224.0.0.251",
+                    "239.1.1.1", "240.0.0.1", "255.255.255.255"):
+            self.assertEqual(verdict(text, dst=dst), "DROP", dst)
+        # Neighbouring public addresses stay reachable.
+        for dst in ("192.0.1.1", "198.17.255.255", "198.20.0.1", "223.255.255.255"):
+            self.assertEqual(verdict(text, dst=dst), "RETURN", dst)
+        self.assertEqual(verdict(text, dst="10.2.1.1"), "RETURN")
 
     def test_forwarder_can_only_reach_upstream_dns_even_with_admin_allow(self):
         self.rules.write_text("10.2.0.0/16 any tcp\n")
@@ -261,6 +277,32 @@ render_ipv4
         self.assertNotIn("-s 172.30.0.3 -j DROP", text)
         self.assertNotIn("-d 172.30.0.3 -p udp --dport 53 -j ACCEPT", text)
 
+    def test_workspace_at_gateway_address_gets_no_gateway_privileges(self):
+        # The gateway pin and accept rules need the Compose service label too,
+        # on both bridges. A workspace holding the address gets nothing.
+        docker = self.root / "docker"
+        docker.write_text("""#!/bin/sh
+if [ "$1" = network ]; then
+  case "$3" in
+    ot-sandbox) echo 'workspace-id 02:00:00:00:00:02 172.30.0.2/24' ;;
+    *) echo 'workspace-id2 02:00:00:00:01:02 172.30.1.2/24' ;;
+  esac
+else echo 'gateway true'; fi
+""")
+        docker.chmod(0o755)
+        text = self.shell("""
+port_macs() {
+  if [ "$1" = ot-sandbox ]; then printf '%s\\n' 'veth-w 02:00:00:00:00:02 172.30.0.2'
+  else printf '%s\\n' 'veth-o 02:00:00:00:01:02 172.30.1.2'; fi
+}
+""" + DISCOVERY + """
+snapshot_services
+[ -z "$mac" ] && [ -z "$port" ] && [ -z "$offline_gateway_mac" ] && [ -z "$offline_gateway_port" ]
+render_ipv4
+""")
+        self.assertNotIn("-s 172.30.0.2 -d 172.30.0.0/24 -j ACCEPT", text)
+        self.assertNotIn("-s 172.30.1.2", text)
+
     def test_absent_then_present_gateway_cannot_certify_unrendered_identity(self):
         # One observation supplies service pins, rendered rules and marker.
         # The next invocation observes the new gateway and must reapply.
@@ -274,11 +316,13 @@ ip() {
 docker() {
   if [ "$1" = network ]; then
     n=0; [ ! -f "$PORTLOCK_DIR/discovery-count" ] || read -r n <"$PORTLOCK_DIR/discovery-count"
+    # The ownership check of service_owned is not a port discovery: do not count it.
+    case "$*" in *'$id'*) [ "$3" = ot-sandbox ] && [ "$n" -gt 1 ] && echo 'gateway 02:00:00:00:00:02 172.30.0.2/24'; return 0 ;; esac
     n=$((n+1)); echo "$n" >"$PORTLOCK_DIR/discovery-count"
     if [ "$3" = ot-sandbox ] && [ "$n" -gt 1 ]; then
       echo 'gateway 02:00:00:00:00:02 172.30.0.2/24'
     fi
-  else echo 123; fi
+  else case "$*" in *State.Pid*) echo 123 ;; *) echo 'gateway ' ;; esac; fi
 }
 lsns() { echo 5; }
 snapshot_discovery
