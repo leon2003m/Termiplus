@@ -123,11 +123,15 @@ The skip line in the log names the session id, the type and the `IdleHint` value
 
 At the deadline the script stops the commands with `timeout`. The signal reaches the whole process group, so `make`, `docker` and `go` stop too. The script stops the VM and reports "timeout". It does not merge. It does not deploy. The wait for CI also ends at the deadline. The script does not merge after the deadline. It leaves the pull request open and reports red.
 
-A deploy needs time. It starts only if at least `DEPLOY_MIN_SECONDS` (default 900) remain before the deadline. Otherwise the script skips the deploy, reports red and retries the next night.
+A deploy needs time. It starts only if at least `DEPLOY_MIN_SECONDS` (default 900) remain before the deadline. Otherwise the script skips the deploy, reports red and retries the next night. A skipped retry counts as a try, so `DEPLOY_MAX_RETRIES` always ends the loop.
+
+With `AUTO_DEPLOY=1`, the script checks at startup that `LIVE_UPDATE_CONF` names a readable file and that `DEPLOY_MIN_SECONDS` is less than `MAX_MINUTES` times 60. If not, it stops with exit 64.
 
 The retry count is the fourth field of `STATE_DIR/deploy-pending`. After `DEPLOY_MAX_RETRIES` failed retries (default 3) the script drops the pending file, sends one notice and lets the normal run go on. Deploy by hand in that case. A file without the fourth field counts as 0 retries.
 
-Every abnormal exit sends a notice, also when a command fails without a message, or when systemd stops the run with a signal.
+Every abnormal exit sends a notice, also when a command fails without a message, or when a signal stops the run. After SIGTERM, SIGINT or SIGHUP the script stops the running command (`CHECK_CMD`, `LOCK_CMD` or the E2E run) and its process group at once, and exits with 143.
+
+If you run the script as a systemd unit, set `TimeoutStopSec` large enough for a rollback of `live-update.sh`, for example 15 minutes. If the stop timeout is shorter, systemd kills the rollback.
 
 A run with `--force-window` ignores `HARD_STOP` and uses only `MAX_MINUTES`.
 
@@ -144,9 +148,16 @@ The file is a shell `KEY=value` file. Keep it private. `scripts/nightly.conf.exa
 
 `GIT_NAME` and `GIT_EMAIL` are required. They are the author and committer of the bump and merge commits. Use the maintainer identity. The script refuses a bot or AI identity. The script ignores `GIT_AUTHOR_*` and `GIT_COMMITTER_*` from the environment. It checks both commits before it pushes.
 
-`WORK_DIR` is deleted at the start and at the end of a run. The script refuses `/`, `$HOME`, `REPO_DIR` and their parents. If `WORK_DIR` exists, it must be a registered worktree or a stale one. Use a dedicated path.
+`WORK_DIR` is deleted at the start and at the end of a run. The script refuses `/`, `$HOME`, `REPO_DIR` and their parents. If `WORK_DIR` exists, the script accepts it only in these two cases:
 
-With `AUTO_DEPLOY=1`, `LIVE_UPDATE_CONF` is required. If it is empty, the run is red and the script skips the deploy.
+- It is an empty directory.
+- It is a worktree that the script itself created. The script marks such a worktree with the file `nightly-owned` in the git directory of the worktree.
+
+The script refuses every other path, also a worktree of `REPO_DIR` that a developer made. It does not delete it. Use a dedicated path.
+
+With `AUTO_DEPLOY=1`, `LIVE_UPDATE_CONF` must name a readable file. If not, the script stops at startup with exit 64.
+
+After the bump commit, the script checks the worktree. The checks and the E2E run on the whole worktree, but the commit holds only the pins and the locks. If the worktree has other changes or untracked files, the run is red and nothing is pushed.
 
 `FORGE_API` and `NOTIFY` must authenticate by themselves. Never put a token in the config file. The script writes no secret to the log or to messages. It writes no command line from the config file to the log or to messages. The log and the messages can hold paths (for example the artifact directory), thresholds (for example `MIN_MEM_GB`) and the `IDLE_USER` name.
 
@@ -181,7 +192,7 @@ The copy keeps the mode and the owner where the script user can.
 
 Rollback restores only the images, the checkout and the files in `BACKUP_FILES`. It does not restore volumes or databases. The backup keeps only the file name. Do not list two files with the same name in `BACKUP_FILES`. The script does not delete old `:pre-<stamp>` tags. Remove them by hand.
 
-After the images are tagged, the signals SIGTERM, SIGINT and SIGHUP start the rollback. Then the script exits with 2.
+After the images are tagged, the signals SIGTERM, SIGINT and SIGHUP start the rollback. Then the script exits with 3 if the rollback made the stack healthy, or with 2 if the stack is not healthy.
 
 Exit 1 means the failed update was rolled back. Exit 2 means the stack is unhealthy after the rollback and needs manual action. Exit 3 means a signal interrupted the update and the rollback made the stack healthy again. `nightly.sh` reports exit 2 as "UNHEALTHY".
 
