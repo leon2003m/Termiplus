@@ -130,7 +130,7 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		res, err := g.archiveUser(r.Context(), userID)
 		if err != nil {
 			log.Printf("archive user %q: %q", userID, err)
-			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not archive all homes: " + err.Error(), "homes": res})
+			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not archive all homes: " + homesErrorText(err), "homes": res})
 			return true
 		}
 		log.Printf("archived user %q: %d home(s)", userID, len(res))
@@ -139,7 +139,7 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		res, err := g.restoreUser(r.Context(), userID)
 		if err != nil {
 			log.Printf("restore user %q: %q", userID, err)
-			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not restore all homes: " + err.Error(), "homes": res})
+			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not restore all homes: " + homesErrorText(err), "homes": res})
 			return true
 		}
 		log.Printf("restored user %q: %d home(s)", userID, len(res))
@@ -226,6 +226,21 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// errInternalText is what a caller sees for an unexpected internal failure.
+// The full error goes to the gateway log only: Docker and file system errors
+// carry paths, container IDs and daemon messages.
+const errInternalText = "internal error, see the gateway log"
+
+// homesErrorText is the user-safe text for an archive or restore error.
+// Deliberate refusals (sentinel errors) keep their text; anything else is
+// replaced by errInternalText.
+func homesErrorText(err error) string {
+	if errors.Is(err, errNoBackups) {
+		return errNoBackups.Error()
+	}
+	return errInternalText
+}
+
 func (g *Gateway) workspaces() []workspaceInfo {
 	out := make([]workspaceInfo, 0, len(g.cfg.Policies))
 	for name, p := range g.cfg.Policies {
@@ -248,6 +263,11 @@ func (g *Gateway) createSession(w http.ResponseWriter, r *http.Request, userID s
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httpError(w, http.StatusBadRequest, fmt.Sprintf("invalid request: %v", err))
+		return
+	}
+	// Only whitespace may follow the first JSON value.
+	if _, err := dec.Token(); err != io.EOF {
+		httpError(w, http.StatusBadRequest, "invalid request: unexpected data after the JSON value")
 		return
 	}
 	pol, ok := g.cfg.Policies[req.Workspace]

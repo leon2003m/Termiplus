@@ -231,7 +231,7 @@ func (g *Gateway) archiveUser(ctx context.Context, userID string) ([]ArchivedHom
 		}
 		res := ArchivedHome{Home: home, Backup: b.ID}
 		if err := g.mgr.removeHome(ctx, userID, home); err != nil {
-			res.Note = "archived, but the home was kept: " + err.Error()
+			res.Note = "archived, but the home was kept: " + errInternalText
 			log.Printf("archive %q/%q: %q", userID, home, err)
 		} else {
 			res.Removed = true

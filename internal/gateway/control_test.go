@@ -1,9 +1,12 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -215,5 +218,59 @@ func TestControlKeyMustBeDistinct(t *testing.T) {
 		if _, err := New(cfg); err == nil {
 			t.Fatalf("control key %q should be rejected", key)
 		}
+	}
+}
+
+func TestControlArchiveRedactsInternalError(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	h := newHarness(t, withBackups(t, 3, true))
+	h.proxy.Close() // the Docker side is gone: the error text names its address
+	for _, path := range []string{"user/archive", "user/restore"} {
+		code, body := h.control(t, http.MethodPost, path, testControlKey, "alice", "")
+		if path == "user/archive" && code != http.StatusBadGateway {
+			t.Fatalf("%s: want 502, got %d %s", path, code, body)
+		}
+		if path == "user/archive" {
+			if strings.Contains(body, "127.0.0.1") || strings.Contains(body, "inspect volume") {
+				t.Errorf("%s leaks internal detail: %s", path, body)
+			}
+			if !strings.Contains(body, errInternalText) {
+				t.Errorf("%s: want %q in %s", path, errInternalText, body)
+			}
+			if !strings.Contains(logs.String(), "127.0.0.1") {
+				t.Errorf("full error must reach the log, got %q", logs.String())
+			}
+		}
+	}
+}
+
+func TestControlArchiveKeepsValidationMessage(t *testing.T) {
+	h := newHarness(t, withControl) // no BACKUP_DIR
+	for _, path := range []string{"user/archive", "user/restore"} {
+		code, body := h.control(t, http.MethodPost, path, testControlKey, "alice", "")
+		if code != http.StatusBadGateway || !strings.Contains(body, errNoBackups.Error()) {
+			t.Errorf("%s: want 502 with %q, got %d %s", path, errNoBackups, code, body)
+		}
+	}
+}
+
+func TestControlCreateSessionTrailingData(t *testing.T) {
+	h := newHarness(t, withControl)
+	for _, c := range []struct {
+		name, body string
+		want       int
+	}{
+		{"garbage", `{"workspace":"default"} garbage`, http.StatusBadRequest},
+		{"second value", `{"workspace":"default"}{"workspace":"default"}`, http.StatusBadRequest},
+		{"trailing whitespace", "{\"workspace\":\"default\"} \n\t\r\n", http.StatusCreated},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, body := h.control(t, http.MethodPost, "sessions", testControlKey, "alice", c.body)
+			if code != c.want {
+				t.Fatalf("want %d, got %d %s", c.want, code, body)
+			}
+		})
 	}
 }
