@@ -24,14 +24,14 @@ Deletion is irreversible and Keycloak can be briefly wrong, so departure only st
 2. `CheckDeparted`: list users, and on error stop. Record `disabled`. Delete the entries of users who came back. Record `deleted` only for a non-empty listing. Collect due entries: `departed.go:134-207`.
 3. Back: restore via `userHomes(…, "restore")` with an audit entry: `departed.go:195-199`, `:216`.
 4. Due: `archiveDeparted` → `userHomes(…, "archive")` for each id from `gatewayUserIDs` (Open WebUI id and subject): `departed.go:120`, `:234`.
-5. Gateway control API `POST user/archive` / `user/restore`: `internal/gateway/control.go:129`, `:138`; error text redacted by `homesErrorText`.
-6. `archiveUser`: for each persistent home, back it up as `archived`, then `removeHome`; then remove every container of the user: `internal/gateway/userhomes.go:131-168`.
-7. `restoreUser` restores the newest archived backup per home: `userhomes.go:177`.
+5. Gateway control API `POST user/archive` / `user/restore`: `internal/gateway/control.go:129`, `:138`.
+6. `archiveUser`: for each persistent home, back it up as `archived`, then `removeHome`; then remove every container of the user: `internal/gateway/userhomes.go:215-259`.
+7. `restoreUser` restores the newest archived backup per home: `userhomes.go:261`.
 8. Admins can force, list or restore with `manage_departed`: `departed.go:261`, `:310`.
 
 ## If you change this
 
-- **Hits:** data retention for real users, the backup layout (`archived/`), `AllowHomeRemove` in the sockproxy (`internal/sockproxy/validate.go:48`), `internal/gateway/mcp_homes_e2e_test.go`, the departed file format.
+- **Hits:** data retention for real users, the backup layout (`archived/`), `AllowHomeRemove` in the sockproxy (`internal/sockproxy/validate.go:53` (AllowHomeRemove)), `internal/gateway/mcp_homes_e2e_test.go`, the departed file format.
 - **Does not hit:** Keycloak (read-only), a user's own snapshots, the terminal request path.
 
 ## Surfaces

@@ -91,6 +91,8 @@ lint: fmt-check vet staticcheck ## Go linters
 	@# The Open Terminal lock must hold the version named in image/Dockerfile.
 	@v="$$(sed -n 's/^ARG OPEN_TERMINAL_VERSION=//p' image/Dockerfile)"; \
 	  grep -q "^open-terminal==$$v " image/requirements-open-terminal.lock || { echo "image/requirements-open-terminal.lock does not match OPEN_TERMINAL_VERSION=$$v (make lock-python-shipped)"; exit 1; }
+	@# Every `path:line (Symbol)` citation in map/ must find its symbol near the cited line.
+	python3 -I scripts/check-map-citations.py
 	@# map/AGENTS.md and map/routing.md are generated from map/CLAUDE.md (make map).
 	@for f in map/AGENTS.md map/routing.md; do \
 	  cmp -s map/CLAUDE.md "$$f" || { echo "$$f differs from map/CLAUDE.md (run make map)"; exit 1; }; \

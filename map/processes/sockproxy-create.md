@@ -20,18 +20,18 @@ The gateway is internet-facing (through Open WebUI) and parses user traffic. If 
 
 ## Steps
 
-1. Gateway builds the spec. For persistent policies it first checks the volume's owner label, then creates the volume: `internal/gateway/lifecycle.go:481-555`.
-2. Sockproxy: token check (`X-Proxy-Token`), path normalization, then the route switch: `internal/sockproxy/proxy.go:91-120`, `:429`.
-3. `/volumes/create` → `ValidateVolume` (no driver options; size from `HOME_VOLUME_SIZE`): `proxy.go:153`, `validate.go:262`.
-4. `/containers/create` → `ValidateCreate`: `proxy.go:142`, `internal/sockproxy/validate.go:134`.
-   - name must be a container, ephemeral or helper name: `validate.go:137-139`
-   - strict decode, then image, runtime, network, memory, CPU and pids limits: `validate.go:143-165`, `:290`
-   - DNS empty, or exactly `ALLOWED_DNS`: `validate.go:168-175`
-   - ephemeral: no mounts. Persistent: one writable volume at `/home/user` whose name carries the same user hash. A helper mounts only its own home: `validate.go:177-199`
-   - env ≤ 32 entries matching a pattern; labels sanitized, duplicate keys refused: `validate.go:202-208`, `:313`
-   - then, for a terminal or helper, the proxy inspects the home volume and refuses the create unless it exists, is managed and uses the `local` driver, and for a terminal also has a quota no larger than `HOME_VOLUME_SIZE`, so Docker never auto-creates an unchecked home: `proxy.go:159`, `:412`
-5. Rebuild: `Privileged:false`, `MemorySwap=Memory`, restart `no`, `AutoRemove` for ephemerals, capped json-file logs, storage size: `validate.go:219-246`.
-6. Later calls (`start`, `stop`, `json`, `archive`, `DELETE`) are allowed only on owned names: `proxy.go:190-280`, `:281`, `:362`.
+1. Gateway builds the spec. For persistent policies it first checks the volume's owner label, then creates the volume: `internal/gateway/lifecycle.go:518-595` (create).
+2. Sockproxy: token check (`X-Proxy-Token`), path normalization, then the route switch: `internal/sockproxy/proxy.go:97-120` (handle), `:517` (normalizePath).
+3. `/volumes/create` → `ValidateVolume` (no driver options; size from `HOME_VOLUME_SIZE`): `proxy.go:164-168` (ValidateVolume), `validate.go:268` (ValidateVolume).
+4. `/containers/create` → `ValidateCreate`: `proxy.go:148-153` (ValidateCreate), `internal/sockproxy/validate.go:139` (ValidateCreate).
+   - name must be a container, ephemeral or helper name: `validate.go:141-143`
+   - strict decode, then image, runtime, network, memory, CPU and pids limits: `validate.go:148-165`, `:296` (strictDecode)
+   - DNS empty, or exactly `ALLOWED_DNS`: `validate.go:174-180`
+   - ephemeral: no mounts. Persistent: one writable volume at `/home/user` whose name carries the same user hash. A helper mounts only its own home: `validate.go:183-206`
+   - env ≤ 32 entries matching a pattern; labels sanitized, duplicate keys refused: `validate.go:208-216`, `:319` (sanitizeLabels)
+   - then, for a terminal or helper, the proxy inspects the home volume and refuses the create unless it exists, is managed and uses the `local` driver, and for a terminal also has a quota no larger than `HOME_VOLUME_SIZE`, so Docker never auto-creates an unchecked home: `proxy.go:159` (checkHome), `:412` (checkHome)
+5. Rebuild: `Privileged:false`, `MemorySwap=Memory`, restart `no`, `AutoRemove` for ephemerals, capped json-file logs, storage size: `validate.go:222-252`.
+6. Later calls (`start`, `stop`, `json`, `archive`, `DELETE`) are allowed only on owned names: `proxy.go:213-292` (containerOp), `:294` (ownedName), `:375` (resolveOwned).
 
 ## If you change this
 

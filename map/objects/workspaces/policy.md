@@ -26,9 +26,9 @@ Open WebUI only knows "a terminal connection with a URL". Putting runtime, limit
 - `label`, `description`: display name and one-line help shown by the console and `list_workspaces` (at most 60 and 300 bytes, printable, checked at start). Not hashed.
 - `image`: another image built on the terminal image. It must be in the sockproxy's `EXTRA_IMAGES`.
 - `egress`: `internet` (default) | `offline`. Offline terminals join `OFFLINE_NETWORK` (ot-offline, internal-only) with no resolver; without that network the gateway refuses to start. A container found on the wrong network is recreated (`manager.networkFor`, adoption check in `ensure`).
-- Name: `[a-z0-9]{1,24}` (`naming.go:31-44`)
+- Name: `[a-z0-9]{1,24}` (`internal/naming/naming.go:41`)
 
-Citations: `internal/gateway/lifecycle.go:24-70` (Policy, localeRe, keyboardRe), `internal/gateway/lifecycle.go:198-208` (configHash), `internal/gateway/gateway.go:216` (specPolicies), `cmd/gateway/main.go:32-35` (POLICIES_FILE), `deploy/policies.json`
+Citations: `internal/gateway/lifecycle.go:24-70` (Policy, localeRe, keyboardRe), `internal/gateway/lifecycle.go:198-220` (configHash), `internal/gateway/gateway.go:254` (specPolicies), `cmd/gateway/main.go:32-35` (POLICIES_FILE), `deploy/policies.json`
 
 ## Connected to
 

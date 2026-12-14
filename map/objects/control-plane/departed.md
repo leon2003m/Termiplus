@@ -22,7 +22,7 @@ Homes of people who left must not live forever, and they must not be deleted the
 - Requires `MCP_KC_ADMIN_URL` ([Directory](../identity/directory.md)) and the [IdentityStore](../identity/identity-store.md).
 - Actions go to the gateway's `/control/v1/user/archive` and `user/restore`, and are audited with actor `termiplus`. Admins drive them with `manage_departed`.
 
-Citations: `internal/mcp/departed.go:16-24` (doc), `:26` (DepartedEntry), `:37` (DepartedStore), `:104` (RunDeparted), `:134` (CheckDeparted), `:234` (archiveDeparted), `:310` (tool), `cmd/mcp/main.go:140-149`, `internal/gateway/userhomes.go:131` (archiveUser), `:177` (restoreUser)
+Citations: `internal/mcp/departed.go:16-24` (doc comment), `:26` (DepartedEntry), `:37` (DepartedStore), `:104` (RunDeparted), `:134` (CheckDeparted), `:234` (archiveDeparted), `:310` (tool), `cmd/mcp/main.go:140-149`, `internal/gateway/userhomes.go:215` (archiveUser), `:261` (restoreUser)
 
 ## Connected to
 

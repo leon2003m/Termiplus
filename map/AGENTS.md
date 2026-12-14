@@ -43,7 +43,7 @@ verification dates. Lines may move; cited symbols are the stable anchor.
 | **subject** | the **OIDC subject** from Keycloak, mapped once to an Open WebUI id | [IdentityStore](objects/identity/identity-store.md) |
 | **persist**, `termiplus-persist` | an MCP role (Keycloak group) needed to *request* a persistent session; which workspaces a user sees is Entitlements | [Principal](objects/identity/principal.md) |
 | **policy** (sandbox network) | `netpolicy.Policy`: DNS entries and egress allows, not a terminal Policy | [Network policy](objects/sandbox/network-policy.md) |
-| **key** | six different secrets (gateway, control, admin, proxy token, key secret, plugin key); never interchangeable | [Service keys](objects/identity/service-keys.md) |
+| **key** | nine different secrets (gateway, control, admin, proxy token, key secret, plugin key, Keycloak client secret, MQTT password, dev token); never interchangeable | [Service keys](objects/identity/service-keys.md) |
 
 ## Sandbox source identity (2026-11-05)
 

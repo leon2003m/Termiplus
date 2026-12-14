@@ -21,7 +21,7 @@ A home belongs to an Open WebUI user id, but the console and desktop links only 
 - It is scoped to one OIDC issuer. Supporting more issuers needs issuer+subject keys first.
 - A missing file starts empty.
 
-Citations: `internal/mcp/identities.go:1-38` (doc and fields), `cmd/mcp/main.go:126-132` (wiring)
+Citations: `internal/mcp/identities.go:1-38` (doc and fields), `cmd/mcp/main.go:126-132` (wiring in main)
 
 ## Connected to
 

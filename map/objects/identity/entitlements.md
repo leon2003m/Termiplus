@@ -22,7 +22,7 @@ The gateway has no roles, so the check lives in the MCP server and the gateway t
 - `setup-alpha.sh` writes a deny-all file. `deploy/entitlements.example.json` is the example.
 - Changed at runtime with the admin tool `set_entitlements` (unknown workspace names are refused, and a failed lookup refuses too: `server.go:78`).
 
-Citations: `internal/mcp/entitlements.go:1-26` (doc), `internal/mcp/entitlements.go:62` (Allowed), `internal/mcp/server.go:50-147` (load, validate, filter, set)
+Citations: `internal/mcp/entitlements.go:1-26` (doc comment), `internal/mcp/entitlements.go:62` (Allowed), `internal/mcp/server.go:92-183` (WithEntitlementsFile, validateEntitlements, filterSessions, setEntitlements)
 
 ## Connected to
 

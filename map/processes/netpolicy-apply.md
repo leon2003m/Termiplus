@@ -21,17 +21,17 @@ The gateway runs unprivileged and never touches iptables. It only renders files.
 ## Steps
 
 1. The human console invokes the internal `set_network_policy` handler after admin-role and CSRF checks. Model-facing MCP discovery and calls reject this tool, including for administrators: `internal/mcp/server.go`, `internal/mcp/ui.go`. The backend forwards the authorized console action to the gateway: `internal/mcp/gateway_backend.go`.
-2. `serveAdmin` returns 404 when no admin key or policy store is configured. It routes `/admin/netpolicy`: `internal/gateway/admin.go:19-24`, `:32`, `:49`. The key is checked at `checkAdminKey`, `admin.go:97`.
-3. `putNetPolicy` takes a size-limited body, decodes it strictly and rejects trailing data: `admin.go:65`.
-4. `Store.Put` → `write` → `Validate`, which checks the `DenyList` plus any extra deny: `internal/netpolicy/store.go:86`, `:94`, `netpolicy.go:72`, `:147`.
-5. Render, then write the three files atomically: `render.go:18` (`DnsmasqHosts`), `:41` (`EgressRules`), `store.go:147` (`writeFilesAtomic`).
+2. `serveAdmin` returns 404 when no admin key or policy store is configured. It routes `/admin/netpolicy`: `internal/gateway/admin.go:19-24`, `:31` (serveAdmin), `:49`. The key is checked at `checkAdminKey`, `admin.go:96` (checkAdminKey).
+3. `putNetPolicy` takes a size-limited body, decodes it strictly and rejects trailing data: `admin.go:64` (putNetPolicy).
+4. `Store.Put` → `write` → `Validate`, which checks the `DenyList` plus any extra deny: `internal/netpolicy/store.go:86` (Put), `:94` (write), `internal/netpolicy/netpolicy.go:73` (Validate), `:148` (DenyList).
+5. Render, then write the three files atomically: `internal/netpolicy/render.go:18` (`DnsmasqHosts`), `:41` (`EgressRules`), `internal/netpolicy/store.go:147` (`writeFilesAtomic`).
 6. The forwarder reloads the hosts dir via inotify; no signal is needed: `deploy/dns-forwarder/entrypoint.sh:7-9`, `:20`.
-7. `termiplus-firewall.path` (`PathChanged=…/egress.rules`) starts `termiplus-firewall.service` → `deploy/firewall.sh`. `apply_egress_allow` rechecks each line after the deny list: `deploy/firewall.sh:16-20`, `:56`, `:68-97`, `:540`.
-8. Separately, the watch timer (every 20 s) reruns `firewall.sh --if-needed`. It acts only when the chains or pinned MACs are missing: `deploy/termiplus-firewall-watch.timer`, `firewall.sh:363-410`.
+7. `termiplus-firewall.path` (`PathChanged=…/egress.rules`) starts `termiplus-firewall.service` → `deploy/firewall.sh`. `apply_egress_allow` rechecks each line after the deny list: `deploy/firewall.sh:16-20`, `:59` (EGRESS_RULES), `:67-96` (policy_destination_ok, egress_file_usable), `:98` (apply_egress_allow).
+8. Separately, the watch timer (every 20 s) reruns `firewall.sh --if-needed`. It acts only when the chains or pinned MACs are missing: `deploy/termiplus-firewall-watch.timer`, `firewall.sh:521-540` (policy_fingerprint).
 
 ## If you change this
 
-- **Hits:** the netpolicy file paths (`NETPOLICY_*` in `cmd/gateway/main.go:51-53` and `deploy/docker-compose.netpolicy.yml:55-57`), the file format shared by `render.go` and `firewall.sh`, `internal/netpolicy/*_test.go`. `firewall.sh` and the deny list are security boundaries ([AGENTS.md](../../AGENTS.md)).
+- **Hits:** the netpolicy file paths (`NETPOLICY_*` in `cmd/gateway/main.go:51-53` and `deploy/docker-compose.netpolicy.yml:55-57`), the file format shared by `internal/netpolicy/render.go` and `firewall.sh`, `internal/netpolicy/*_test.go`. `firewall.sh` and the deny list are security boundaries ([AGENTS.md](../../AGENTS.md)).
 - **Does not hit:** the terminal API path, sockproxy, the container create.
 
 ## Surfaces

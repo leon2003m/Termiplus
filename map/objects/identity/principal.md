@@ -22,7 +22,7 @@ termiplus never verifies tokens itself. oauth2-proxy does that and forwards the 
 - `Subject`: the OIDC subject when `UserID` came from the plugin. It is recorded in the [IdentityStore](identity-store.md).
 - Headers: `X-Forwarded-User` / `X-Forwarded-Groups` from the proxy, and `X-Termiplus-Owui-Key` / `X-Termiplus-Owui-User` from the plugin. The MCP listener (`MCP_TRUSTED_PEER`, default `mcp-oidc`) and the console listener (`UI_TRUSTED_PEER`) each answer only connections from their own proxy's address ([PeerFilter](../../../internal/mcp/peer.go)), so another container on the same network cannot forge them; every other peer gets 401.
 
-Citations: `internal/mcp/mcp.go:22` (Principal), `internal/mcp/mcp.go:104-105` (RolePersist, RoleAdmin), `internal/mcp/auth.go:13-23` (headers), `internal/mcp/auth.go:43` (ProxyHeaderAuthenticator), `internal/mcp/roles.go:20` (RoleMap), `internal/mcp/server.go:52-65` (WithRoles, identity), `cmd/mcp/main.go:47-55` (MCP_PERSIST_ROLES, MCP_ADMIN_ROLES), `internal/mcp/server.go:431-439` (persist check), `internal/mcp/server.go:575-578` (adminOnly)
+Citations: `internal/mcp/mcp.go:22` (Principal), `internal/mcp/mcp.go:108-109` (RolePersist, RoleAdmin), `internal/mcp/auth.go:13-23` (headers), `internal/mcp/auth.go:49` (Authenticate), `internal/mcp/roles.go:20` (RoleMap), `internal/mcp/server.go:69-83` (WithRoles, identity), `cmd/mcp/main.go:47-55` (MCP_PERSIST_ROLES, MCP_ADMIN_ROLES), `internal/mcp/server.go:609` (persist check, RolePersist), `internal/mcp/server.go:747` (adminOnly)
 
 ## Connected to
 
@@ -33,7 +33,7 @@ Citations: `internal/mcp/mcp.go:22` (Principal), `internal/mcp/mcp.go:104-105` (
 
 ## If you change this
 
-- **Hits:** every name in `internal/naming/naming.go` (the user hash), [Entitlements](entitlements.md), the plugin headers in `integrations/openwebui/termiplus_workspaces.py:350-355`, the Keycloak group names in `deploy/keycloak/realm-termiplus.json.tmpl`
+- **Hits:** every name in `internal/naming/naming.go` (the user hash), [Entitlements](entitlements.md), the plugin headers in `integrations/openwebui/termiplus_workspaces.py`, the Keycloak group names in `deploy/keycloak/realm-termiplus.json.tmpl`
 - **Does not hit:** sockproxy, firewall, netpolicy
 
 ## Surfaces

@@ -22,7 +22,7 @@ The container is disposable (it is recreated on any config change); the volume i
 - Ephemeral policies have no volume.
 - Operations: reset, snapshot, restore, export, import, remove. All go through the [archive helper](archive-helper.md).
 
-Citations: `internal/naming/naming.go:55`, `internal/gateway/lifecycle.go:496-505` (ownership check), `internal/gateway/homes.go:31` (homeOf), `:121` (exportHome), `:210` (importHome), `:237` (removeHome), `internal/gateway/userhomes.go:61` (reset), `:90` (snapshot), `internal/sockproxy/validate.go:262` (ValidateVolume)
+Citations: `internal/naming/naming.go:55`, `internal/gateway/lifecycle.go:524-535` (ownership check), `internal/gateway/homes.go:35` (homeOf), `:137` (exportHome), `:360` (importHome), `:387` (removeHome), `internal/gateway/userhomes.go:67` (reset), `:174` (snapshot), `internal/sockproxy/validate.go:268` (ValidateVolume)
 
 ## Connected to
 
