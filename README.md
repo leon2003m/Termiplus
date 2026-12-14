@@ -160,7 +160,7 @@ The local builds below are an alternative for development.
 Requirements:
 
 - A Linux VM
-- Docker 25+ and Sysbox for the bundled desktop policies
+- Docker Engine 26.0 or newer, and Sysbox for the bundled desktop policies. `deploy/setup-alpha.sh` refuses an older engine. `deploy/firewall.sh` refuses it while the `ot-offline` network exists. Older engines send DNS queries from internal networks to the host resolvers (CVE-2024-29018), so an offline workspace could leak data
 - Open WebUI 0.13.5+ and Open Terminal 0.18.9
 - Go 1.24+ for the Go checks
 

@@ -467,6 +467,25 @@ link_event_port() {
   echo "$1" | awk '{i=($1 == "Deleted" ? 3 : 2); sub(/:$/, "", $i); sub(/@.*/, "", $i); print $i}'
 }
 
+# Docker Engine older than 26.0 forwards DNS queries from an internal network
+# (ot-offline) to the host's upstream resolvers, so an offline terminal could
+# leak data in DNS names. Docker 26.0 stopped that. Refuse to run on an older
+# engine while the offline network exists. An unreadable or unparsable version
+# counts as too old. No override. The boot guard runs before Docker and
+# needs no Docker, so it skips this check.
+DOCKER_MIN_MAJOR=26
+require_docker_for_offline() {
+  [ "${1:-}" != --boot-guard ] || return 0
+  docker network inspect "$OFFLINE_BRIDGE" >/dev/null 2>&1 || return 0
+  rd_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || rd_version=""
+  rd_major=$(printf '%s\n' "$rd_version" | sed -n 's/^\([0-9][0-9]*\)\.[0-9][0-9]*.*/\1/p')
+  if [ -z "$rd_major" ] || [ "$rd_major" -lt "$DOCKER_MIN_MAJOR" ]; then
+    echo "firewall: Docker Engine $DOCKER_MIN_MAJOR.0 or newer is required while the $OFFLINE_BRIDGE network exists (found: ${rd_version:-unknown}); older engines forward DNS from internal networks - refusing" >&2
+    exit 1
+  fi
+}
+require_docker_for_offline "$@"
+
 # --lock-ports: one sync, then exit. 0 = all ports locked and resolved,
 # 1 = locking unsupported, 2 = some port unresolved (locked, no traffic).
 if [ "${1:-}" = --lock-ports ]; then

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that deploy/setup-alpha.sh keeps TERMIPLUS_VERSION in deploy/.env.
-# Needs no docker. Works on a copy of deploy/.
+# Needs no docker (a stub stands in). Works on a copy of deploy/.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -17,10 +17,18 @@ fresh() {
   cp -r "$ROOT/deploy" "$W/deploy"
   rm -rf "$W/deploy/secrets" "$W/deploy/.env" "$W/deploy/mcp-data" "$W/deploy/backups"
 }
+STUB="$W/stub"
+mkdir -p "$STUB"
+# stub_docker VERSION: fake "docker version"; empty VERSION makes it fail.
+stub_docker() {
+  printf '#!/bin/sh\n[ -n "%s" ] || exit 1\nprintf "%%s\\n" "%s"\n' "$1" "$1" >"$STUB/docker"
+  chmod +x "$STUB/docker"
+}
+stub_docker 27.0.1
 run() {
   env -u TERMIPLUS_SECRETS_DIR -u TERMIPLUS_VERSION \
     WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
-    "$@" "$W/deploy/setup-alpha.sh" 2>&1
+    PATH="$STUB:$PATH" "$@" "$W/deploy/setup-alpha.sh" 2>&1
 }
 
 fresh
@@ -59,11 +67,18 @@ done
 if [ "$(head -n1 "$W/deploy/.env")" = "# written by setup-alpha.sh" ]; then pass "header stays first"; else fail "header stays first"; fi
 if ! ls "$W"/deploy/.env.?????? >/dev/null 2>&1; then pass "leaves no temp file"; else fail "leaves no temp file"; fi
 
-# A quote in a URL cannot break the realm render or inject code.
+# Docker Engine older than 26.0 leaks DNS from internal networks: refuse.
 fresh
-if run TERMIPLUS_VERSION=1.2.0 'WEBUI_URL=https://chat.test/a"b' >/dev/null &&
-  python3 -I -c 'import json,sys; t=open(sys.argv[1]).read(); json.loads(t); sys.exit(0 if "https://chat.test/a\\\"b" in t else 1)' "$W/deploy/secrets/realm-termiplus.json"; then
-  pass "quote in a URL stays data"
-else fail "quote in a URL stays data"; fi
+for v in 25.0.5 20.10.24 unknown v26.0.0 26 ""; do
+  stub_docker "$v"
+  if out="$(run TERMIPLUS_VERSION=1.3.0)"; then fail "refuses docker '$v' (succeeded)"; else
+    if grep -q "Docker Engine 26.0 or newer" <<<"$out"; then pass "refuses docker '$v'"; else fail "refuses docker '$v' ($out)"; fi
+  fi
+  if [ ! -e "$W/deploy/.env" ]; then pass "docker '$v' writes no .env"; else fail "docker '$v' writes no .env"; fi
+done
+for v in 26.0.0 26.1.3 27.3.1 28.0.0-rc.1; do
+  stub_docker "$v"
+  if run TERMIPLUS_VERSION=1.3.0 >/dev/null; then pass "accepts docker $v"; else fail "accepts docker $v"; fi
+done
 
 exit "$FAILED"

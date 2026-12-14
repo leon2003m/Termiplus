@@ -74,6 +74,17 @@ for u in "$WEBUI_URL" "$KEYCLOAK_PUBLIC_URL" "$DESKTOP_PUBLIC_URL"; do
   case "$u" in */) echo "setup-alpha: $u must not end with /" >&2; exit 1 ;; esac
 done
 
+# Offline terminals run on an internal Docker network. Before Docker Engine
+# 26.0 its embedded DNS still forwarded outside names to the host resolvers,
+# which leaks data. Refuse older engines (also an unreadable or unparsable
+# version). No override.
+docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+docker_major="$(printf '%s\n' "$docker_version" | sed -n 's/^\([0-9][0-9]*\)\.[0-9][0-9]*.*/\1/p')"
+if [ -z "$docker_major" ] || [ "$docker_major" -lt 26 ]; then
+  echo "$(basename "$0"): Docker Engine 26.0 or newer is required (found: ${docker_version:-none}); older engines forward DNS from internal networks" >&2
+  exit 1
+fi
+
 umask 077
 mkdir -p "$SECRETS"
 # The files below are readable for the containers' non-root users (bind

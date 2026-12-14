@@ -52,6 +52,8 @@ Follow these rules for confidential data:
 3. Run `deploy/firewall.sh` again.
 4. Build the packages that the workspace needs into an image (policy field `image`). Package installation does not work offline.
 
+Offline workspaces need Docker Engine 26.0 or newer. Older engines forward DNS queries from an internal network to the resolvers of the host (CVE-2024-29018). A workspace could then send data out in DNS names. `deploy/setup-alpha.sh` refuses an older engine. `deploy/firewall.sh` refuses it while the `ot-offline` network exists. Both scripts also refuse a version that they cannot read. There is no override. Check the version with `docker version --format '{{.Server.Version}}'`.
+
 Without the overlay, the gateway refuses to start a policy with `"egress": "offline"`. It never falls back to the internet. See [README, Offline workspaces](../README.md#offline-workspaces).
 
 For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list (loopback, link-local, the CGNAT range, the sandbox subnet and the offline subnet). Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
@@ -186,6 +188,7 @@ The gateway has no check that compares a folder machine default with the connect
 | Item | Where | How to verify |
 |---|---|---|
 | Release images pinned by digest and signature verified | compose files, `deploy/.env` | Run the `cosign verify` commands in SECURITY.md. Compare the digests with the release assets |
+| Docker Engine is 26.0 or newer | `docker version --format '{{.Server.Version}}'` | The version is 26.0.0 or higher. `deploy/firewall.sh` also refuses to run on an older engine while `ot-offline` exists |
 | Runtime is gVisor or Sysbox, never `runc` | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. `docker inspect` a workspace and check its runtime |
 | Host firewall, boot guard, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service` | `systemctl status` of the units. `ebtables -t nat -L PREROUTING` shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains. After the full apply, `iptables -S TERMIPLUS-BOOT` fails (the boot guard is gone) |
 | Confidential policy uses `"egress": "offline"` | `deploy/policies.json`, `docker-compose.offline.yml` | From inside the workspace, try to reach a public address and a DNS name. Both must fail |

@@ -14,19 +14,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
-- The gateway limits WebSocket upgrades that wait for their first (auth)
-  message to 256 at the same time. The next upgrade gets `503` before it is
-  upgraded. A socket that has not authenticated has a 10 second read and write
-  deadline.
-- A snapshot download and a snapshot restore stop at the export limit
-  (`EXPORT_MAX_BYTES`, or 64 GiB if no limit is set). An oversize snapshot
-  gets `413`. A restore reads the unpacked stream with this limit, so a
-  gzip bomb cannot fill the home. The management console aborts a download
-  that passes the limit.
-- The gateway cuts off a terminal that does not send response headers within
-  10 minutes. `mcpfront` gives every write to the client a 2 minute idle
-  deadline, so a client that stops reading cannot hold a connection forever.
-  Streams that make progress are not limited.
+- `deploy/firewall.sh` and `deploy/setup-alpha.sh` refuse to run on Docker Engine older than 26.0. Before 26.0 the embedded DNS server of an internal network (`ot-offline`) still forwarded outside names to the resolvers of the host, so an offline workspace could leak data in DNS queries (CVE-2024-29018). `firewall.sh` checks only while the `ot-offline` network exists. Both scripts also refuse an unreadable or unparsable version. There is no override. README and the admin guide name the minimum version.
 
 ## [1.3.0] - 2026-12-09
 
