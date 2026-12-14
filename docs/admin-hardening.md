@@ -54,7 +54,7 @@ Follow these rules for confidential data:
 
 Without the overlay, the gateway refuses to start a policy with `"egress": "offline"`. It never falls back to the internet. See [README, Offline workspaces](../README.md#offline-workspaces).
 
-For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list (loopback, link-local, the CGNAT range, the special-use ranges, the sandbox subnet and the offline subnet). Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
+For `internet` policies, you can open single internal destinations with the optional admin network policy. Public egress stays allowed. Private and internal destinations stay denied until you add an entry. No entry can open the fixed deny-list (loopback, link-local, the CGNAT range, the sandbox subnet and the offline subnet). Add only the destinations that the workspace needs. See [README, Custom DNS and internal egress](../README.md#custom-dns-and-internal-egress-admin-network-policy).
 
 Limits of egress control:
 
@@ -128,7 +128,7 @@ Two limits apply to the isolation itself:
 
 1. Put the workspace on `"egress": "offline"` with its own `home` value, or make it ephemeral.
 2. Keep the entitlement default at `deny`. Grant only named users or groups.
-3. Install the host firewall, the port watcher and the firewall timer. Keep them enabled.
+3. Install the host firewall, the boot guard, the port watcher and the firewall timer. Keep them enabled.
 4. Use `gVisor` or Sysbox. Never use `runc`.
 5. Pin images by digest and verify the release signatures. See [SECURITY.md, Verifying a release](../SECURITY.md#verifying-a-release).
 6. Set `HOME_VOLUME_SIZE`. Protect `BACKUP_DIR`.
@@ -186,8 +186,8 @@ The gateway has no check that compares a folder machine default with the connect
 | Item | Where | How to verify |
 |---|---|---|
 | Release images pinned by digest and signature verified | compose files, `deploy/.env` | Run the `cosign verify` commands in SECURITY.md. Compare the digests with the release assets |
-| Runtime is gVisor or Sysbox, never `runc` | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. The socket proxy stops at start if `ALLOWED_RUNTIMES` has a name other than `runsc`, `sysbox-runc` or `io.containerd.runsc.*`. `docker inspect` a workspace and check its runtime |
-| Host firewall, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service` | `systemctl status` of the units. `ebtables -t nat -L PREROUTING` shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains |
+| Runtime is gVisor or Sysbox, never `runc` | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. `docker inspect` a workspace and check its runtime |
+| Host firewall, boot guard, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service` | `systemctl status` of the units. `ebtables -t nat -L PREROUTING` shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains. After the full apply, `iptables -S TERMIPLUS-BOOT` fails (the boot guard is gone) |
 | Confidential policy uses `"egress": "offline"` | `deploy/policies.json`, `docker-compose.offline.yml` | From inside the workspace, try to reach a public address and a DNS name. Both must fail |
 | Internal egress entries are minimal | admin network policy, `deploy/netpolicy/egress.rules` | `GET /admin/netpolicy` with the admin key. Check each entry |
 | Home quotas set | `HOME_VOLUME_SIZE`, `CONTAINER_ROOTFS_SIZE` on the socket proxy | Fill a test home. The workspace shows "No space left on device" and the host stays healthy |

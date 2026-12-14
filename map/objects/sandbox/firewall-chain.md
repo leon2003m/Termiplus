@@ -3,13 +3,13 @@ type: object
 cluster: sandbox
 universe: live
 status: verified
-verified: 2026-11-05 @ working tree
+verified: 2026-12-14 @ working tree (boot guard)
 entity: deploy/firewall.sh
 ---
 
 # Firewall chain
 
-Host iptables and ebtables rules that decide what a terminal on `ot-sandbox` (172.30.0.0/24) can reach: chain `TERMIPLUS` in `DOCKER-USER`, chain `TERMIPLUS-IN` in `INPUT`, and the ebtables anti-spoof chains `TERMIPLUS-AS` (filter `FORWARD`, MAC pin) and `TERMIPLUS-PORT` (nat `PREROUTING`, bridge-port pin). It also locks every terminal's bridge port to the MAC Docker gave that container. Bridge-scoped `TERMIPLUS-IP-S{A,B}` / `TERMIPLUS-IP-O{A,B}` nat PREROUTING source guards bind all containers to their Docker port/MAC/IPv4 tuples; ARP checks sender IP and MAC. Unknown ports and other EtherTypes drop before bridge learning. Empty guards are installed for both bridge names even when a bridge does not yet exist.
+Host iptables and ebtables rules that decide what a terminal on `ot-sandbox` (172.30.0.0/24) can reach: chain `TERMIPLUS` in `DOCKER-USER`, chain `TERMIPLUS-IN` in `INPUT`, and the ebtables anti-spoof chains `TERMIPLUS-AS` (filter `FORWARD`, MAC pin) and `TERMIPLUS-PORT` (nat `PREROUTING`, bridge-port pin). It also locks every terminal's bridge port to the MAC Docker gave that container. Bridge-scoped `TERMIPLUS-IP-S{A,B}` / `TERMIPLUS-IP-O{A,B}` nat PREROUTING source guards bind all containers to their Docker port/MAC/IPv4 tuples; ARP checks sender IP and MAC. Unknown ports and other EtherTypes drop before bridge learning. Empty guards are installed for both bridge names even when a bridge does not yet exist. Before Docker starts at boot, chain `TERMIPLUS-BOOT` (first in `FORWARD`, `DOCKER-USER` and `INPUT`, IPv4 and IPv6) drops all traffic from both subnets and bridges until a full apply has committed.
 
 ## Why this shape
 
@@ -22,6 +22,7 @@ A terminal has root inside its sandbox. So isolation cannot depend on anything i
 - A fixed deny-list is dropped before any admin allow can match. Private ranges are dropped unless an admin rule returned first. Public egress falls through.
 - There is deliberately **no global ESTABLISHED,RELATED accept**. That would bypass policy for long-lived connections on every Docker network. Reply rules are scoped to the gateway and forwarder DNS.
 - INPUT from the bridge is dropped, so terminals cannot reach host services. The forwarder may ask a validated host-local DNS upstream; all its other routed/host traffic drops before admin exceptions or established-connection allowances.
+- Boot guard: after a reboot Docker restarts the gateway, which can start terminals before the full apply runs (it is `After=docker.service`). `--boot-guard` (`termiplus-firewall-boot.service`, `Before=docker.service`, no Docker needed) installs a DROP-only `TERMIPLUS-BOOT` chain for both subnets (IPv4) and both bridge names (IPv4 and IPv6). It creates `DOCKER-USER` if missing; Docker keeps that chain and jumps to it first, so the guard is not bypassed by Docker's own `FORWARD` accepts. A full apply removes it only after `apply_ip_policy` has committed (`remove_boot_guard`); a failed apply leaves it (fail closed). `rules_current` reports stale while it exists, so the timer finishes a missed removal.
 - Offline bridge (`ot-offline`, 172.30.1.0/24, guarded even before it exists): rules keyed on the interface come first in `TERMIPLUS` and `TERMIPLUS-IN` and drop everything except gateway (.2, MAC-pinned) → terminal and its replies; IPv6 is dropped too. The bridge is also a Docker internal network with `enable_icc:false`.
 
 ## Shape
@@ -43,9 +44,9 @@ A terminal has root inside its sandbox. So isolation cannot depend on anything i
 - `policy_destination_ok` accepts canonical IPv4 CIDRs only, rejects host bits and overlaps with fixed never-allowed ranges, and validates plain upstream IPv4 addresses.
 - Port lock: `sync_all` (both bridges, under `flock`) runs at the end of every full apply and inside `--if-needed`; `--lock-ports` runs one pass (exit 0 all done, 1 cannot lock, 2 some MAC unknown yet); `--watch-ports` follows `ip monitor link` and locks each new port as it joins a bridge, then a worker fills its FDB entry.
 - Bridge netfilter must be on (`deploy/sysctl.d/90-termiplus-bridge.conf`, `ensure_bridge_netfilter`).
-- systemd: `termiplus-firewall.service` (on Docker start), `.path` (starts repeatable `termiplus-firewall-reload.service` on `egress.rules` change), `termiplus-firewall-watch.timer` (every 20 s, `--if-needed`), `termiplus-portlock.service` (long-running, `--watch-ports`; worker also refreshes service pins).
+- systemd: `termiplus-firewall-boot.service` (before Docker, `--boot-guard`; `PartOf=docker.service`), `termiplus-firewall.service` (on Docker start), `.path` (starts repeatable `termiplus-firewall-reload.service` on `egress.rules` change), `termiplus-firewall-watch.timer` (every 20 s, `--if-needed`), `termiplus-portlock.service` (long-running, `--watch-ports`; worker also refreshes service pins).
 
-Citations: `deploy/firewall.sh`: `port_macs` (Docker IP/MAC and host NETNSID port resolution), `eb_jump_exists` (canonical listing; ebtables `-C` is not a check), `source_guard`, `source_pins_current`, `sync_source_pins` (two-generation guarded replacement), `sync_ports`, `sync_all`, `port_worker`, `--watch-ports`, `rules_current`, `policy_fingerprint`, `policy_rules`, `policy_destination_ok`, `render_ipv4`, `render_ipv6`, `apply_ip_policy`, `ensure_gateway_antispoof`; `deploy/termiplus-portlock.service`; `deploy/termiplus-firewall.path`; `deploy/termiplus-firewall-reload.service`; `test/firewall/test_source_pins.py`; `test/firewall/test_units.py`; `test/firewall/test_policy.py`; `test/integration/source-pins.py`; `test/integration/firewall-policy.py`. Symbols are stable anchors when line numbers move.
+Citations: `deploy/firewall.sh`: `port_macs` (Docker IP/MAC and host NETNSID port resolution), `eb_jump_exists` (canonical listing; ebtables `-C` is not a check), `source_guard`, `source_pins_current`, `sync_source_pins` (two-generation guarded replacement), `sync_ports`, `sync_all`, `port_worker`, `--watch-ports`, `rules_current`, `policy_fingerprint`, `policy_rules`, `policy_destination_ok`, `render_ipv4`, `render_ipv6`, `apply_ip_policy`, `ensure_gateway_antispoof`, `render_boot_guard`, `install_boot_guard`, `boot_guard_present`, `remove_boot_guard`, `--boot-guard`; `deploy/termiplus-firewall-boot.service`; `deploy/termiplus-portlock.service`; `deploy/termiplus-firewall.path`; `deploy/termiplus-firewall-reload.service`; `test/firewall/test_source_pins.py`; `test/firewall/test_units.py`; `test/firewall/test_policy.py`; `test/firewall/test_boot_guard.py`; `test/integration/source-pins.py`; `test/integration/firewall-policy.py`. Symbols are stable anchors when line numbers move.
 
 ## Connected to
 

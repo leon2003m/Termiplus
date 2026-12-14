@@ -36,6 +36,7 @@ Follow the security guidance in the repository README.
 | release assets | The files that the release page offers for download |
 | ARP | The protocol that finds the MAC address of an IPv4 address |
 | timer | The systemd timer `termiplus-firewall-watch.timer`. It checks the host firewall every 20 seconds |
+| boot guard | The systemd unit `termiplus-firewall-boot.service`. It runs before Docker and drops all traffic from the sandbox and offline subnets until the full host firewall is applied |
 
 ## Overlays
 
@@ -225,8 +226,10 @@ An absent or unverified forwarder receives no DNS allowances. It also receives n
 sudo deploy/firewall.sh
 sudo cp deploy/termiplus-portlock.service deploy/termiplus-firewall-reload.service \
   deploy/termiplus-firewall.path deploy/termiplus-firewall-watch.service \
-  deploy/termiplus-firewall-watch.timer /etc/systemd/system/
+  deploy/termiplus-firewall-watch.timer deploy/termiplus-firewall-boot.service \
+  /etc/systemd/system/
 sudo systemctl daemon-reload
+sudo systemctl enable termiplus-firewall-boot.service
 sudo systemctl restart termiplus-portlock.service
 sudo systemctl enable --now termiplus-firewall-watch.timer
 sudo systemctl enable --now termiplus-firewall.path
@@ -236,6 +239,8 @@ sudo deploy/firewall.sh --if-needed
 ```
 
 Both final commands must succeed after the containers have settled.
+
+The boot guard closes a gap after a reboot. Docker starts the gateway again, and the gateway can start terminals before the full rules are back. The boot guard runs before Docker. It needs no Docker. It drops all forwarded and host-bound traffic from 172.30.0.0/24 and 172.30.1.0/24 (chain `TERMIPLUS-BOOT`). A full apply of `firewall.sh` removes the guard after its own rules are in place. If the full apply fails, the guard stays and the terminals have no traffic. Do not delete `TERMIPLUS-BOOT` by hand. Run `sudo deploy/firewall.sh` and correct the error that it shows.
 
 To check the result, inspect `ebtables -t nat -L PREROUTING`. Look for these chains when they are present:
 

@@ -125,7 +125,7 @@ Dockerfile                  gateway and sockproxy images (--target)
 deploy/                     docker-compose.yml, policies.json, daemon.json, firewall.sh,
                             termiplus-firewall-watch.{service,timer}, termiplus-firewall.path,
                             termiplus-firewall-reload.service,
-                            termiplus-portlock.service,
+                            termiplus-firewall-boot.service, termiplus-portlock.service,
                             docker-compose.netpolicy.yml (opt-in), dns-forwarder/,
                             docker-compose.mcp-netpolicy.yml (opt-in: human console network policy),
                             docker-compose.mcp-users.yml (opt-in: identity directory backend),
@@ -221,6 +221,12 @@ sudo systemctl enable --now termiplus-firewall-watch.timer
 sudo cp termiplus-portlock.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now termiplus-portlock.service
+#    Boot guard: after a reboot, Docker starts the containers again before the
+#    rules above are back. This unit runs before Docker and drops all traffic
+#    from the sandbox and offline subnets. The next full apply removes it:
+sudo cp termiplus-firewall-boot.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable termiplus-firewall-boot.service
 ```
 
 7. In Open WebUI, go to Admin Settings → Integrations → Open Terminal. Add a connection:

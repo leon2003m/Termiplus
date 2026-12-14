@@ -14,13 +14,17 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
-- The control API no longer returns raw internal errors. A failed
-  `user/archive` or `user/restore` answers "internal error, see the gateway
-  log"; the per-home note of an archive says the same. The full error goes to
-  the gateway log. Messages for bad input, missing backups and limits are
-  unchanged.
-- `POST /control/v1/sessions` rejects a body with data after the first JSON
-  value (400). Trailing white space is still accepted.
+- Boot guard for the host firewall. After a reboot, Docker started the
+  gateway again, and the gateway could start terminals before
+  `termiplus-firewall.service` had applied the rules. In that time terminals
+  could reach the LAN, the host and the internet without a filter. The new
+  unit `deploy/termiplus-firewall-boot.service` runs before Docker. It runs
+  `firewall.sh --boot-guard`, which needs no Docker and drops all forwarded
+  and host-bound traffic from the sandbox and offline subnets (chain
+  `TERMIPLUS-BOOT`). A full apply removes the guard only after its own rules
+  are in place. If the full apply fails, the guard stays. Install and enable
+  the unit on existing hosts (see
+  [docs/deploy-alpha.md](docs/deploy-alpha.md#install-the-update)).
 
 ## [1.3.0] - 2026-12-09
 

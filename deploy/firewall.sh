@@ -44,6 +44,15 @@
 # New terminals are locked by --watch-ports (termiplus-portlock.service)
 # within a second; a port whose MAC is not known yet stays locked without an
 # entry, i.e. without traffic. Needs Linux and iproute2 >= 6.2.
+#
+# Boot guard (--boot-guard, termiplus-firewall-boot.service, before Docker):
+# after a reboot Docker restarts the gateway, which can start terminals before
+# the full apply below has run. The boot guard closes that window. It needs no
+# Docker and no bridge: chain TERMIPLUS-BOOT drops all forwarded and host-bound
+# traffic from both sandbox subnets and both bridge names (IPv6: bridge names).
+# It is hooked first into FORWARD, DOCKER-USER and INPUT. A full apply removes
+# it only after its own rules are committed; if the full apply fails, the guard
+# stays and terminals have no traffic (fail closed).
 set -eu
 
 SANDBOX=172.30.0.0/24
@@ -144,7 +153,9 @@ ensure_bridge_netfilter() {
     fi
   done
 }
-ensure_bridge_netfilter
+# The boot guard runs before Docker. It must install its drops for routed
+# traffic even if bridge netfilter fails, so it checks that itself.
+[ "${1:-}" = --boot-guard ] || ensure_bridge_netfilter
 
 # ensure_gateway_antispoof pins the gateway IP (172.30.0.2) to the gateway
 # container's real MAC at L2. With enable_icc:false the gateway->terminal rule
@@ -639,6 +650,8 @@ rules_current() {
   done
   eb_jump_exists filter FORWARD TERMIPLUS-AS || return 1
   eb_jump_exists nat PREROUTING TERMIPLUS-PORT || return 1
+  # A boot guard left behind blocks all terminal traffic; a full apply removes it.
+  ! boot_guard_present || return 1
 }
 # An address is not a service identity. Only an administrator-created Compose
 # service with the matching IP/MAC may receive special allowances. Workspaces
@@ -687,6 +700,86 @@ prepare_policy_snapshot() {
   snapshot_discovery || return 1
   snapshot_services || return 1
 }
+
+# Boot guard helpers (see the top of this file). One chain per family, owned
+# by this script, replaced atomically by iptables-restore; hooks are removed and
+# inserted again in the same transaction, so a second run adds nothing.
+BOOT_CHAIN=TERMIPLUS-BOOT
+BOOT_HOOKS="FORWARD DOCKER-USER INPUT"
+
+render_boot_guard() {
+  printf '%s\n' '*filter' ":$BOOT_CHAIN - [0:0]"
+  if [ "$1" = iptables ]; then
+    for bg_net in "$SANDBOX" "$OFFLINE_SUBNET"; do
+      filter_rule -A "$BOOT_CHAIN" -s "$bg_net" -j DROP
+    done
+  fi
+  for bg_br in "$BRIDGE" "$OFFLINE_BRIDGE"; do
+    filter_rule -A "$BOOT_CHAIN" -i "$bg_br" -j DROP
+  done
+  for bg_hook in $BOOT_HOOKS; do
+    bg_listing=$("$1" -w 10 -S "$bg_hook") || return 1
+    bg_count=$(printf '%s\n' "$bg_listing" | awk -v rule="-A $bg_hook -j $BOOT_CHAIN" '$0 == rule {n++} END {print n+0}')
+    while [ "$bg_count" -gt 0 ]; do
+      filter_rule -D "$bg_hook" -j "$BOOT_CHAIN"
+      bg_count=$((bg_count - 1))
+    done
+    filter_rule -I "$bg_hook" 1 -j "$BOOT_CHAIN"
+  done
+  printf '%s\n' COMMIT
+}
+
+# install_boot_guard needs only iptables. DOCKER-USER is created when Docker
+# has not started yet; Docker keeps an existing DOCKER-USER chain and jumps to
+# it before its own FORWARD rules, so the guard stays first after Docker starts.
+install_boot_guard() {
+  for bg_cmd in iptables ip6tables; do
+    if [ "$bg_cmd" = ip6tables ]; then
+      if ! command -v ip6tables-restore >/dev/null 2>&1 || ! ip6tables -w 10 -S FORWARD >/dev/null 2>&1; then
+        echo "firewall: ip6tables unavailable - boot guard covers IPv4 only" >&2
+        continue
+      fi
+    fi
+    "$bg_cmd" -w 10 -S DOCKER-USER >/dev/null 2>&1 || "$bg_cmd" -w 10 -N DOCKER-USER || return 1
+    bg_rules=$(render_boot_guard "$bg_cmd") || return 1
+    printf '%s\n' "$bg_rules" | "$bg_cmd-restore" -w 10 --noflush || return 1
+  done
+}
+
+boot_guard_present() {
+  for bg_cmd in iptables ip6tables; do
+    command -v "$bg_cmd" >/dev/null 2>&1 || continue
+    "$bg_cmd" -w 10 -S "$BOOT_CHAIN" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+# remove_boot_guard: call only after the full policy is committed. Each hook
+# is removed while the TERMIPLUS hooks are already active, so no gap opens.
+remove_boot_guard() {
+  for bg_cmd in iptables ip6tables; do
+    command -v "$bg_cmd" >/dev/null 2>&1 || continue
+    "$bg_cmd" -w 10 -S "$BOOT_CHAIN" >/dev/null 2>&1 || continue
+    for bg_hook in $BOOT_HOOKS; do
+      while "$bg_cmd" -w 10 -C "$bg_hook" -j "$BOOT_CHAIN" >/dev/null 2>&1; do
+        "$bg_cmd" -w 10 -D "$bg_hook" -j "$BOOT_CHAIN" || return 1
+      done
+    done
+    "$bg_cmd" -w 10 -F "$BOOT_CHAIN" || return 1
+    "$bg_cmd" -w 10 -X "$BOOT_CHAIN" || return 1
+  done
+}
+
+if [ "${1:-}" = --boot-guard ]; then
+  (ensure_bridge_netfilter) ||
+    echo "firewall: bridge netfilter is off - the boot guard drops routed and host-bound traffic only" >&2
+  if ! install_boot_guard; then
+    echo "firewall: cannot install the boot guard" >&2
+    exit 1
+  fi
+  echo "termiplus boot guard installed"
+  exit 0
+fi
 
 if [ "${1:-}" = --if-needed ]; then
   prepare_policy_snapshot || exit 1
@@ -904,6 +997,14 @@ apply_ip_policy() {
   trap - EXIT
 }
 apply_ip_policy
+
+# The TERMIPLUS chains, their hooks and the source guards are in place now.
+# Only now remove the boot guard. If apply_ip_policy failed, set -e has ended
+# the run above and the guard stays (fail closed).
+if ! remove_boot_guard; then
+  echo "firewall: cannot remove the boot guard - terminals stay without traffic" >&2
+  exit 1
+fi
 
 echo "termiplus firewall rules applied"
 

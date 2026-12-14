@@ -475,7 +475,8 @@ apply_ip_policy
         # parsed; a helper defined later is "command not found" there.
         branch = SOURCE.index('if [ "${1:-}" = --if-needed ]')
         for helper in ("upstreams() {", "upstream_ok() {", "host_upstreams() {",
-                       "policy_fingerprint() {", "rules_current() {"):
+                       "policy_fingerprint() {", "rules_current() {",
+                       "boot_guard_present() {"):
             self.assertLess(SOURCE.index(helper), branch, helper)
 
 if __name__ == "__main__":

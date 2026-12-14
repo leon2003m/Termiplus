@@ -37,6 +37,23 @@ class PolicyReload(unittest.TestCase):
         self.assertEqual(reload["Service"]["ExecStart"], "/opt/termiplus/deploy/firewall.sh")
         self.assertTrue(unit("termiplus-firewall.service").getboolean("Service", "RemainAfterExit"))
 
+    def test_boot_guard_runs_before_docker_and_full_apply_after(self):
+        boot = unit("termiplus-firewall-boot.service")
+        self.assertEqual(boot["Service"]["ExecStart"], "/opt/termiplus/deploy/firewall.sh --boot-guard")
+        self.assertEqual(boot["Service"]["Type"], "oneshot")
+        self.assertTrue(boot.getboolean("Service", "RemainAfterExit"))
+        self.assertFalse(boot.getboolean("Unit", "DefaultDependencies"))
+        before = boot["Unit"]["Before"].split()
+        self.assertIn("docker.service", before)
+        self.assertNotIn("docker.service", boot["Unit"].get("After", "").split())
+        self.assertNotIn("docker.service", boot["Unit"].get("Requires", "").split())
+        self.assertIn("docker.service", boot["Install"]["WantedBy"].split())
+        self.assertIn("docker.service", boot["Unit"]["PartOf"].split())
+        self.assertIn("/opt/termiplus/deploy", boot["Unit"]["RequiresMountsFor"].split())
+        full = unit("termiplus-firewall.service")
+        self.assertIn("docker.service", full["Unit"]["After"].split())
+        self.assertIn("docker.service", full["Unit"]["PartOf"].split())
+
 
 if __name__ == "__main__":
     unittest.main()

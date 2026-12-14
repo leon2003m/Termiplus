@@ -32,6 +32,7 @@ test-firewall: ## Unprivileged source identity, firewall and compose hardening r
 	python3 -I -B test/firewall/test_source_pins.py
 	python3 -I -B test/firewall/test_units.py
 	python3 -I -B test/firewall/test_policy.py
+	python3 -I -B test/firewall/test_boot_guard.py
 	python3 -I -B test/firewall/test_dns_forwarder.py
 	python3 -I -B test/firewall/test_compose.py
 	python3 -I -B test/firewall/test_oidc_cookies.py

@@ -1,0 +1,29 @@
+# Boot guard: drops all forwarded and host-bound traffic from the sandbox and
+# offline subnets BEFORE Docker starts. After a reboot Docker restarts the
+# gateway, and the gateway can start terminals before termiplus-firewall.service
+# has applied the full rules. The full apply removes this guard only after its
+# own rules are in place. If the full apply fails, the guard stays.
+# deploy/firewall.sh --boot-guard; needs only iptables, not Docker.
+#
+#   sudo cp deploy/termiplus-firewall-boot.service /etc/systemd/system/
+#   sudo systemctl edit termiplus-firewall-boot   # only if the path below differs
+#   sudo systemctl enable termiplus-firewall-boot.service
+[Unit]
+Description=termiplus sandbox boot guard (drop until the full rules are applied)
+# Runs early in boot, like other firewall units: before the network and Docker.
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service
+After=local-fs.target
+RequiresMountsFor=/opt/termiplus/deploy
+# A Docker restart installs the guard again until termiplus-firewall.service
+# (also PartOf=docker.service) has applied the full rules again.
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/termiplus/deploy/firewall.sh --boot-guard
+
+[Install]
+WantedBy=docker.service
