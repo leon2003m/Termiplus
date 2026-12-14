@@ -1,12 +1,17 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,4 +205,144 @@ func TestExportIdleDeadlineEndsStalledWrite(t *testing.T) {
 		t.Fatalf("export after the stalled one: %v", err)
 	}
 	h.noHelpersLeft(t)
+}
+
+func TestLimitedReaderRefusesOversize(t *testing.T) {
+	ok, err := io.ReadAll(&limitedReader{r: strings.NewReader("12345"), n: 5})
+	if err != nil || string(ok) != "12345" {
+		t.Fatalf("exact fit: %q %v", ok, err)
+	}
+	got, err := io.ReadAll(&limitedReader{r: strings.NewReader("123456"), n: 5})
+	if !errors.Is(err, errSnapshotTooLarge) || len(got) > 6 {
+		t.Fatalf("over the limit: %q %v", got, err)
+	}
+}
+
+func TestSnapshotStreamMaxDefault(t *testing.T) {
+	m := &manager{}
+	if m.snapshotStreamMax() != defaultSnapshotStreamMax {
+		t.Fatalf("default: %d", m.snapshotStreamMax())
+	}
+	m.exportLimits.maxBytes = 1234
+	if m.snapshotStreamMax() != 1234 {
+		t.Fatalf("with cap: %d", m.snapshotStreamMax())
+	}
+}
+
+// A stored snapshot is served and restored only within the stream limit, even
+// if the cap was lowered after it was taken or the file is a gzip bomb.
+func TestSnapshotStreamCap(t *testing.T) {
+	backups := withBackups(t, 5, false)
+	h := newHarness(t, backups)
+	h.get(t, "/files/cwd", "alice", testAPIKey)
+	vol := naming.Volume("alice", "default")
+	h.docker.mu.Lock()
+	h.docker.files[vol] = map[string]string{"zeros": strings.Repeat("\x00", 200<<10)}
+	h.docker.mu.Unlock()
+	code, body := h.control(t, http.MethodPost, "workspaces/default/home/snapshots", testControlKey, "alice", "")
+	if code != http.StatusCreated {
+		t.Fatalf("snapshot: %d %s", code, body)
+	}
+	var b Backup
+	if err := json.Unmarshal([]byte(body), &b); err != nil {
+		t.Fatal(err)
+	}
+	path := "workspaces/default/home/snapshots/" + b.ID
+	if code, _ := h.control(t, http.MethodGet, path, testControlKey, "alice", ""); code != http.StatusOK {
+		t.Fatalf("download within the limit: %d", code)
+	}
+
+	// The compressed file is a few hundred bytes; 64 KiB is below the
+	// expanded size, so only the restore trips.
+	h.g.mgr.exportLimits.maxBytes = 64 << 10
+	if code, _ := h.control(t, http.MethodGet, path, testControlKey, "alice", ""); code != http.StatusOK {
+		t.Fatalf("download of a small file: %d", code)
+	}
+	if code, body := h.control(t, http.MethodPost, path+"/restore", testControlKey, "alice", ""); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("restore of an oversize stream: %d %s", code, body)
+	}
+
+	// A file larger than the limit is refused before any byte is sent.
+	h.g.mgr.exportLimits.maxBytes = 10
+	if code, _ := h.control(t, http.MethodGet, path, testControlKey, "alice", ""); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("download over the limit: %d", code)
+	}
+	h.noHelpersLeft(t)
+}
+
+func TestTerminalTransportHasHeaderTimeout(t *testing.T) {
+	if terminalTransport.ResponseHeaderTimeout != terminalHeaderTimeout || terminalHeaderTimeout <= 0 {
+		t.Fatalf("terminalTransport header timeout %v", terminalTransport.ResponseHeaderTimeout)
+	}
+	// The timeout ends a silent upstream, but not a body that streams on.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/silent" {
+			time.Sleep(time.Second)
+			return
+		}
+		w.WriteHeader(200)
+		for i := 0; i < 4; i++ {
+			fmt.Fprint(w, "x")
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+	c := &http.Client{Transport: newUpstreamTransport(200 * time.Millisecond)}
+	if resp, err := c.Get(srv.URL + "/silent"); err == nil {
+		resp.Body.Close()
+		t.Fatal("silent upstream was not cut off")
+	}
+	resp, err := c.Get(srv.URL + "/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(b) != "xxxx" {
+		t.Fatalf("stream: %q %v", b, err)
+	}
+}
+
+// Unauthenticated upgrades are capped globally and each one has a deadline.
+func TestWebSocketPreAuthCap(t *testing.T) {
+	h := newHarness(t)
+	h.g.wsAuthWaitOverride = 300 * time.Millisecond
+
+	h.g.pendingWS.Store(maxPendingWS)
+	addr := strings.TrimPrefix(h.gw.URL, "http://")
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef"))
+	fmt.Fprintf(c, "GET /api/terminals/sess1 HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nX-User-Id: alice\r\n\r\n", addr, key)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	c.Close()
+	if err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("upgrade past the cap: %v %v", err, resp)
+	}
+	if n := h.g.pendingWS.Load(); n != maxPendingWS {
+		t.Fatalf("a refused upgrade changed the counter: %d", n)
+	}
+
+	// With room, a silent client is closed at the deadline and frees its slot.
+	h.g.pendingWS.Store(0)
+	conn, br := wsDial(t, h.gw.URL, "/api/terminals/sess1", "alice")
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if h.g.pendingWS.Load() != 1 {
+		t.Fatalf("pending counter %d, want 1", h.g.pendingWS.Load())
+	}
+	op, body := readServerFrame(t, br)
+	if op != 0x8 || len(body) < 2 || binary.BigEndian.Uint16(body[:2]) != 4001 {
+		t.Fatalf("silent client: op=%d body=%q", op, body)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for h.g.pendingWS.Load() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("slot not freed: %d", h.g.pendingWS.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

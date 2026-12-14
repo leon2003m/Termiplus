@@ -53,7 +53,9 @@ func main() {
 		Addr:    listen,
 		Handler: newHandler(upstream, maxBody),
 		// Slow clients cannot hold a connection open. ReadTimeout covers the
-		// body read. There is no WriteTimeout: it would cut long responses.
+		// body read. There is no WriteTimeout: it is one fixed deadline for the
+		// whole response and would cut SSE streams and large downloads.
+		// newHandler gives every write its own idle deadline instead.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,
@@ -146,9 +148,33 @@ func newHandler(upstream *url.URL, limit int64) http.Handler {
 			r.ContentLength = -1
 			r.Header.Del("Content-Length")
 		}
-		proxy.ServeHTTP(w, r)
+		proxy.ServeHTTP(&idleWriter{ResponseWriter: w, rc: http.NewResponseController(w), idle: writeIdle}, r)
 	})
 }
+
+// writeIdle is how long one write to the client may block. A client that stops
+// reading then loses the connection after this time, while a stream that makes
+// progress (SSE, a large download) can run as long as it needs.
+var writeIdle = 2 * time.Minute
+
+// idleWriter moves the write deadline to now+idle before every write and
+// flush. It does this in place of Server.WriteTimeout (see main).
+type idleWriter struct {
+	http.ResponseWriter
+	rc   *http.ResponseController
+	idle time.Duration
+}
+
+func (w *idleWriter) arm() { _ = w.rc.SetWriteDeadline(time.Now().Add(w.idle)) }
+
+func (w *idleWriter) WriteHeader(code int) { w.arm(); w.ResponseWriter.WriteHeader(code) }
+
+func (w *idleWriter) Write(p []byte) (int, error) { w.arm(); return w.ResponseWriter.Write(p) }
+
+func (w *idleWriter) Flush() { w.arm(); _ = w.rc.Flush() }
+
+// Unwrap lets http.ResponseController reach the real writer.
+func (w *idleWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func tooLarge(w http.ResponseWriter) {
 	http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)

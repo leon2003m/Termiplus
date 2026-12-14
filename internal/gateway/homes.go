@@ -289,6 +289,46 @@ func (iw *idleDeadlineWriter) Write(p []byte) (int, error) {
 	return iw.w.Write(p)
 }
 
+// defaultSnapshotStreamMax caps a snapshot restore or download when no export
+// cap is configured (EXPORT_MAX_BYTES and HOME_VOLUME_SIZE both unset). With a
+// cap, the stream limit equals ExportMaxBytes, because a stored snapshot
+// is an export. Taken uncompressed, it cannot be larger than that cap.
+const defaultSnapshotStreamMax int64 = 64 << 30
+
+// snapshotStreamMax is the byte limit for reading a stored snapshot: for the
+// download (size of the stored file) and for the restore (size after gunzip).
+func (m *manager) snapshotStreamMax() int64 {
+	if n := m.exportLimits.maxBytes; n > 0 {
+		return n
+	}
+	return defaultSnapshotStreamMax
+}
+
+// errSnapshotTooLarge: a stored snapshot is larger than the stream limit.
+var errSnapshotTooLarge = errors.New("the snapshot is larger than the export limit")
+
+// limitedReader returns errSnapshotTooLarge, not EOF, once more than n bytes
+// can be read. A silent cut would leave a half-restored home that looks fine.
+type limitedReader struct {
+	r io.Reader
+	n int64
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	if l.n < 0 {
+		return 0, errSnapshotTooLarge
+	}
+	if int64(len(p)) > l.n+1 {
+		p = p[:l.n+1]
+	}
+	n, err := l.r.Read(p)
+	l.n -= int64(n)
+	if l.n < 0 {
+		return n, errSnapshotTooLarge
+	}
+	return n, err
+}
+
 // errExportTooLarge: the home's tar is larger than the export cap, usually
 // because of sparse files, which the home quota barely charges.
 var errExportTooLarge = errors.New("the home is larger than the export limit")

@@ -14,17 +14,19 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
-- Boot guard for the host firewall. After a reboot, Docker started the
-  gateway again, and the gateway could start terminals before
-  `termiplus-firewall.service` had applied the rules. In that time terminals
-  could reach the LAN, the host and the internet without a filter. The new
-  unit `deploy/termiplus-firewall-boot.service` runs before Docker. It runs
-  `firewall.sh --boot-guard`, which needs no Docker and drops all forwarded
-  and host-bound traffic from the sandbox and offline subnets (chain
-  `TERMIPLUS-BOOT`). A full apply removes the guard only after its own rules
-  are in place. If the full apply fails, the guard stays. Install and enable
-  the unit on existing hosts (see
-  [docs/deploy-alpha.md](docs/deploy-alpha.md#install-the-update)).
+- The gateway limits WebSocket upgrades that wait for their first (auth)
+  message to 256 at the same time. The next upgrade gets `503` before it is
+  upgraded. A socket that has not authenticated has a 10 second read and write
+  deadline.
+- A snapshot download and a snapshot restore stop at the export limit
+  (`EXPORT_MAX_BYTES`, or 64 GiB if no limit is set). An oversize snapshot
+  gets `413`. A restore reads the unpacked stream with this limit, so a
+  gzip bomb cannot fill the home. The management console aborts a download
+  that passes the limit.
+- The gateway cuts off a terminal that does not send response headers within
+  10 minutes. `mcpfront` gives every write to the client a 2 minute idle
+  deadline, so a client that stops reading cannot hold a connection forever.
+  Streams that make progress are not limited.
 
 ## [1.3.0] - 2026-12-09
 

@@ -41,6 +41,25 @@ func acceptKey(key string) string {
 	return base64.StdEncoding.EncodeToString(h[:])
 }
 
+// maxPendingWS caps the WebSocket upgrades that wait for their first (auth)
+// frame at the same time, over all clients. Each one holds a goroutine and a
+// socket for up to wsAuthWait without any proof of a key. An upgrade past the
+// cap gets 503 before it is upgraded. Authenticated sockets and header-auth
+// browser sockets are not counted; they have their own per-container cap.
+const maxPendingWS = 256
+
+// wsAuthWait is how long an upgraded socket may take to send, and to be sent,
+// the first frame (read and write deadline until authentication).
+const wsAuthWait = 10 * time.Second
+
+// authWait is wsAuthWait unless a test shortened it.
+func (g *Gateway) authWait() time.Duration {
+	if g.wsAuthWaitOverride > 0 {
+		return g.wsAuthWaitOverride
+	}
+	return wsAuthWait
+}
+
 func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID, sessionID, policyName string, pol Policy, rest string) {
 	if r.Method != http.MethodGet || r.Header.Get("Sec-WebSocket-Version") != "13" {
 		httpError(w, http.StatusBadRequest, "unsupported websocket request")
@@ -56,6 +75,21 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 		httpError(w, http.StatusBadRequest, "bad Sec-WebSocket-Key")
 		return
 	}
+	if !headerAuth {
+		if g.pendingWS.Add(1) > maxPendingWS {
+			g.pendingWS.Add(-1)
+			w.Header().Set("Retry-After", "5")
+			httpError(w, http.StatusServiceUnavailable, "too many pending websocket connections")
+			return
+		}
+	}
+	var pendingDone sync.Once
+	releasePending := func() {
+		if !headerAuth {
+			pendingDone.Do(func() { g.pendingWS.Add(-1) })
+		}
+	}
+	defer releasePending()
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		httpError(w, http.StatusInternalServerError, "hijack unsupported")
@@ -69,6 +103,8 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 
 	// No extensions and no subprotocol are negotiated on either side, so
 	// frames can be passed through without re-encoding.
+	authWait := g.authWait()
+	_ = conn.SetWriteDeadline(time.Now().Add(authWait))
 	fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", acceptKey(clientKey))
 	if err := brw.Flush(); err != nil {
 		return
@@ -76,9 +112,12 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 
 	var auth map[string]any
 	if !headerAuth {
-		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(authWait))
 		payload, err := readClientTextFrame(brw.Reader, 4096)
 		if err != nil {
+			// The read deadline has passed; give the close frame its own, so
+			// a client that never reads cannot block it.
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			writeClose(conn, 4001, "Auth timeout or invalid payload")
 			return
 		}
@@ -113,6 +152,9 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 		}
 
 	}
+
+	_ = conn.SetDeadline(time.Time{})
+	releasePending() // authenticated: no longer a pre-auth socket
 
 	// Only now, after authentication, may a container be started.
 	inst, err := g.mgr.ensure(r.Context(), userID, sessionID, policyName, pol)

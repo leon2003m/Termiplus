@@ -400,3 +400,25 @@ func TestUIDownloadWithoutHomeBackend(t *testing.T) {
 		t.Errorf("path without /home/: %d", code)
 	}
 }
+
+// The console stops a download at maxDownloadBytes and aborts the connection,
+// so the client cannot mistake the cut stream for a complete archive.
+func TestUIDownloadCapAborts(t *testing.T) {
+	old := maxDownloadBytes
+	maxDownloadBytes = 4
+	defer func() { maxDownloadBytes = old }()
+	f, rec, _ := newHomeUIFixture(t)
+	rec.dlResp = adminResp("TARDATA")
+	func() {
+		defer func() {
+			if r := recover(); r != http.ErrAbortHandler {
+				t.Fatalf("oversize download: recovered %v, want http.ErrAbortHandler", r)
+			}
+		}()
+		f.do(t, http.MethodGet, dlBase+"archive", "kc-alice", "", "", nil)
+	}()
+	rec.dlResp = adminResp("TAR")
+	if code, body, _ := f.do(t, http.MethodGet, dlBase+"archive", "kc-alice", "", "", nil); code != http.StatusOK || body != "TAR" {
+		t.Fatalf("download under the cap: %d %q", code, body)
+	}
+}

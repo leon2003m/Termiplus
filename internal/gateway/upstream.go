@@ -24,10 +24,18 @@ func newUpstreamTransport(responseHeaderTimeout time.Duration) *http.Transport {
 	}
 }
 
-// terminalTransport serves the Open Terminal API (/p/<policy>/...). Its
-// responses may legitimately take long to start (commands), so there is no
-// response-header deadline; the header size is bounded.
-var terminalTransport = newUpstreamTransport(0)
+// terminalHeaderTimeout is how long a terminal may take to answer with its
+// response headers. It must stay long: a command call may legitimately wait
+// for the command before it answers. The limit covers only the wait for the
+// headers. Once they arrive, the body (SSE, large downloads) may stream for as
+// long as it likes. WebSockets are hijacked and never use this transport. A
+// container that accepts a request and never answers is cut off after this
+// time and no longer pins a gateway goroutine and socket forever.
+const terminalHeaderTimeout = 10 * time.Minute
+
+// terminalTransport serves the Open Terminal API (/p/<policy>/...). The header
+// size is bounded, and so is the wait for the headers (terminalHeaderTimeout).
+var terminalTransport = newUpstreamTransport(terminalHeaderTimeout)
 
 // healthClient checks a container's /health. It never follows a redirect:
 // the gateway reaches networks a terminal may not, so a user's health server

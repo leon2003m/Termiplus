@@ -198,7 +198,9 @@ func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id stri
 	if err != nil {
 		return fmt.Errorf("backup %s: %w", id, err)
 	}
-	return g.mgr.importHome(ctx, userID, home, zr)
+	// A gzip bomb must not fill the home volume or hold the helper for long:
+	// the decompressed stream has the same cap as an export.
+	return g.mgr.importHome(ctx, userID, home, &limitedReader{r: zr, n: g.mgr.snapshotStreamMax()})
 }
 
 // ArchivedHome is the outcome for one home in archiveUser / restoreUser.
@@ -340,9 +342,13 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 			return
 		}
 		defer f.Close()
+		if fi, err := f.Stat(); err != nil || fi.Size() > g.mgr.snapshotStreamMax() {
+			httpError(w, http.StatusRequestEntityTooLarge, errSnapshotTooLarge.Error())
+			return
+		}
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="home-%s-%s.tar.gz"`, home, parts[1]))
-		_, _ = io.Copy(w, f)
+		_, _ = io.Copy(w, io.LimitReader(f, g.mgr.snapshotStreamMax()))
 	case len(parts) == 2 && parts[0] == "snapshots" && r.Method == http.MethodDelete:
 		if err := g.backups.remove(kindSnapshot, volume, parts[1]); err != nil {
 			httpError(w, http.StatusNotFound, "no such snapshot")
@@ -354,6 +360,8 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		switch {
 		case errors.Is(err, errNoBackup):
 			httpError(w, http.StatusNotFound, "no such snapshot")
+		case errors.Is(err, errSnapshotTooLarge):
+			httpError(w, http.StatusRequestEntityTooLarge, errSnapshotTooLarge.Error())
 		case err != nil:
 			log.Printf("restore %q of %q/%q: %q", parts[1], userID, home, err)
 			httpError(w, http.StatusBadGateway, "could not restore the snapshot")

@@ -319,5 +319,19 @@ func (u *UI) download(w http.ResponseWriter, r *http.Request, p Principal, rest 
 		}
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, resp.Body)
+	// The gateway caps what it sends (EXPORT_MAX_BYTES). This is a second
+	// cap in case that one is off or the gateway misbehaves. When it hits,
+	// the connection is aborted, not ended cleanly, so the client sees a
+	// failed download and not a short archive that looks complete.
+	n, _ := io.Copy(w, io.LimitReader(resp.Body, maxDownloadBytes))
+	if n >= maxDownloadBytes {
+		if _, err := resp.Body.Read(make([]byte, 1)); err == nil {
+			panic(http.ErrAbortHandler)
+		}
+	}
 }
+
+// maxDownloadBytes bounds one home or snapshot download through the console.
+// It equals the gateway's fallback cap (defaultSnapshotStreamMax in
+// internal/gateway/homes.go).
+var maxDownloadBytes int64 = 64 << 30

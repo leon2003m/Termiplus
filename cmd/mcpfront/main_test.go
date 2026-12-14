@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -212,5 +213,34 @@ func TestSlowUpstreamOutlivesReadTimeout(t *testing.T) {
 	b, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != http.StatusOK || string(b) != "late answer" {
 		t.Fatalf("status %d body %q err %v", resp.StatusCode, b, err)
+	}
+}
+
+// A stream that keeps making progress runs longer than the idle write
+// deadline; no fixed WriteTimeout cuts it.
+func TestStreamLongerThanWriteIdle(t *testing.T) {
+	old := writeIdle
+	writeIdle = 300 * time.Millisecond
+	defer func() { writeIdle = old }()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < 8; i++ {
+			fmt.Fprint(w, "data: x\n\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+		}
+	}))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	fs := httptest.NewServer(newHandler(u, maxBody))
+	defer fs.Close()
+	resp, err := http.Get(fs.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || strings.Count(string(b), "data: x") != 8 {
+		t.Fatalf("stream cut: %d bytes, err %v", len(b), err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -98,6 +99,11 @@ type Gateway struct {
 	// user-less spec requests for it (see specPolicies).
 	specPolicy map[string]string
 	backups    *backupStore // nil without BackupDir
+	// pendingWS counts WebSocket upgrades that wait for their first frame
+	// (maxPendingWS).
+	pendingWS atomic.Int32
+	// wsAuthWaitOverride shortens wsAuthWait in tests.
+	wsAuthWaitOverride time.Duration
 }
 
 // The user-less "spec" identity serves Open WebUI's connection checks and
