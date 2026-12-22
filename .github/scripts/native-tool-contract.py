@@ -1,7 +1,8 @@
 """Exercise the live Open WebUI-generated terminal callables, without a model.
 
 Run inside the Open WebUI backend environment with OWUI_TEST_TOKEN set to an
-existing admin's short-lived bearer token. Use a disposable per-chat terminal
+existing admin's short-lived bearer token. An Open WebUI 0.14 sign-in bearer
+lives 15 minutes: sign in right before the run. Use a disposable per-chat terminal
 connection; this creates a saved test chat, files, commands and GUI sessions.
 The report contains results and a schema fingerprint, never bearer tokens or images.
 See docs/native-tool-validation.md for setup and invocation.
@@ -37,17 +38,13 @@ if not os.environ.get("WEBUI_SECRET_KEY"):
 
 from open_webui.models.config import Config
 from open_webui.models.users import Users
+from open_webui.utils import subagents
 from open_webui.utils.tools import get_machine_tools
 
 EXPECTED = {
-    "send_user_terminal_input",
-    "read_user_terminal",
-    "browser_action",
-    "browser_screenshot",
-    "browser_snapshot",
-    "browser_tabs",
-    "desktop_action",
-    "desktop_screenshot",
+    "manage_terminal",
+    "manage_browser",
+    "manage_desktop",
     "list_processes",
     "run_command",
     "kill_process",
@@ -109,6 +106,7 @@ class Suite:
         self.processes = set()
         self.browser_sessions = []
         self.terminal_session = None
+        self.watched = []
         self.port = 3038
         self.fixture_url = f"http://127.0.0.1:{self.port}"
 
@@ -144,6 +142,22 @@ class Suite:
             self.successes[name] += 1
             self.parameters.setdefault(name, set()).update(kwargs)
         return data
+
+    async def watch_process(self, request, user, metadata, connection, process):
+        """Test-only fixture: record instead of starting Open WebUI's watcher.
+
+        The real watcher posts the result into the chat and starts a model reply.
+        """
+        self.watched.append(process["id"])
+
+    async def desktop(self, method, **kwargs):
+        return await self.tool("manage_desktop", method=method, **kwargs)
+
+    async def browser(self, method, **kwargs):
+        return await self.tool("manage_browser", method=method, **kwargs)
+
+    async def terminal(self, method, **kwargs):
+        return await self.tool("manage_terminal", method=method, **kwargs)
 
     async def command(self, command, **kwargs):
         data = await self.tool("run_command", command=command, wait="15", **kwargs)
@@ -430,6 +444,16 @@ class Suite:
             )
         )
         await self.tool("read_file", path=p + "/binary.bin", expected_error=415)
+        order = self.root + "/sort"
+        await self.tool("write_file", path=order + "/a-old.txt", content="old")
+        await self.tool("write_file", path=order + "/b-new.txt", content="new")
+        await self.command("touch -d 2000-01-01 " + shlex.quote(order + "/a-old.txt"))
+        newest = await self.tool("search_files", path=order, sort="modified")
+        require(
+            [x["name"] for x in newest["results"]] == ["b-new.txt", "a-old.txt"],
+            "Newest-first search",
+        )
+        await self.tool("search_files", path=order, sort="size", expected_error=422)
 
     async def processes_test(self):
         result = await self.tool(
@@ -531,6 +555,13 @@ class Suite:
                 args["input"] = "x"
             await self.tool(name, expected_error=404, **args)
         await self.tool("run_command", command="true", wait="-1", expected_error=422)
+        proc = await self.tool("run_command", command="sleep 8", background=True)
+        self.processes.add(proc["id"])
+        require(
+            proc["status"] == "running" and self.watched[-1:] == [proc["id"]] and proc.get("note"),
+            "Background command returns at once and Open WebUI watches it",
+        )
+        await self.tool("kill_process", process_id=proc["id"], force=True)
 
     async def fixture(self):
         await self.tool(
@@ -550,7 +581,7 @@ class Suite:
         await self.observe(lambda events: events == [])
 
     async def desktop_start(self):
-        png(await self.tool("desktop_screenshot"), (1280, 800))
+        png(await self.desktop("screenshot", open=False), (1280, 800))
         # The fixture uses its own Chromium profile, never the user's browser.
         script = """import os,subprocess
 from pathlib import Path
@@ -576,7 +607,9 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
         await self.observe(lambda e: any(x.get("type") == "painted" for x in e))
 
     async def act(self, kind, action, **kwargs):
-        data = await self.tool(kind + "_action", actions=[{"action": action, **kwargs}])
+        data = await self.tool(
+            "manage_" + kind, method="update", actions=[{"action": action, **kwargs}]
+        )
         if kind == "desktop":
             png(data, (1280, 800))
         self.actions[kind].add(action)
@@ -685,7 +718,8 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
 
     async def invalid_actions(self, kind):
         for actions, status in [
-            ([], 422),
+            ([], 400),
+            (None, 400),
             ([{"action": "wait"}], 422),
             ([{"action": "click", "to_x": 2, "to_y": 2}], 422),
             ([{"action": "drag", "x": 10, "y": 10}], 422),
@@ -698,11 +732,16 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             ([{"action": "move", "x": 0, "y": 0, "unknown": True}], 422),
             ([{"action": "key", "key": "Escape"}] * 51, 422),
         ]:
-            await self.tool(kind + "_action", actions=actions, expected_error=status)
+            extra = {} if actions is None else {"actions": actions}
+            await self.tool(
+                "manage_" + kind, method="update", expected_error=status, **extra
+            )
+        await self.tool("manage_" + kind, method="unknown", expected_error=422)
         # Whole-batch validation must prevent even the preceding valid click.
         await self.reset()
         await self.tool(
-            kind + "_action",
+            "manage_" + kind,
+            method="update",
             actions=[
                 {"action": "click", "x": 150, "y": 130},
                 {"action": "click", "x": 1280 if kind == "desktop" else 16384, "y": 20},
@@ -717,7 +756,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
     async def batches(self, kind):
         await self.reset()
         actions = [{"action": "click", "x": 150, "y": 130}] * 3
-        data = await self.tool(kind + "_action", actions=actions)
+        data = await self.tool("manage_" + kind, method="update", actions=actions)
         if kind == "desktop":
             png(data, (1280, 800))
         await self.observe(
@@ -741,9 +780,10 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             else {"action": "click", "ref": "@e999999"}
         )
         if kind == "desktop":
-            await self.tool(kind + "_action", actions=[bad], expected_error=502)
+            await self.tool("manage_desktop", method="update", actions=[bad], expected_error=502)
         data = await self.tool(
-            kind + "_action",
+            "manage_" + kind,
+            method="update",
             actions=[{"action": "click", "x": 150, "y": 130}, bad],
             expected_error=502 if kind == "desktop" else 409,
         )
@@ -765,28 +805,23 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
         await asyncio.sleep(0.5)
 
     async def browser_start(self):
-        require(
-            (await self.tool("browser_tabs"))["tabs"] == [], "Fresh chat browser empty"
-        )
-        await self.tool("browser_snapshot", expected_error=404)
-        await self.tool("browser_screenshot", expected_error=404)
-        await self.tool(
-            "browser_action", actions=[{"action": "reload"}], expected_error=404
-        )
-        s = await self.proxy("/browser/sessions", {"url": self.fixture_url + "/a"})
-        self.browser_sessions.append(s["id"])
-        await self.proxy(
-            "/browser/sessions/" + s["id"], {"mode": "chrome", "active": True}, "PATCH"
-        )
+        require((await self.browser("view"))["tabs"] == [], "Fresh chat browser empty")
+        await self.browser("screenshot", expected_error=404)
+        await self.browser("update", actions=[{"action": "reload"}], expected_error=404)
+        await self.browser("delete", expected_error=400)
+        created = await self.browser("create", url=self.fixture_url + "/a", open=False)
+        sid = created["session_id"]
+        self.browser_sessions.append(sid)
         await self.observe(lambda e: any(x.get("type") == "ready" for x in e))
-        tabs = await self.tool("browser_tabs")
+        tabs = await self.browser("view")
         require(
-            tabs["current_session_id"] == s["id"] and len(tabs["tabs"]) == 1,
+            tabs["session_id"] == sid and len(tabs["tabs"]) == 1,
             "Selected native Browser tab",
         )
-        png(await self.tool("browser_screenshot", session_id=s["id"]))
-        snap = await self.tool("browser_snapshot", session_id=s["id"])
+        png(await self.browser("screenshot", session_id=sid))
+        snap = await self.browser("view", session_id=sid)
         require("Native fixture A" in str(snap), "Browser accessibility snapshot")
+        await self.browser("update", expected_error=400)
 
     async def navigation(self):
         for action, page in [
@@ -804,13 +839,13 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
                 )
             )
             require(
-                "Native fixture " + page in str(await self.tool("browser_snapshot")),
+                "Native fixture " + page in str(await self.browser("view")),
                 "History/navigation snapshot",
             )
 
     async def refs(self):
-        snap = await self.tool("browser_snapshot")
-        tree = snap if isinstance(snap, str) else snap["snapshot"]
+        snap = await self.browser("view")
+        tree = snap["snapshot"]
         # Snapshot format is inspected, not guessed or replaced with DOM IDs.
         match = re.search(r'^\s*textbox\s+(@e\d+)\s+"Message"', tree, re.MULTILINE)
         require(match, "Message textbox ref in snapshot: " + tree[:500])
@@ -830,7 +865,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
                 for x in e
             )
         )
-        snap = await self.tool("browser_snapshot")
+        snap = await self.browser("view")
         button = re.search(
             r'^\s*button\s+(@e\d+)\s+"Probe"', snap["snapshot"], re.MULTILINE
         )
@@ -842,34 +877,26 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
                 x.get("type") == "click" and x.get("target") == "probe" for x in e
             )
         )
-        await self.tool(
-            "browser_action",
+        await self.browser(
+            "update",
             actions=[{"action": "click", "ref": "@e999999"}],
             expected_error=409,
         )
-        await self.tool(
-            "browser_snapshot",
-            session_id="missing-contract-session",
-            expected_error=404,
-        )
-        await self.tool(
-            "browser_screenshot",
-            session_id="missing-contract-session",
-            expected_error=404,
-        )
-        await self.tool(
-            "browser_action",
-            session_id="missing-contract-session",
-            actions=[{"action": "reload"}],
-            expected_error=404,
-        )
-        await self.tool(
-            "browser_action",
+        for method, extra in (
+            ("view", {}),
+            ("screenshot", {}),
+            ("update", {"actions": [{"action": "reload"}]}),
+        ):
+            await self.browser(
+                method, session_id="missing-contract-session", expected_error=404, **extra
+            )
+        await self.browser(
+            "update",
             actions=[{"action": "navigate", "url": "file:///etc/passwd"}],
             expected_error=400,
         )
-        await self.tool(
-            "browser_action",
+        await self.browser(
+            "update",
             actions=[{"action": "key", "key": "UnknownKeyName"}],
             expected_error=400,
         )
@@ -878,21 +905,17 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
         first = self.browser_sessions[0]
         second = await self.proxy("/browser/sessions", {"url": self.fixture_url + "/a"})
         self.browser_sessions.append(second["id"])
-        await self.proxy(
-            "/browser/sessions/" + second["id"],
-            {"mode": "chrome", "active": False},
-            "PATCH",
-        )
+        await self.proxy("/browser/sessions/" + second["id"], {"active": False}, "PATCH")
         await self.proxy("/browser/sessions/" + first, {"active": True}, "PATCH")
-        tabs = await self.tool("browser_tabs")
+        tabs = await self.browser("view")
         require(
-            len(tabs["tabs"]) == 2 and tabs["current_session_id"] == first,
+            len(tabs["tabs"]) == 2 and tabs["session_id"] == first,
             "Two tabs with selected first",
         )
-        snap = await self.tool("browser_snapshot", session_id=second["id"])
+        snap = await self.browser("view", session_id=second["id"])
         require("Native fixture A" in snap["snapshot"], "Explicit second tab")
-        result = await self.tool(
-            "browser_action",
+        result = await self.browser(
+            "update",
             session_id=second["id"],
             actions=[{"action": "navigate", "url": self.fixture_url + "/b"}],
         )
@@ -900,22 +923,25 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             result["session_id"] == second["id"], "Action routed to explicit second tab"
         )
         require(
-            (await self.tool("browser_snapshot"))["session_id"] == first,
+            (await self.browser("view"))["session_id"] == first,
             "Default tab selection preserved",
         )
+        await self.browser("delete", session_id=second["id"])
+        self.browser_sessions.remove(second["id"])
+        require(len((await self.browser("view"))["tabs"]) == 1, "Deleted tab is gone")
 
     async def user_shell(self):
-        await self.tool("read_user_terminal", expected_error=404)
-        await self.tool(
-            "send_user_terminal_input", input="ignored\n", expected_error=404
-        )
-        shell = await self.proxy("/api/terminals", {})
-        self.terminal_session = shell["id"]
+        require((await self.terminal("view"))["terminals"] == [], "Fresh chat has no shell")
+        await self.terminal("update", input="ignored\n", expected_error=404)
+        await self.terminal("update", expected_error=400)
+        await self.terminal("delete", expected_error=400)
+        sid = (await self.terminal("create", open=False))["session_id"]
+        self.terminal_session = sid
         ws_url = (
             self.options.base_url.replace("http://", "ws://")
             .replace("https://", "wss://")
             .rstrip("/")
-            + f'/api/v1/machines/{self.options.terminal_id}/api/terminals/{shell["id"]}'
+            + f"/api/v1/machines/{self.options.terminal_id}/api/terminals/{sid}"
         )
         async with self.client.ws_connect(ws_url) as ws:
             await ws.send_json(
@@ -925,30 +951,25 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             # Wait for a real PTY frame, proving the UI websocket is attached.
             frame = await asyncio.wait_for(ws.receive(), 15)
             require(frame.type == aiohttp.WSMsgType.BINARY, "Shell WebSocket output")
-            await self.tool("read_user_terminal")
-            await self.tool(
-                "send_user_terminal_input", input="printf 'shell-%s\\n' 'contract-ok'\n"
+            await self.terminal(
+                "update", session_id=sid, input="printf 'shell-%s\\n' 'contract-ok'\n"
             )
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
-                data = await self.tool("read_user_terminal")
+                data = await self.terminal("view", session_id=sid)
                 if "shell-contract-ok" in data["output"]:
                     break
                 await asyncio.sleep(0.1)
             require(
                 "shell-contract-ok" in data["output"], "Connected user shell round trip"
             )
-        # Native PTYs are removed asynchronously on UI websocket disconnect.
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            shells = await self.proxy("/api/terminals")
-            if shell["id"] not in {s["id"] for s in shells}:
-                break
-            await asyncio.sleep(0.05)
+        # Open Terminal 0.19 keeps a shell after the UI websocket disconnects.
         require(
-            shell["id"] not in {s["id"] for s in shells},
-            "Shell closes on UI disconnect",
+            sid in {t["session_id"] for t in (await self.terminal("view"))["terminals"]},
+            "Shell survives UI disconnect",
         )
+        await self.terminal("delete", session_id=sid)
+        require((await self.terminal("view"))["terminals"] == [], "Deleted shell is gone")
         self.terminal_session = None
 
     async def cleanup(self):
@@ -1007,7 +1028,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             )
         for kind in self.actions:
             declared = set(
-                self.tools[kind + "_action"]["spec"]["parameters"]["properties"][
+                self.tools["manage_" + kind]["spec"]["parameters"]["properties"][
                     "actions"
                 ]["items"]["properties"]["action"]["enum"]
             )
@@ -1032,6 +1053,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
                 connection.get("url", "").rstrip("/").endswith("/p/scratch"),
                 "Contract suite requires the disposable scratch policy; refusing a persistent workspace",
             )
+            subagents.watch_process = self.watch_process
             app = FastAPI()
             app.state.redis = None
             request = Request({"type": "http", "app": app, "headers": []})
@@ -1060,11 +1082,10 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             print("Resolved native tools:", ", ".join(sorted(inventory)), flush=True)
             try:
                 async def guidance():
-                    for name in ("desktop_action", "desktop_screenshot"):
-                        description = inventory[name].get("description", "")
-                        require("1280x800" in description and "RAW PIXELS" in description,
-                                name + " live native coordinate guidance")
-                    fields = inventory["desktop_action"]["parameters"]["properties"]["actions"]["items"]["properties"]
+                    description = inventory["manage_desktop"].get("description", "")
+                    require("1280x800" in description and "RAW PIXELS" in description,
+                            "manage_desktop live native coordinate guidance")
+                    fields = inventory["manage_desktop"]["parameters"]["properties"]["actions"]["items"]["properties"]
                     for axis in ("x", "y"):
                         require("REQUIRED" in fields[axis].get("description", "")
                                 and "PIXEL" in fields[axis]["description"],

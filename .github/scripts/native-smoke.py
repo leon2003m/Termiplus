@@ -38,16 +38,21 @@ def check(condition, label):
     print("PASS", label, flush=True)
 
 
+def desktop(method, **kwargs):
+    return request("/desktop/manage", {"method": method, **kwargs})
+
+
 check(request("/files/cwd", authenticated=False)[0] == 401, "API requires authentication")
 check(request("/files/cwd")[0] == 200, "terminal file API")
 config_status, config = request("/api/config")
 check(config_status == 200, "native capability discovery")
 if sys.argv[1] == "plain":
-    check(request("/desktop/screenshot")[0] in (403, 404), "plain policy has no desktop")
+    check(desktop("screenshot")[0] in (403, 404), "plain policy has no desktop")
     sys.exit(0)
 
-check(request("/desktop/screenshot", authenticated=False)[0] == 401, "desktop needs authentication")
-code, data = request("/desktop/screenshot")
+check(request("/desktop/manage", {"method": "screenshot"}, authenticated=False)[0] == 401,
+      "desktop needs authentication")
+code, data = desktop("screenshot")
 check(code == 200 and data.startswith(b"\x89PNG\r\n\x1a\n"), "native desktop screenshot starts the display")
 check(int.from_bytes(data[16:20], "big") == 1280 and int.from_bytes(data[20:24], "big") == 800,
       "native Linux screenshot matches the 1280x800 coordinate guidance")
@@ -247,21 +252,21 @@ with tempfile.TemporaryDirectory(dir=Path.home()) as work:
                    check=True, capture_output=True)
     output = subprocess.check_output(["docker", "run", "--rm", "--network=none", "workspace-smoke"], text=True)
     check(output.strip() == "nested-docker-ok", "inner Docker builds and runs without a host socket")
-code, action = request("/desktop/action", {"actions": [{"action": "key", "key": "NoSuchKeyContract"}]})
+code, action = desktop("update", actions=[{"action": "key", "key": "NoSuchKeyContract"}])
 check(code == 502 and json.loads(action)["detail"]["completed_actions"] == 0,
       "unknown X11 key fails rather than reporting a successful screenshot")
-code, action = request("/desktop/action", {"actions": [
+code, action = desktop("update", actions=[
     {"action": "move", "x": 1100, "y": 600},
     {"action": "key", "key": "NoSuchKeyContract"},
-]})
+])
 detail = json.loads(action)["detail"]
 check(code == 502 and detail["completed_actions"] == 1 and detail["failed_action_index"] == 1,
       "desktop failure reports partial batch progress")
-code, action = request("/desktop/action", {"actions": [{"action": "key", "key": "Escape"}]})
+code, action = desktop("update", actions=[{"action": "key", "key": "Escape"}])
 check(code == 200 and action.startswith(b"\x89PNG"), "native action returns same desktop image format")
 for _ in range(3):
     started = time.monotonic()
-    code, action = request("/desktop/action", {"actions": [{"action": "click", "x": 1100, "y": 600}]})
+    code, action = desktop("update", actions=[{"action": "click", "x": 1100, "y": 600}])
     check(code == 200 and time.monotonic() - started < 5,
           "repeated click at unchanged pointer position succeeds without input timeout")
 
@@ -295,14 +300,12 @@ for _ in range(30):
         break
     time.sleep(0.2)
 check(code == 200 and b"Directory listing" in app, "native local app preview")
-code, browser = request("/browser/sessions", {"url": "http://127.0.0.1:3017/"})
-check(code == 200, "native Chromium session creation")
-session_id = json.loads(browser)["id"]
-code, browser = request("/browser/sessions/" + session_id, {"mode": "chrome", "active": True}, method="PATCH")
+code, browser = request("/browser/manage", {"method": "create", "url": "http://127.0.0.1:3017/"})
 check(code == 200, "native Chromium starts with its sandbox enabled")
+session_id = json.loads(browser)["session_id"]
 # Ensure creating a record was not the only successful step: exercise CDP.
-code, snap = request("/browser/snapshot?session_id=" + session_id)
-check(code == 200, "native Chromium automation snapshot (sandbox enabled)")
+code, snap = request("/browser/manage", {"method": "view", "session_id": session_id})
+check(code == 200 and json.loads(snap)["snapshot"], "native Chromium automation snapshot (sandbox enabled)")
 # Native VNC uses a Unix socket; no old public VNC listener is permitted.
 listeners = subprocess.check_output(["ss", "-lnt"]).decode()
 check(":6901 " not in listeners and ":5900 " not in listeners, "no legacy VNC TCP listener")

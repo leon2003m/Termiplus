@@ -1,5 +1,10 @@
 # Independent native model-tool proof
 
+> This is a historical record for Open Terminal 0.18.9. Its harness calls the
+> `/desktop/action`, `/desktop/screenshot` and `/browser/snapshot` routes that
+> Open Terminal 0.19 removed. Do not run it against a newer version. Use
+> `.github/scripts/native-tool-contract.py` instead.
+
 > Packaged by the operator from the independently authored DeepSeek V4.1 Flash
 > session. Script implementations are unchanged here. Packaging updates the last
 > run duration, input-reference list, frozen artifact names and cleanup scope.
