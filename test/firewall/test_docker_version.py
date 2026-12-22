@@ -23,10 +23,14 @@ class DockerVersionGate(unittest.TestCase):
 
     def run_gate(self, version, offline=True, version_fails=False, arg=""):
         docker = self.bin / "docker"
+        # Python 3.11 (CI image) allows no backslash inside an f-string
+        # expression, so build the two case bodies first.
+        network = "exit 0" if offline else "exit 1"
+        version_cmd = "exit 1" if version_fails else 'printf "%s\\n" "$STUB_VERSION"'
         docker.write_text(f"""#!/bin/sh
 case "$1" in
-  network) {'exit 0' if offline else 'exit 1'} ;;
-  version) {'exit 1' if version_fails else 'printf "%s\\n" "$STUB_VERSION"'} ;;
+  network) {network} ;;
+  version) {version_cmd} ;;
 esac
 """)
         docker.chmod(0o755)
