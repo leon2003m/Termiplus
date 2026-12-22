@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The desktop image no longer preinstalls `httpx`. JupyterLab 4.7 uses
+  `httpx2`. Add `httpx` to `deploy/workspace-packages.in` if your users need
+  it.
+
+### Changed
+
+- Upgrade to Open Terminal 0.19.4 (`image/Dockerfile`). The shipped Python
+  lock files are regenerated.
+
 ## [1.3.1] - 2026-12-22
 
 ### Upgrade notes
