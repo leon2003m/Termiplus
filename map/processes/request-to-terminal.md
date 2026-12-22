@@ -59,10 +59,12 @@ Native HTTP and Desktop/PTY/events/process sockets preserve user and chat. Optio
 Desktop action coordinate requirements (`native_schema.go`). This adds model
 descriptions only, preserving endpoints, schemas' constraints, auth and request
 validation. Non-schema, compressed and oversized bodies pass through unchanged.
-The Action schema is found through the `$ref` of the `/desktop/action` request
-body (Open Terminal 0.18 names it after its module because the Browser also has
-an `Action`); the old component names are a fallback, and the operation
-descriptions are edited even when no schema is found (`desktopActionSchema`).
+The annotated operation is `POST /desktop/manage` (`manage_desktop`). The Action
+schema is found through the `$ref` of its request body, inside the optional
+`actions` array. Open Terminal names the component after its module because the
+Browser also has an `Action`; the component names are a fallback, and the
+operation description is edited even when no schema is found
+(`desktopActionSchema`).
 The first WebSocket frame is decoded with `UseNumber`, so numeric fields such
 as `cursor` survive re-encoding (`ws.go:116`, `native_test.go:TestNativeFirstFrameKeepsLargeIntegers`).
 

@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format is based on 
 
 - The console desktop preview uses `POST /desktop/manage`. Open Terminal
   0.19.4 removed `GET /desktop/screenshot`.
+- The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without
+  this change, models got no guidance with Open Terminal 0.19.4.
 
 ## [1.3.1] - 2026-12-22
 

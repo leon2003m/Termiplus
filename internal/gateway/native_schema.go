@@ -12,10 +12,9 @@ import (
 )
 
 // schemaLimit bounds the schema body that is decoded. Open Terminal 0.16.0
-// (image/Dockerfile OPEN_TERMINAL_VERSION) serves a schema of about 24 KiB
-// (40 KiB pretty-printed), measured from the terminal image on 2026-11-10;
-// the desktop operations add a few KiB. 512 KiB keeps a margin of over 10x.
-// Larger bodies pass through unmodified.
+// served a schema of about 24 KiB (40 KiB pretty-printed), measured from the
+// terminal image on 2026-11-10; the desktop operations add a few KiB. 512 KiB
+// keeps a margin of over 10x. Larger bodies pass through unmodified.
 const schemaLimit = 512 << 10
 
 // schemaSlot admits one decode/re-encode at a time across the gateway. It is
@@ -28,7 +27,7 @@ var schemaDecodeHook func()
 // describeDesktopActions fills upstream's missing conditional field descriptions.
 // The endpoint, payload and validation stay native; models otherwise confuse
 // click/move coordinates with the optional drag destination and repeatedly get 422.
-// Open Terminal 0.16's Linux Desktop fixes its screenshot to 1280x800; the image
+// Open Terminal 0.19's Linux Desktop fixes its screenshot to 1280x800; the image
 // smoke test checks that size. Make the pixel scale explicit for vision models
 // that otherwise supply normalized 0..1000 points and repeatedly get HTTP 400.
 func describeDesktopActions(response *http.Response) error {
@@ -96,7 +95,7 @@ func describeDesktopActions(response *http.Response) error {
 	components := object(document["components"])
 	schemas := object(components["schemas"])
 	paths := object(document["paths"])
-	desktop := object(paths["/desktop/action"])
+	desktop := object(paths["/desktop/manage"])
 	fields := object(desktopActionSchema(schemas, object(desktop["post"]))["properties"])
 	for field, description := range map[string]string{
 		"action": "click, double_click, move and drag REQUIRE both x and y. Drag ALSO requires to_x and to_y. Type requires text; key requires key.",
@@ -111,13 +110,9 @@ func describeDesktopActions(response *http.Response) error {
 		}
 	}
 	coordinates := "This Linux desktop returns 1280x800 screenshots. Use RAW PIXELS: x=0..1279, y=0..799, NOT normalized 0..1000 points. Convert normalized (u,v) to (round(u*1280/1000),round(v*800/1000)); for example (500,960) becomes pixel (640,768). Recalculate after an out-of-bounds error; do not repeat the failed coordinates."
-	if operation := object(object(paths["/desktop/screenshot"])["get"]); operation != nil {
-		original, _ := operation["description"].(string)
-		operation["description"] = coordinates + "\n\n" + original
-	}
 	if operation := object(desktop["post"]); operation != nil {
 		original, _ := operation["description"].(string)
-		operation["description"] = coordinates + "\nCoordinate fields: click, double_click and move require x AND y (not to_x/to_y). Example move: {\"actions\":[{\"action\":\"move\",\"x\":20,\"y\":20}]}. Example click: {\"actions\":[{\"action\":\"click\",\"x\":500,\"y\":400}]}. Drag requires x/y for the start AND to_x/to_y for the destination. Coordinates refer to the latest screenshot.\n\n" + original
+		operation["description"] = coordinates + "\nCoordinate fields: click, double_click and move require x AND y (not to_x/to_y). Example move: {\"method\":\"update\",\"actions\":[{\"action\":\"move\",\"x\":20,\"y\":20}]}. Example click: {\"method\":\"update\",\"actions\":[{\"action\":\"click\",\"x\":500,\"y\":400}]}. Drag requires x/y for the start AND to_x/to_y for the destination. Coordinates refer to the latest screenshot.\n\n" + original
 	}
 	updated, err := json.Marshal(document)
 	if err != nil {
@@ -132,12 +127,13 @@ func describeDesktopActions(response *http.Response) error {
 }
 
 // desktopActionSchema finds the schema of one desktop action. Open Terminal
-// 0.18 defines an Action model for the desktop and another for the browser, so
+// defines an Action model for the desktop and another for the browser, so
 // FastAPI names the components after their module and the plain name is not
 // stable. The operation's request body names the right component: its
-// ActionRequest has an "actions" array of Action. The old component names are
-// only a fallback. A missing schema returns nil; the caller still edits the
-// operation descriptions.
+// ManageDesktopRequest has an optional "actions" array of Action, which the
+// schema writes as anyOf array or null. The component names are only a
+// fallback. A missing schema returns nil; the caller still edits the operation
+// description.
 func desktopActionSchema(schemas, operation map[string]any) map[string]any {
 	object := func(value any) map[string]any {
 		result, _ := value.(map[string]any)
@@ -153,9 +149,12 @@ func desktopActionSchema(schemas, operation map[string]any) map[string]any {
 	}
 	body := object(object(object(object(operation["requestBody"])["content"])["application/json"])["schema"])
 	if request := resolve(body); request != nil {
-		items := object(object(object(request["properties"])["actions"])["items"])
-		if action := resolve(items); action != nil {
-			return action
+		actions := object(object(request["properties"])["actions"])
+		variants, _ := actions["anyOf"].([]any)
+		for _, variant := range append(variants, any(actions)) {
+			if action := resolve(object(object(variant)["items"])); action != nil {
+				return action
+			}
 		}
 	}
 	if action := object(schemas["open_terminal__desktop__router__Action"]); action != nil {

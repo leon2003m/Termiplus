@@ -17,7 +17,7 @@ import (
 func TestDesktopDescriptionsPreserveNativeContract(t *testing.T) {
 	for _, name := range []string{"Action", "open_terminal__desktop__router__Action"} {
 		t.Run(name, func(t *testing.T) {
-			original := `{"components":{"schemas":{"` + name + `":{"properties":{"x":{"type":"integer","minimum":0},"to_x":{"type":"integer"}},"required":["action"],"additionalProperties":false}}},"paths":{"/desktop/action":{"post":{"description":"Native behavior","security":[{"HTTPBearer":[]}]}}}}`
+			original := `{"components":{"schemas":{"` + name + `":{"properties":{"x":{"type":"integer","minimum":0},"to_x":{"type":"integer"}},"required":["action"],"additionalProperties":false}}},"paths":{"/desktop/manage":{"post":{"description":"Native behavior","security":[{"HTTPBearer":[]}]}}}}`
 			r := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Etag": {"old"}}, Body: io.NopCloser(strings.NewReader(original))}
 			if err := describeDesktopActions(r); err != nil {
 				t.Fatal(err)
@@ -248,18 +248,18 @@ func TestSchemaPrefixDroppedOnRelease(t *testing.T) {
 	}
 }
 
-// openTerminal0189Schema has the shape Open Terminal 0.18.9 serves: the desktop
-// and the browser both define Action, so FastAPI names the components after
-// their module and the plain name is absent.
-const openTerminal0189Schema = `{"openapi":"3.1.0","components":{"schemas":{
-"open_terminal__browser__router__Action":{"properties":{"action":{"type":"string"},"x":{"type":"number"},"selector":{"type":"string"}}},
-"open_terminal__browser__router__ActionRequest":{"properties":{"actions":{"items":{"$ref":"#/components/schemas/open_terminal__browser__router__Action"},"type":"array"}}},
+// openTerminal0194Schema has the shape of Open Terminal 0.19.4, written from its
+// source (desktop/router.py, browser/router.py), not captured from a server. The
+// desktop and the browser both define Action, so FastAPI names the components
+// after their module and the plain name is absent.
+const openTerminal0194Schema = `{"openapi":"3.1.0","components":{"schemas":{
+"open_terminal__browser__router__Action":{"properties":{"action":{"type":"string"},"x":{"type":"number"},"ref":{"type":"string"}}},
+"ManageBrowserRequest":{"properties":{"actions":{"anyOf":[{"items":{"$ref":"#/components/schemas/open_terminal__browser__router__Action"},"type":"array"},{"type":"null"}]}}},
 "open_terminal__desktop__router__Action":{"additionalProperties":false,"properties":{"action":{"enum":["click","double_click","move","drag","scroll","type","key"],"type":"string"},"x":{"anyOf":[{"type":"integer","maximum":32767,"minimum":0},{"type":"null"}]},"y":{"anyOf":[{"type":"integer"},{"type":"null"}]},"to_x":{"anyOf":[{"type":"integer"},{"type":"null"}]},"to_y":{"anyOf":[{"type":"integer"},{"type":"null"}]},"text":{"anyOf":[{"type":"string"},{"type":"null"}]},"key":{"type":"string","description":"Key or combination"}},"required":["action"],"type":"object"},
-"open_terminal__desktop__router__ActionRequest":{"additionalProperties":false,"properties":{"actions":{"description":"Desktop actions to execute in order, with one final screenshot.","items":{"$ref":"#/components/schemas/open_terminal__desktop__router__Action"},"maxItems":50,"minItems":1,"type":"array"}},"required":["actions"],"type":"object"}}},
+"ManageDesktopRequest":{"additionalProperties":false,"properties":{"method":{"enum":["screenshot","update"],"type":"string"},"actions":{"anyOf":[{"items":{"$ref":"#/components/schemas/open_terminal__desktop__router__Action"},"maxItems":50,"type":"array"},{"type":"null"}]}},"required":["method"],"type":"object"}}},
 "paths":{
-"/desktop/screenshot":{"get":{"operationId":"desktop_screenshot","description":"Return an image of the same desktop the user sees."}},
-"/desktop/action":{"post":{"operationId":"desktop_action","description":"Run desktop actions.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/open_terminal__desktop__router__ActionRequest"}}}}}},
-"/browser/sessions/{id}/action":{"post":{"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/open_terminal__browser__router__ActionRequest"}}}}}}}}`
+"/desktop/manage":{"post":{"operationId":"manage_desktop","description":"Screenshot or update the same desktop the user sees.","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ManageDesktopRequest"}}}}}},
+"/browser/manage":{"post":{"operationId":"manage_browser","description":"Browser.","requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ManageBrowserRequest"}}}}}}}}`
 
 func annotate(t *testing.T, original string) map[string]any {
 	t.Helper()
@@ -276,7 +276,7 @@ func annotate(t *testing.T, original string) map[string]any {
 }
 
 func TestDesktopDescriptionsResolveActionByRequestBody(t *testing.T) {
-	document := annotate(t, openTerminal0189Schema)
+	document := annotate(t, openTerminal0194Schema)
 	schemas := document["components"].(map[string]any)["schemas"].(map[string]any)
 	desktop := schemas["open_terminal__desktop__router__Action"].(map[string]any)["properties"].(map[string]any)
 	if d, _ := desktop["to_x"].(map[string]any)["description"].(string); !strings.Contains(d, "Drag destination X ONLY") {
@@ -290,24 +290,30 @@ func TestDesktopDescriptionsResolveActionByRequestBody(t *testing.T) {
 		t.Fatal("browser Action was annotated")
 	}
 	paths := document["paths"].(map[string]any)
-	for _, p := range []string{"/desktop/screenshot", "/desktop/action"} {
-		op := paths[p].(map[string]any)
-		method := "post"
-		if p == "/desktop/screenshot" {
-			method = "get"
-		}
-		if d, _ := op[method].(map[string]any)["description"].(string); !strings.Contains(d, "RAW PIXELS") {
-			t.Fatalf("%s description not edited", p)
-		}
+	d, _ := paths["/desktop/manage"].(map[string]any)["post"].(map[string]any)["description"].(string)
+	if !strings.Contains(d, "RAW PIXELS") || !strings.Contains(d, `{"method":"update","actions":[`) {
+		t.Fatalf("manage_desktop description not edited: %s", d)
+	}
+	if d, _ := paths["/browser/manage"].(map[string]any)["post"].(map[string]any)["description"].(string); d != "Browser." {
+		t.Fatalf("manage_browser description edited: %s", d)
+	}
+}
+
+// The request body alone must lead to the Action component, without the name
+// fallbacks.
+func TestDesktopActionSchemaThroughOptionalActions(t *testing.T) {
+	renamed := strings.ReplaceAll(openTerminal0194Schema, "open_terminal__desktop__router__Action", "DesktopStep")
+	schemas := annotate(t, renamed)["components"].(map[string]any)["schemas"].(map[string]any)
+	x := schemas["DesktopStep"].(map[string]any)["properties"].(map[string]any)["x"].(map[string]any)
+	if d, _ := x["description"].(string); !strings.Contains(d, "1280x800") {
+		t.Fatalf("Action behind anyOf not annotated: %v", x)
 	}
 }
 
 func TestDesktopOperationsAnnotatedWithoutActionSchema(t *testing.T) {
-	original := `{"components":{"schemas":{}},"paths":{"/desktop/screenshot":{"get":{"description":"Shot"}},"/desktop/action":{"post":{"description":"Act"}}}}`
+	original := `{"components":{"schemas":{}},"paths":{"/desktop/manage":{"post":{"description":"Act"}}}}`
 	paths := annotate(t, original)["paths"].(map[string]any)
-	for p, method := range map[string]string{"/desktop/screenshot": "get", "/desktop/action": "post"} {
-		if d, _ := paths[p].(map[string]any)[method].(map[string]any)["description"].(string); !strings.Contains(d, "RAW PIXELS") {
-			t.Fatalf("%s description skipped when the schema is missing", p)
-		}
+	if d, _ := paths["/desktop/manage"].(map[string]any)["post"].(map[string]any)["description"].(string); !strings.Contains(d, "RAW PIXELS") {
+		t.Fatal("manage_desktop description skipped when the schema is missing")
 	}
 }
