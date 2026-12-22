@@ -1,6 +1,10 @@
 # Supported tools and integration changes
 
-This document lists the tools and integration changes that Termiplus supports. The verified baseline is **Open WebUI 0.13.0**, **Open Terminal 0.16.0** and Termiplus Workspaces plugin **0.6.0**, on 2026-11-05. This is the supported and tested inventory. It is not a promise about every later upstream version.
+This document lists the tools and integration changes that Termiplus supports. It is not a promise about every later upstream version.
+
+The tables show the **target**: **Open WebUI 0.14.3**, **Open Terminal 0.19.4** and Termiplus Workspaces plugin **0.7.0**, with 18 native tools. The target is not yet verified live.
+
+The **last live-verified baseline** is older: **Open WebUI 0.13.0**, **Open Terminal 0.16.0** and plugin **0.6.0**, on 2026-11-05. It had 23 native tools. See [verification and upgrade boundary](#verification-and-upgrade-boundary).
 
 ## Terms
 
@@ -34,8 +38,7 @@ This document lists the tools and integration changes that Termiplus supports. T
 | contract checks | The live suite `.github/scripts/native-tool-contract.py`. See [native tool validation](native-tool-validation.md#reproduce) |
 | Sysbox image checks | The script `.github/scripts/desktop-smoke.sh`. It starts the desktop image and checks its main functions |
 
-Target since the upgrade: **Open WebUI 0.14.3**, **Open Terminal 0.19.4** and plugin **0.7.0**.
-These are not yet verified live. Open WebUI calls terminal servers
+Since the upgrade, Open WebUI calls terminal servers
 Machines (`/api/v1/machines/<id>/`, `machines.connections`,
 `get_machine_tools`). The Desktop schema annotation finds the Action schema
 through the request body of `/desktop/manage`, because Open Terminal has
