@@ -64,7 +64,7 @@ The [complete supported tool inventory](tool-support.md) lists these tools in th
 
 - six plugin MCP tools
 - the `open_workspaces` panel entry and one plugin-only link
-- 23 native Open Terminal tools
+- 18 native Open Terminal tools
 
 **These items are not model tools:**
 

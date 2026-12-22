@@ -54,7 +54,7 @@ The native workspace of Open WebUI now gives Desktop, Browser, files, Git and te
 
 In Open WebUI, choose **Desktop** or **Temporary desktop**. Both include the same native desktop support. The management console for humans remains. See [native integration](docs/native-integration.md) and [tool validation](docs/native-tool-validation.md).
 
-Termiplus works through a normal terminal-server connection. It does not need a fork of the Open WebUI core. It supports **23 native model tools**. These are the tools that Open WebUI offers to its models. It also supports **7 optional Workspaces plugin methods**. These are calls of the termiplus plugin for Open WebUI. Six of these methods use the MCP server. One method is a console link. The gateway annotates the Desktop descriptions in `/openapi.json`. The workspace image has desktop and input wrappers. See [supported tools and maintained adaptations](docs/tool-support.md). That page lists the exact names, the prerequisites and the integration boundaries.
+Termiplus works through a normal terminal-server connection. It does not need a fork of the Open WebUI core. It supports **18 native model tools**. These are the tools that Open WebUI offers to its models. It also supports **7 optional Workspaces plugin methods**. These are calls of the termiplus plugin for Open WebUI. Six of these methods use the MCP server. One method is a console link. The gateway annotates the Desktop descriptions in `/openapi.json`. The workspace image has desktop and input wrappers. See [supported tools and maintained adaptations](docs/tool-support.md). That page lists the exact names, the prerequisites and the integration boundaries.
 
 ```
                         Bearer key + X-User-Id (+ X-Session-Id)
@@ -650,10 +650,6 @@ We verified the native integration locally on 2026-11-05. We used Open WebUI 0.1
 - two consecutive deterministic runs that cover all 23 published native tools
 
 The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified live (see the changelog). Open Terminal 0.19 has 18 native tools.
-
-- `make check`
-- the complete native image smoke test
-- two consecutive deterministic runs that cover all 23 published native tools
 
 See [validation scope and reproduction](docs/native-tool-validation.md) and [migration status](docs/native-integration.md). These checks do not prove that every model completes arbitrary GUI tasks.
 

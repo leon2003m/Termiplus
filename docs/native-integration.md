@@ -19,7 +19,7 @@ Termiplus is not a byte-for-byte transparent proxy:
 - The gateway annotates the Desktop OpenAPI descriptions.
 - The image supplies narrow command wrappers and startup wrappers.
 
-See the [supported tool inventory and maintained adaptations](tool-support.md). It lists all 23 native tools, seven optional plugin methods and the precise compatibility boundary.
+See the [supported tool inventory and maintained adaptations](tool-support.md). It lists all 18 native tools, seven optional plugin methods and the precise compatibility boundary.
 
 ## Terms
 
@@ -278,4 +278,4 @@ A local model that selects tools is a separate check from a model that completes
 
 The live test model has its supported vision capability enabled. To discard old connection selections and failed tool-call history, reload Open WebUI and start a new chat.
 
-The [deterministic native tool suite](native-tool-validation.md) extracts the actual Open WebUI callables. It verifies all 23 model tools without inference. This includes independent DOM observations for Desktop input and Browser input.
+The [deterministic native tool suite](native-tool-validation.md) extracts the actual Open WebUI callables. It covers all 18 model tools without inference. It has not run live with these versions. This includes independent DOM observations for Desktop input and Browser input.

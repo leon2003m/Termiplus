@@ -189,7 +189,7 @@ The tests do check the viewer metadata and the image transport. Other existing g
 
 Browser tools and user-shell tools need a UI session of Open WebUI. Without it, they return HTTP 404. The first 404 responses in the suite are intentional. Then the test runner opens a Browser session and attaches a terminal (PTY), and the suite verifies success.
 
-These 23 model tools do not include the endpoints of notebook, Git, upload and lifecycle UI. Existing native image smoke tests cover notebooks and other image capabilities separately.
+These 18 model tools do not include the endpoints of notebook, Git, upload and lifecycle UI. Existing native image smoke tests cover notebooks and other image capabilities separately.
 
 Open WebUI converts the OpenAPI specification. After this conversion, optional numeric query parameters appear as strings. The tests use this actual published contract. Also, `grep_search.include` and `glob_search.exclude` accept one string pattern. They do not accept an array. The native adapter of Open WebUI removes `display_file.page` before the terminal request. Open WebUI itself shows the viewer.
 
