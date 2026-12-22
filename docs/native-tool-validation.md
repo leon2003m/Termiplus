@@ -13,13 +13,13 @@ This document describes the tests that check the native model tools of Termiplus
 | workspace | The environment of one user. It runs in a container |
 | Desktop | The shared XFCE desktop of a workspace |
 | Browser | The native Browser tab of a chat. It runs in Chrome mode |
-| Chrome mode | The mode of a Browser session in which Open Terminal controls a real Chromium browser. The other mode is proxy mode |
+| Chrome mode | The mode of a Browser session in which Open Terminal controls a real Chromium browser. Open Terminal 0.19 has only this mode |
 | adapter | A small piece of Open WebUI code that changes the arguments of a tool call before it sends the call. The `display_file` adapter is an example |
 | DOM | The Document Object Model. It is the structure of a web page in the browser |
 | PID limit | The maximum number of processes and threads in one workspace container. The workspace policy in deploy/policies.json sets it |
 | xdotool | A Linux program that sends mouse and keyboard input to the X11 window system. The desktop image uses it for Desktop actions |
 | unknown-key warning | The warning that xdotool prints for a key name that it does not know. It still exits with success |
-| user-shell tool | A native tool that reads or writes the terminal that the user sees in the Open WebUI interface: `read_user_terminal` and `send_user_terminal_input` |
+| user-shell tool | The native tool `manage_terminal`. It reads or writes a terminal that the user can see in the Open WebUI interface |
 | UI session | A connection of the Open WebUI interface to a workspace: a terminal tab or a Browser tab. These tools need it |
 | TOKEN_FILE | A shell variable that you set in your own shell before the docker exec command. It holds the name of a file that contains the bearer token |
 | call total | The number of tool calls in the JSON report |
@@ -40,13 +40,15 @@ This document describes the tests that check the native model tools of Termiplus
 
 ## Result summary
 
-The tests cover these items:
+The script covers these items:
 
-- All **23 discovered native model tools**.
+- All **18 native model tools** that Open WebUI 0.14.3 makes from Open Terminal 0.19.4.
 - All their published top-level parameters.
 - All **7 Desktop / 11 Browser actions**.
 
 Each item has a positive test.
+
+The script has not run live with these versions. The results below are from 2026-11-05. They apply to the 23 tools of Open Terminal 0.16.0.
 
 Two consecutive full runs passed **39 cases** each. An external review followed. After the review, the final run passes **40 cases**. The final run adds a check of the live published Desktop coordinate guidance. All three runs include 51 intentionally rejected calls.
 
@@ -75,22 +77,19 @@ An HTTP success is not sufficient. The assertions check these items:
 | `replace_file_content` | Sequential and line-scoped replacements; ambiguous match leaves the file unchanged; missing file |
 | `grep_search` | Literal/regex, case folding, include filter, file-only results and result limit; malformed regex and missing path |
 | `match_files` | Ranked content match, hidden-file option and pagination parameters; blank query and missing directory |
-| `search_files` | Filename, hidden/default behavior, file/directory filters and limit; invalid type |
+| `search_files` | Filename, hidden/default behavior, file/directory filters, newest-first order and limit; invalid type and order |
 | `glob_search` | Glob, exclusion, type and limit; missing directory |
 | `display_file` | Existing/missing viewer metadata, including the `page`/`inline` arguments of the Open WebUI adapter |
-| `run_command` | CWD/environment, stdout/stderr, async start, wait/tail and nonzero exit; invalid wait |
+| `run_command` | CWD/environment, stdout/stderr, async start, wait/tail, background start and nonzero exit; invalid wait |
 | `list_processes` | Started process appears in this chat's list |
 | `get_process_status` | Completion, output, cursor and tail; missing process |
 | `send_process_input` | Real stdin round trip; exited and missing process |
 | `kill_process` | SIGTERM and SIGKILL followed by observed killed status; missing process |
-| `read_user_terminal` | Actual attached UI PTY output; no connected shell |
-| `send_user_terminal_input` | Input produces observed shell output; no connected shell |
-| `desktop_screenshot` | Decodable nonuniform 1280×800 PNG from the shared desktop |
-| `desktop_action` | Every action; left/middle/right click, all scroll directions, Unicode paste, keys, repeated unchanged-position clicks and batches; invalid fields, bounds, whole-batch preflight, unknown X11 keys and partial-batch progress |
-| `browser_tabs` | Empty initial state, selected tab and two-tab state |
-| `browser_snapshot` | Expected accessibility text and real refs, default/explicit tab; missing UI tab and unknown session |
-| `browser_screenshot` | Decodable nonuniform PNG; missing UI tab and unknown session |
-| `browser_action` | Every action, navigation history/reload, coordinates, refs and ref-based replacement, explicit tab, Unicode, buttons, scroll directions and repeated clicks; invalid URLs/keys/refs/bounds/fields, preflight and partial-batch progress |
+| `manage_terminal` | Create, view, update and delete; output of a shell with an attached UI PTY; the shell stays after a UI disconnect; missing shell and missing parameters |
+| `manage_desktop` | Screenshot as a decodable nonuniform 1280×800 PNG. Every action; left/middle/right click, all scroll directions, Unicode paste, keys, repeated unchanged-position clicks and batches; invalid method and fields, bounds, whole-batch preflight, unknown X11 keys and partial-batch progress |
+| `manage_browser` | Empty initial state, create, view, screenshot, delete, selected tab and two-tab state. Every action, navigation history/reload, coordinates, refs and ref-based replacement, explicit tab, Unicode, buttons, scroll directions and repeated clicks; invalid URLs/keys/refs/bounds/fields, unknown session, preflight and partial-batch progress |
+
+For `run_command` in a saved chat, Open WebUI watches a command that still runs. The script replaces this watcher with a test-only fixture. The real watcher starts a model reply.
 
 The tests also check the descriptions of operations and nested coordinate fields. They check the actual Open WebUI tool specifications. This check must fail in two cases:
 
@@ -118,7 +117,7 @@ The assertions observe these results:
 
 The runner is `.github/scripts/native-tool-contract.py`. Its local page and server is `.github/scripts/native-tool-fixture.py`. Both scripts run inside the existing Open WebUI backend environment.
 
-Use an existing authorized admin bearer token from a secret source. The script does not create a database user, a permanent key or an authentication setting. The script loads the existing secret file of the backend only when it must import the normal Open WebUI configuration. The script does not mint tokens.
+Use an existing authorized admin bearer token from a secret source. An Open WebUI 0.14 sign-in token lives 15 minutes. Get it immediately before the run. The script does not create a database user, a permanent key or an authentication setting. The script loads the existing secret file of the backend only when it must import the normal Open WebUI configuration. The script does not mint tokens.
 
 Copy the two scripts into the backend container. For example:
 

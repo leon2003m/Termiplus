@@ -88,7 +88,7 @@ class Tools:
         __user__: Optional[dict] = None,
     ) -> Any:
         """
-        Provision a termiplus container. This does not select a terminal connection in the chat. For a shared human/AI desktop, the user selects the workspace in Open WebUI and opens Desktop; native desktop_screenshot starts that desktop. Prefer native tools for the currently selected workspace. Persistent provisioning requires explicit human confirmation.
+        Provision a termiplus container. This does not select a terminal connection in the chat. For a shared human/AI desktop, the user selects the workspace in Open WebUI and opens Desktop; native manage_desktop starts that desktop. Prefer native tools for the currently selected workspace. Persistent provisioning requires explicit human confirmation.
         :param workspace: Name of the workspace from list_workspaces.
         :param persistent: Leave out to use the workspace's own setting.
         :param label: Optional short label for the session.
@@ -307,7 +307,7 @@ def _with_workspace_guidance(text: str) -> str:
     if changed:
         text = json.dumps(data, separators=(",", ":"))
     if desktop:
-        text += "\nUse this workspace's terminal connection in Open WebUI and open its Desktop tab. The native desktop_screenshot and desktop_action tools share that screen with the user. Provisioning a workspace does not switch the chat's connection."
+        text += "\nUse this workspace's terminal connection in Open WebUI and open its Desktop tab. The native manage_desktop tool shares that screen with the user. Provisioning a workspace does not switch the chat's connection."
     return text
 
 

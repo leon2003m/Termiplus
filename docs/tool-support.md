@@ -30,7 +30,7 @@ This document lists the tools and integration changes that Termiplus supports. T
 | allowlist | The list of tools that the MCP server accepts. The server checks it for every caller |
 | singleton links | The files `SingletonLock`, `SingletonSocket` and `SingletonCookie` that Chromium creates in its profile |
 | lease | The lock file `.open-terminal.lock` in a Chromium profile. Open Terminal holds it while it manages that profile |
-| inventory | The list of the 23 native tools with their actions and parameters |
+| inventory | The list of the 18 native tools with their actions and parameters |
 | contract checks | The live suite `.github/scripts/native-tool-contract.py`. See [native tool validation](native-tool-validation.md#reproduce) |
 | Sysbox image checks | The script `.github/scripts/desktop-smoke.sh`. It starts the desktop image and checks its main functions |
 
@@ -63,7 +63,7 @@ Therefore, "drop-in terminal-server integration" describes the connection interf
 
 The optional Workspaces plugin is our Python code. You install it through the regular Workspace → Tools extension/API of Open WebUI. It runs inside Open WebUI through that supported extension mechanism. It adds lifecycle and storage tools. It does not add another Desktop or Browser implementation. Native workspace use does not require you to select the plugin on a model.
 
-## Native model tools: 23
+## Native model tools: 18
 
 These names belong to Open Terminal. Open WebUI generates the model callables from the published OpenAPI specification of the connection. Open WebUI adds its own `display_file` adapter.
 
@@ -86,18 +86,19 @@ The paths below are native paths. A user calls them behind the policy prefix of 
 | `match_files` | `GET /files/matches` | Ranked file matching and pagination |
 | `search_files` | `GET /files/search` | Ranked filename search and file/directory filters |
 | `display_file` | `GET /files/display` | File-viewer metadata; Open WebUI also adapts `page`/`inline` |
-| `send_user_terminal_input` | `POST /api/terminals/user/input` | Input to an attached native UI shell, distinct from a command process |
-| `read_user_terminal` | `GET /api/terminals/user/output` | Read the output of that attached shell |
-| `desktop_screenshot` | `GET /desktop/screenshot` | Shared XFCE desktop PNG; Desktop capability enabled |
-| `desktop_action` | `POST /desktop/action` | Shared desktop mouse/keyboard actions |
-| `browser_tabs` | `GET /browser/tabs` | Native Browser tabs in the selected chat |
-| `browser_snapshot` | `GET /browser/snapshot` | Accessibility tree and element refs; Chrome-mode Browser tab required |
-| `browser_screenshot` | `GET /browser/screenshot` | Browser PNG; Chrome-mode Browser tab required |
-| `browser_action` | `POST /browser/action` | Browser automation; Chrome-mode Browser tab required |
+| `manage_terminal` | `POST /api/terminals/manage` | View, create, update or delete an interactive shell that the user can see. Distinct from a command process |
+| `manage_desktop` | `POST /desktop/manage` | Screenshot or update the shared XFCE desktop; Desktop capability enabled |
+| `manage_browser` | `POST /browser/manage` | View, screenshot, create, update or delete a Browser tab; Browser capability and Chromium necessary |
 
-`desktop_action` supports **7** actions: `click`, `double_click`, `move`, `drag`, `scroll`, `type`, `key`.
+Open Terminal 0.19 replaced eight earlier tools with these three `manage_*` tools. The `method` parameter selects the operation. Open WebUI adds a parameter `open` to each of the three tools. It shows the session in a tab beside the chat.
 
-`browser_action` supports **11** actions: those seven plus `navigate`, `back`, `forward`, `reload`.
+Open Terminal publishes `manage_browser` and `manage_desktop` only when the image has a browser and a desktop. The plain image has neither.
+
+`manage_desktop` supports the methods `screenshot` and `update`. An `update` supports **7** actions: `click`, `double_click`, `move`, `drag`, `scroll`, `type`, `key`.
+
+`manage_browser` supports the methods `view`, `screenshot`, `create`, `update` and `delete`. An `update` supports **11** actions: those seven plus `navigate`, `back`, `forward`, `reload`.
+
+`manage_terminal` supports the methods `view`, `create`, `update` and `delete`.
 
 Desktop coordinates are raw **1280×800 pixels** for this Linux baseline. These rules apply to the parameters:
 
@@ -111,12 +112,12 @@ Browser can use native element refs where the tool advertises them. Do not use t
 Follow these rules when you use the tools:
 
 - Keep one connection selected in one saved chat.
-- Browser automation requires a created native Browser tab in Chrome mode.
-- The user-shell tools require an attached PTY WebSocket. A terminal record without an attached PTY WebSocket is not sufficient. The tools return HTTP 404 in that case.
+- To automate the Browser, create a tab with `manage_browser` or in the Browser tab of the chat.
+- To use `manage_terminal`, create a shell with it or in the terminal tab of the chat. A shell stays open after the interface disconnects.
 
-These errors are expected: the 404 of the user-shell tools without an attached shell, and the prerequisite errors of Browser without a suitable tab. The tests cover both the positive paths and the prerequisite/error paths.
+These errors are expected: the HTTP 404 of `manage_terminal` without a shell, and the HTTP 404 of `manage_browser` without a tab. The tests cover both the positive paths and the error paths.
 
-Git, notebooks, events, app previews, Docker, LibreOffice and other installed programs are available through native UI/API features or `run_command`. They are **not additional tool names** in this 23-tool inventory. See the [behavioral contract and parameter coverage](native-tool-validation.md).
+Git, notebooks, events, app previews, Docker, LibreOffice and other installed programs are available through native UI/API features or `run_command`. They are **not additional tool names** in this 18-tool inventory. See the [behavioral contract and parameter coverage](native-tool-validation.md).
 
 ## Optional Termiplus Workspaces plugin: 7
 
@@ -154,7 +155,7 @@ The human console and the provider administration have their own authentication 
 | Connection routing and isolation | Select user/policy/chat container, create/start on demand; substitute a derived container key, strip cookies and adapt native WebSocket authentication. Discovery is shared only across equivalent runtime/image/egress/feature policies. | [gateway](../internal/gateway/gateway.go), [WebSocket relay](../internal/gateway/ws.go), lifecycle and socket-proxy boundaries |
 | OpenAPI response descriptions | Add raw-pixel dimensions, required `x/y`, drag destinations and examples to Desktop schema fields and operations. The gateway requests an uncompressed discovery response. After the rewrite, the gateway adjusts the body length and the cache validators. Endpoints, field types, required lists and native validation remain upstream. | [native_schema.go](../internal/gateway/native_schema.go), invoked by the gateway for `GET /openapi.json` |
 | Native model context | Add desktop/app availability and coordinate instructions through upstream `OPEN_TERMINAL_INFO` and execution-description settings. Configure model vision/settings through ordinary Open WebUI settings. | [base image](../image/Dockerfile), [desktop image](../image/desktop/Dockerfile), [startup](../image/start) |
-| Desktop input command behavior | Bound selected `xdotool mousemove --sync` waits by checking the actual pointer position. The wrapper turns an unknown-key warning of `xdotool` into a nonzero exit status of the command. Upstream then reports HTTP 502 and the partial progress of the actions. The model sees that error. Other command forms pass through. | [xdotool wrapper](../image/desktop/files/usr/local/bin/xdotool); changes a command used by upstream, not its Python handler |
+| Desktop input command behavior | Bound `xdotool mousemove --sync` waits by checking the actual pointer position. Open Terminal 0.19 no longer sends `--sync`. The wrapper turns an unknown-key warning of `xdotool` into a nonzero exit status of the command. Upstream then reports HTTP 502 and the partial progress of the actions. The model sees that error. Other command forms pass through. | [xdotool wrapper](../image/desktop/files/usr/local/bin/xdotool); changes a command used by upstream, not its Python handler |
 | Desktop defaults and applications | Chromium only, Dolphin, Kate, LibreOffice, XFCE Terminal, btop; wallpaper, Qt/GTK theme and dock; hide logout/switch-user/lock and unsupported menu entries. Retain valid personal settings, override inherited session/mail shortcuts, preserve malformed settings as `.invalid-*` before recovery. | [defaults.py](../image/desktop/defaults.py), [theme.py](../image/desktop/theme.py), [desktop startup](../image/desktop/files/usr/local/bin/startxfce4), [launcher compatibility](../image/desktop/files/usr/local/bin/thunar) |
 | Chromium startup recovery | At startup, `prepare.py` removes stale singleton links. It does this only for native-managed profiles whose lease it can acquire. A profile with a held lease stays unchanged. | [prepare.py](../image/desktop/prepare.py) |
 | Workspace runtime and packages | Sysbox desktop policies, private inner Docker with Compose/Buildx, developer/document tools, scientific Python and notebooks in a user venv separate from the API venv; Tini process reaping, PTY controlling-terminal and resolver startup helpers. | [image comparison](open-terminal-image-review.md), [base image](../image/Dockerfile), [desktop image](../image/desktop/Dockerfile), [bash helper](../image/bash-ctty) |
@@ -164,7 +165,9 @@ We removed these items: KasmVNC (our separate interactive desktop player), the c
 
 ## Verification and upgrade boundary
 
-The [actual Open WebUI callable suite](native-tool-validation.md) passed all 23 tools, every published top-level parameter and all 7/11 action variants. It ran 40 cases. A case is one named check. A case can make several calls that Open WebUI must reject on purpose. The suite counts these rejection calls apart from the cases, and the total was 51. It also checks the rewritten coordinate descriptions.
+On 2026-11-05, with Open WebUI 0.13.0 and Open Terminal 0.16.0, the [actual Open WebUI callable suite](native-tool-validation.md) passed all 23 tools of those versions, every published top-level parameter and all 7/11 action variants. It ran 40 cases. A case is one named check. A case can make several calls that Open WebUI must reject on purpose. The suite counts these rejection calls apart from the cases, and the total was 51. It also checks the rewritten coordinate descriptions.
+
+The suite is changed for the 18 tools of Open Terminal 0.19.4. It has not run live with these versions.
 
 A fresh DeepSeek session ran an [independent HTTP/PTY proof](../test/native-independent/INDEPENDENT_PROOF.md). It passed 42 checks, with one partial visual-viewer case and no failures.
 

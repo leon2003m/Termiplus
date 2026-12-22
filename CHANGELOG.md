@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format is based on 
   (`/api/v1/machines/<id>/proxy/...` answers 403). `/ports` still lists them.
   To preview a local app, open it in the Browser tab. This needs the desktop
   image.
+- Open Terminal 0.19 replaces the Browser, Desktop and user-terminal tools
+  with `manage_browser`, `manage_desktop` and `manage_terminal`. Update
+  prompts that name the old tools.
+- If Open WebUI reports `Not Found` for a tool after the upgrade, save the
+  machine settings again or restart Open WebUI.
 
 ### Changed
 
@@ -29,6 +34,7 @@ All notable changes to this project are documented here. The format is based on 
   0.19.4 removed `GET /desktop/screenshot`.
 - The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without
   this change, models got no guidance with Open Terminal 0.19.4.
+- The desktop context text and the plugin name the tool `manage_desktop`.
 
 ## [1.3.1] - 2026-12-22
 
