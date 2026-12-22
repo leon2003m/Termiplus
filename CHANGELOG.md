@@ -6,9 +6,6 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Upgrade notes
 
-- The desktop image no longer preinstalls `httpx`. JupyterLab 4.7 uses
-  `httpx2`. Add `httpx` to `deploy/workspace-packages.in` if your users need
-  it.
 - Open WebUI 0.14 gives a browser no token to copy. A browser session uses
   cookies only. A bearer from the sign-in API expires after 15 minutes. Use
   an API key for scripts that run longer.
