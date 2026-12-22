@@ -395,7 +395,7 @@ def wipe_home_optin(c):
         out = L.run_in(alice, "default", "ls ~/e2e/keep.txt 2>&1; echo rc=$?")
         n2 = count_snaps(alice)
         if "management console" in status_txt:
-            # Open WebUI 0.13.5 drops the panel's _meta confirmation: the server
+            # Open WebUI 0.13.5 and 0.14.3 drop the panel's _meta confirmation: the server
             # refuses (fail closed) and the panel points at the console.
             c.note("host did not pass the confirmation on; panel said %r" % status_txt)
             c.ok("without the confirmation the server refuses: data intact", "No such file" not in out, out[:100])

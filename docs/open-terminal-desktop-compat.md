@@ -8,7 +8,7 @@
 > port links and the AI admin tools.
 > Screen sharing was removed in v1.2.0. Mentions of shares below are historical.
 > Chromium is the only browser. Both default profiles use Sysbox.
-> Note: The state now uses Open WebUI 0.13.5 and Open Terminal 0.18.9.
+> Note: The state now uses Open WebUI 0.14.3 and Open Terminal 0.19.4.
 > Open WebUI now calls terminal servers "Machines" (`/api/v1/machines/<id>/`).
 > This analysis was not written again for these versions.
 > For the current contract and the migration status, see [native integration](native-integration.md),

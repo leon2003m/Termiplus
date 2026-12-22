@@ -87,7 +87,7 @@ WORKDIR /home/user
 # ones do badly. Coding agents are off: Open WebUI probes /agents on every model
 # list, which would start agent CLIs as the user. Override OPEN_TERMINAL_ENABLE_AGENTS
 # (or set the OPEN_TERMINAL_AGENTS allow-list) in the container environment. Open
-# Terminal 0.18 has no session limit by default, so the old cap of 16 is kept.
+# Terminal has no session limit by default, so the old cap of 16 is kept.
 ENV HOME=/home/user \
     USER=user \
     SHELL=/usr/local/libexec/termiplus/bash \

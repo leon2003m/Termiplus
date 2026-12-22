@@ -25,7 +25,7 @@ This document lists the tools and integration changes that Termiplus supports. T
 | exit status | The number that a command returns when it ends. Zero means success. Any other number means failure |
 | viewport | The visible area of a Browser tab |
 | persist role | The role `termiplus-persist`. A user needs it to get a persistent workspace. The operator grants it through the groups in `MCP_PERSIST_ROLES` |
-| MCP Apps | An MCP extension. A host that supports it shows a server panel inline. Open WebUI 0.13 supports it |
+| MCP Apps | An MCP extension. A host that supports it shows a server panel inline. Open WebUI 0.13 and newer support it |
 | app-only | A tool that an MCP Apps host hides from the model. Only the buttons of the panel call it |
 | allowlist | The list of tools that the MCP server accepts. The server checks it for every caller |
 | singleton links | The files `SingletonLock`, `SingletonSocket` and `SingletonCookie` that Chromium creates in its profile |
@@ -34,11 +34,11 @@ This document lists the tools and integration changes that Termiplus supports. T
 | contract checks | The live suite `.github/scripts/native-tool-contract.py`. See [native tool validation](native-tool-validation.md#reproduce) |
 | Sysbox image checks | The script `.github/scripts/desktop-smoke.sh`. It starts the desktop image and checks its main functions |
 
-Target since the upgrade: **Open WebUI 0.13.5** and **Open Terminal 0.18.9**.
-These are not yet verified live. Open WebUI 0.13.5 renamed terminal servers to
+Target since the upgrade: **Open WebUI 0.14.3**, **Open Terminal 0.19.4** and plugin **0.7.0**.
+These are not yet verified live. Open WebUI calls terminal servers
 Machines (`/api/v1/machines/<id>/`, `machines.connections`,
-`get_machine_tools`). The Desktop schema annotation now finds the Action schema
-through the request body of `/desktop/action`, because Open Terminal 0.18 has
+`get_machine_tools`). The Desktop schema annotation finds the Action schema
+through the request body of `/desktop/manage`, because Open Terminal has
 one Action model for the Desktop and one for the Browser. Coding agents are off
 in the image (`OPEN_TERMINAL_ENABLE_AGENTS=false`); see the README to enable them.
 

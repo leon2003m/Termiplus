@@ -1,6 +1,6 @@
 # Workspace tool ownership
 
-Use Open WebUI 0.13.5+ with Open Terminal 0.18.9 for these functions:
+Use Open WebUI 0.14.3+ with Open Terminal 0.19.4 for these functions:
 
 - terminal execution
 - files

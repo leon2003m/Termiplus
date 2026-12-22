@@ -1,6 +1,6 @@
 # Native Open WebUI integration
 
-Current architecture, 2026-11-05: Open WebUI 0.13 and Open Terminal 0.16 own the interaction with the workspace. The alpha checkpoint `808cc87` is the baseline from before the migration.
+Current architecture: Open WebUI 0.14 and Open Terminal 0.19 own the interaction with the workspace. The alpha checkpoint `808cc87` is the baseline from before the migration.
 
 Termiplus supplies these functions:
 
@@ -47,16 +47,23 @@ See the [supported tool inventory and maintained adaptations](tool-support.md). 
 | Sysbox | The container runtime for the desktop image |
 | alpha checkpoint | The commit `808cc87`. It is the state before the migration |
 
-## Upgrade to Open WebUI 0.13.5 and Open Terminal 0.18.9
+## Upgrade to Open WebUI 0.14.3 and Open Terminal 0.19.4
 
-Open WebUI 0.13.5 calls terminal servers "Machines". These changes apply:
+Before the upgrade, back up the Open WebUI database. Then apply these changes:
+
+- Open Terminal 0.19 replaces the Browser, Desktop and user-terminal tools with `manage_browser`, `manage_desktop` and `manage_terminal`. See [supported tools](tool-support.md).
+- The gateway reads the desktop preview through `POST /desktop/manage`.
+- The gateway finds the Desktop action schema through the request body of `/desktop/manage`. Desktop and Browser both define `Action`.
+- Open WebUI gives a browser no token to copy. A sign-in token for a script expires after 15 minutes. Use an API key for scripts that run longer.
+- Open WebUI does not proxy the ports of a machine. `/api/v1/machines/<id>/proxy/...` answers 403. `/ports` still lists the ports. To see a local app, open it in the Browser tab. This needs the desktop image.
+- Keep the machine setting "Open WebUI Access" off. Termiplus has not tested it.
+- If Open WebUI reports `Not Found` for a tool, save the machine settings again or restart Open WebUI.
+
+Since Open WebUI 0.13.5, terminal servers are called Machines:
 
 - The admin API is `/api/v1/configs/machines` (key `MACHINE_CONNECTIONS`).
 - The proxy path is `/api/v1/machines/<id>/`. Open WebUI stores the connections under `machines.connections`.
-- The old routes are gone.
 - The gateway still answers 404 on `/api/v1/*`. Open WebUI therefore treats the gateway as a plain machine.
-
-Open Terminal 0.18 moved the Desktop to `open_terminal/desktop/router.py`. Desktop and Browser both define `Action`. The gateway finds the Desktop action schema through the request body of `/desktop/action`.
 
 The first WebSocket message can carry new numeric fields (for example `cursor`). The gateway keeps them exact.
 
@@ -64,7 +71,7 @@ The image has these settings:
 
 - Coding agents are off.
 - Shells survive a disconnect. The idle stop still ends them.
-- The session limit of 16 is set again.
+- The session limit is 16.
 - A folder workspace uses the session id `folder:<id>:<user>`. Under ephemeral policies, it gets its own sandbox.
 
 Status: the tests in this repository pass. A live check with Docker is still open.

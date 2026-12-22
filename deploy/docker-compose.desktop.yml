@@ -1,6 +1,6 @@
 # Optional human console.
 # Interactive desktop, browser and app previews use the native Open WebUI
-# terminal connection (Open WebUI >=0.13, Open Terminal 0.16).
+# terminal connection (Open WebUI >=0.14, Open Terminal 0.19).
 # DESKTOP_PUBLIC_URL is the console origin. No VNC or app-forwarding port is
 # exposed.
 # Use with docker-compose.yml and docker-compose.mcp.yml.

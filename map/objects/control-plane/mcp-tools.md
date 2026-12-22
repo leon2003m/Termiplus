@@ -42,7 +42,7 @@ or the console. The audit log keeps the full error for admins
 MCP App: `internal/mcp/app.go` adds the read-only `open_workspaces` entry
 tool (model + app visible, `structuredContent`) and serves the embedded panel
 `internal/mcp/app/workspaces.html` via `resources/list|read` (authenticated).
-Open WebUI 0.13.5 drops the panel `_meta` and masks the -32010 refusal as
+Open WebUI 0.13.5 and 0.14.3 drop the panel `_meta` and mask the -32010 refusal as
 "MCP app request failed". The confirmed panel actions then fail closed. After
 such a failure the panel shows the error and marks its one "Open console"
 button in the header (`workspaces.html`, `consoleURL` from `console_url`). The

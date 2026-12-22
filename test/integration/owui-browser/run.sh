@@ -14,7 +14,7 @@
 #
 # The stack is test/integration/alpha-e2e.sh's (base + mcp + desktop + keycloak
 # overlays as shipped, Keycloak behind TLS at https://sso.test) plus Open WebUI
-# 0.13 signing in through that Keycloak at https://chat.test, a deterministic
+# 0.14 signing in through that Keycloak at https://chat.test, a deterministic
 # OpenAI-compatible stub model (stub_model.py) and Playwright (e2e.py) driving
 # Chromium. Every secret is generated here; nothing is read from a live host.
 #

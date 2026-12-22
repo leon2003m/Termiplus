@@ -1,6 +1,6 @@
 # Open Terminal standard-image comparison
 
-Note: The image now pins Open Terminal **0.18.9**. This review compares only the official **0.16.0** image. It was not repeated for 0.18.9. For 0.18.9, we checked only two items, from source: the `image/Dockerfile` environment (agents off, session cap) and the Desktop router schema names.
+Note: The image now pins Open Terminal **0.19.4**. This review compares only the official **0.16.0** image. It was not repeated for 0.19.4. For 0.19.4, we checked only three items, from source: the Python dependencies (no change from 0.18.9), the `image/Dockerfile` environment (agents off, session cap) and the Desktop router schema names.
 
 This document compares the Termiplus desktop image with the official Open Terminal image. It lists what the Termiplus image includes and where it differs on purpose.
 

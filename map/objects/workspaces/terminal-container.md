@@ -60,9 +60,9 @@ The terminal image includes small agent utilities (fd-find, rsync, bc, pipx) in
 `image/Dockerfile`. Inventory, measured growth and the unimplemented hybrid
 desktop-control/egress design are in `docs/workspace-tools.md`.
 
-`image/Dockerfile` pins Open Terminal 0.18.9 and sets `OPEN_TERMINAL_ENABLE_AGENTS=false`
+`image/Dockerfile` pins Open Terminal 0.19.4 and sets `OPEN_TERMINAL_ENABLE_AGENTS=false`
 (Open WebUI probes `/agents` on every model list) and `OPEN_TERMINAL_MAX_SESSIONS=16`
-(0.18 has no cap by default). Shells survive a client disconnect; the idle reaper
+(no cap by default). Shells survive a client disconnect; the idle reaper
 still stops the container and ends them.
 
 The former custom desktop/WebDriver/accessibility experiments are removed;

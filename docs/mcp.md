@@ -9,7 +9,7 @@ Termiplus manages these items:
 - backups
 - workspace access
 
-Open WebUI **0.13.5+** and Open Terminal **0.18.9** provide the interactive workspace. It has a terminal, files, Git, live events, Desktop, Browser automation and local app previews. See [native integration](native-integration.md).
+Open WebUI **0.14.3+** and Open Terminal **0.19.4** provide the interactive workspace. It has a terminal, files, Git, live events, Desktop and Browser automation. See [native integration](native-integration.md).
 
 ## Terms
 
@@ -296,7 +296,7 @@ Checkpoint: `808cc87`.
 To migrate, do these steps:
 
 1. Rebuild the terminal and desktop images together.
-2. Upgrade the Open WebUI tool to version 0.6.0.
+2. Upgrade the Open WebUI tool to version 0.7.0.
 3. Use the native terminal connection.
 4. Recreate the workspace containers. Use `reset_workspace`, or use `destroy_session` and then `request_session`. The new feature flags then apply.
 5. Keep the existing home volumes and backups.

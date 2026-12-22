@@ -75,8 +75,8 @@ and [backup](objects/storage/backup.md).
 
 ## Native workspace integration (2026-11-04)
 
-Open WebUI 0.13.5 + Open Terminal 0.18.9 own interactive Desktop, Browser, Git,
-files, terminals, events and app previews. Termiplus owns container isolation,
+Open WebUI 0.14.3 + Open Terminal 0.19.4 own interactive Desktop, Browser, Git,
+files, terminals and events (app previews open in the Browser tab). Termiplus owns container isolation,
 user/policy/chat routing, homes, backups, entitlements and human administration.
 See [native Desktop](processes/desktop-stream.md),
 [native app preview](processes/port-forward.md),
@@ -120,7 +120,7 @@ authored and executed native HTTP/PTY proof, with its scope and remaining visual
 limits distinguished from the actual Open WebUI callable suite.
 
 [Supported tools and adaptations](../docs/tool-support.md) is the explicit
-23-native/7-plugin inventory and integration boundary: no core Open WebUI fork,
+18-native/7-plugin inventory and integration boundary: no core Open WebUI fork,
 but intentional OpenAPI description rewriting and image command/default wrappers.
 The [frontend acceptance](../docs/reviews/2026-11-05-frontend-acceptance.md)
 records real viewer rendering, model-to-viewer delivery, download and native

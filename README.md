@@ -41,7 +41,7 @@ termiplus gives each Open WebUI user a private Open Terminal container. Each use
 
 ## Focus since Open WebUI 0.13
 
-The native workspace of Open WebUI now gives Desktop, Browser, files, Git, terminals and app previews. It does this through Open Terminal 0.18. Termiplus focuses on these areas:
+The native workspace of Open WebUI now gives Desktop, Browser, files, Git and terminals. It does this through Open Terminal. Termiplus focuses on these areas:
 
 - isolation of the workspace of each user
 - routing of requests to that workspace
@@ -137,6 +137,8 @@ internal/netpolicy/         admin network policy: validation, persistence, confi
 
 The current stable release is **1.3.1** on `main`. It is a security release. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9. It builds with Go 1.27.5, updates Keycloak to 26.8.4 and the Debian and PostgreSQL base images, and adds the hardening fixes for the socket proxy, the gateway, the MCP listener and the host firewall. Before you upgrade, read the upgrade notes in [the changelog](CHANGELOG.md#131---2026-12-22): Docker Engine 26.0 or newer is now required, and the host needs the new `termiplus-firewall-boot.service` unit. See the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
 
+The next release targets Open WebUI 0.14.3 and Open Terminal 0.19.4. Before you use it, read the upgrade notes under `Unreleased` in [the changelog](CHANGELOG.md).
+
 To use the published images, set these values in `deploy/.env`:
 
 ```dotenv
@@ -161,7 +163,7 @@ Requirements:
 
 - A Linux VM
 - Docker Engine 26.0 or newer, and Sysbox for the bundled desktop policies. `deploy/setup-alpha.sh` refuses an older engine. `deploy/firewall.sh` refuses it while the `ot-offline` network exists. Older engines send DNS queries from internal networks to the host resolvers (CVE-2024-29018), so an offline workspace could leak data
-- Open WebUI 0.13.5+ and Open Terminal 0.18.9
+- Open WebUI 0.14.3+ and Open Terminal 0.19.4
 - Go 1.24+ for the Go checks
 
 ```bash
@@ -176,8 +178,8 @@ docker info | grep -i runtimes                       # must list sysbox-runc for
 #    terminals resolve with or without it.
 
 # 2. Build the base and complete workspace (pin your deployed image by digest)
-docker build -t ot-terminal:0.18.9 image/
-image/build-desktop.sh ot-desktop:0.18.9 ot-terminal:0.18.9
+docker build -t ot-terminal:0.19.4 image/
+image/build-desktop.sh ot-desktop:0.19.4 ot-terminal:0.19.4
 #    The desktop packages: see docs/workspace-packages.md. To change them, edit
 #    deploy/workspace-packages.in and run make lock-python before this build.
 
@@ -195,7 +197,7 @@ done
 # 4. Settings for compose (deploy/.env is gitignored)
 cat > deploy/.env <<ENV
 TERMIPLUS_VERSION=local   # required: tag for the images that --build creates
-TERMINAL_IMAGE=ot-desktop:0.18.9
+TERMINAL_IMAGE=ot-desktop:0.19.4
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV
 
@@ -258,14 +260,14 @@ Open WebUI also sends a few requests without a user: a connection check, the Ope
 
 ## Native Desktop and Browser
 
-Use Open WebUI **0.13.5+** and the bundled Open Terminal **0.18.9** image. Native machine connections give Desktop, Browser, files, Git, events and local app previews. Before Open WebUI 0.13.5, these were called terminal servers. Termiplus gives isolation, routing by user and chat, homes and lifecycle.
+Use Open WebUI **0.14.3+** and the bundled Open Terminal **0.19.4** image. Native machine connections give Desktop, Browser, files, Git and events. To see a local app, open it in the Browser tab. Open WebUI 0.14 does not proxy the ports of a machine. Before Open WebUI 0.13.5, these were called terminal servers. Termiplus gives isolation, routing by user and chat, homes and lifecycle.
 
 Open WebUI 0.13.5 renamed "Terminals" to "Machines" (admin API `/api/v1/configs/machines`, proxy `/api/v1/machines/<id>/`). The gateway URL and key are unchanged.
 
-These are the Open Terminal 0.18 settings in the image:
+These are the Open Terminal settings in the image:
 
 - Coding agents are off (`OPEN_TERMINAL_ENABLE_AGENTS=false`). Open WebUI asks for them on every model list. That would start agent CLIs as the user. To allow some, set `OPEN_TERMINAL_ENABLE_AGENTS=true` in the container environment. Optionally, also set `OPEN_TERMINAL_AGENTS=claude-code,codex`.
-- Each container has at most 16 terminal sessions (`OPEN_TERMINAL_MAX_SESSIONS=16`). Open Terminal 0.18 has no limit by default.
+- Each container has at most 16 terminal sessions (`OPEN_TERMINAL_MAX_SESSIONS=16`). Open Terminal has no limit by default.
 - Shells survive a client disconnect. The idle timeout of the gateway still stops an idle container. That ends its shells and background jobs.
 - A folder workspace sends the session id `folder:<id>:<user>`. Under an ephemeral policy it gets its own sandbox. It does not get the sandbox of a chat in that folder.
 
@@ -647,7 +649,7 @@ We verified the native integration locally on 2026-11-05. We used Open WebUI 0.1
 - the complete native image smoke test
 - two consecutive deterministic runs that cover all 23 published native tools
 
-The move to Open WebUI 0.13.5 and Open Terminal 0.18.9 is not yet verified live (see the changelog).
+The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified live (see the changelog). Open Terminal 0.19 has 18 native tools.
 
 - `make check`
 - the complete native image smoke test

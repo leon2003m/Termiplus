@@ -21,6 +21,11 @@ All notable changes to this project are documented here. The format is based on 
   prompts that name the old tools.
 - If Open WebUI reports `Not Found` for a tool after the upgrade, save the
   machine settings again or restart Open WebUI.
+- Back up the Open WebUI database before you upgrade Open WebUI.
+- Keep the machine setting "Open WebUI Access" off. Termiplus has not tested
+  it.
+- The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified
+  live.
 
 ### Changed
 

@@ -20,7 +20,7 @@ The guide does not replace [SECURITY.md](../SECURITY.md) or the [deployment guid
 | home | The Docker volume at `/home/user` of one user |
 | egress | Network traffic that leaves a workspace |
 | entitlement | The permission of a user or group to use a workspace |
-| connection | The link from OWUI to one gateway policy. OWUI 0.13.5 calls it a machine |
+| connection | The link from OWUI to one gateway policy. OWUI calls it a machine since 0.13.5 |
 | SSO | Single sign-on. One identity provider signs the user in |
 | OIDC | OpenID Connect. The protocol of the SSO sign-in |
 | API | Application programming interface. A way for programs to send requests to a service |
@@ -125,7 +125,7 @@ An administrator of Open WebUI can:
 - see chats, files and prompts of users, depending on the settings of the instance. Check the OWUI documentation for the settings of your version.
 - change connections, tool servers, functions and tools. A changed tool or function runs with the rights of OWUI and can see the data that passes through it.
 - change the access grants of connections.
-- read the gateway key in the connection settings, if OWUI shows it to admins (not verified for 0.13.5). The key allows access as any user.
+- read the gateway key in the connection settings, if OWUI shows it to admins (not verified for 0.13.5 or 0.14.3). The key allows access as any user.
 
 ### What a workspace user can still do
 
@@ -178,7 +178,7 @@ Anyone who has the gateway key can act as any user. Add the termiplus connection
 
 1. Pin the Open WebUI image by version or digest.
 2. Run the browser end-to-end test (`test/integration/owui-browser/run.sh`) against the new version before production. It covers the terminal, the Desktop, the Browser and the file browser.
-3. Read the release notes for changes to terminals and machines. See [Native integration](native-integration.md#upgrade-to-open-webui-0135-and-open-terminal-0189).
+3. Read the release notes for changes to terminals and machines. See [Native integration](native-integration.md#upgrade-to-open-webui-0143-and-open-terminal-0194).
 
 ### 4. Keep one API key per service
 
@@ -191,11 +191,13 @@ Termiplus uses separate secrets. Never reuse one for another purpose. See the [s
 - Keep the secrets outside the checkout (`TERMIPLUS_SECRETS_DIR`). Rotate them on a schedule and after any suspected leak.
 - Never type a secret into a chat. The model and the OWUI admin can read it.
 
-### 5. Known gap: folder defaults and machine access in OWUI 0.13.5
+### 5. Known gap: folder defaults and machine access in OWUI
 
-In OWUI 0.13.5, a folder can name a model and a machine as defaults. These defaults are only **preselected** in the interface. They are not enforced. A client can send its own `folder_id` with a request. OWUI then does not apply the `machine_id` check that you expect from the folder. A user can reach a machine through a different folder id, or without a folder.
+This applies to OWUI 0.13.5 and 0.14.3. We read it in the source code. We did not test it live.
 
-Termiplus does not fix this in OWUI. It can only check what the gateway receives. A folder workspace reaches the gateway with the session id `folder:<id>:<user>`. See [Native integration](native-integration.md#upgrade-to-open-webui-0135-and-open-terminal-0189).
+In OWUI, a folder can name a model and a machine as defaults. These defaults are only **preselected** in the interface. They are not enforced. A client can send its own `folder_id` with a request. OWUI then does not apply the `machine_id` check that you expect from the folder. A user can reach a machine through a different folder id, or without a folder.
+
+Termiplus does not fix this in OWUI. It can only check what the gateway receives. A folder workspace reaches the gateway with the session id `folder:<id>:<user>`. See [Native integration](native-integration.md#upgrade-to-open-webui-0143-and-open-terminal-0194).
 
 Do not use folder defaults as an access control. To separate machines:
 
