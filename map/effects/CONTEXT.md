@@ -16,7 +16,7 @@ Find the row for what you are changing. Open the cards it names, read their **If
 | An MCP tool (add, gate, confirm) | [MCP tools](../objects/control-plane/mcp-tools.md), [mcp-tool-call](../processes/mcp-tool-call.md), [Audit log](../objects/control-plane/audit-log.md) | the Open WebUI plugin and the console list tools by name |
 | Identity mapping, entitlements, roles | [IdentityStore](../objects/identity/identity-store.md), [Entitlements](../objects/identity/entitlements.md), [Principal](../objects/identity/principal.md), [Directory](../objects/identity/directory.md) | fail closed; Keycloak group names are referenced by live realms |
 | Native Desktop | [desktop-stream](../processes/desktop-stream.md) | owner Desktop uses Open WebUI |
-| Native app previews | [port-forward](../processes/port-forward.md) | Open Terminal Browser owns app proxying; the custom forward listener is removed |
+| Native app previews | [port-forward](../processes/port-forward.md) | Open WebUI 0.14.3 refuses `/api/v1/machines/<id>/proxy/...` with 403; local apps open in the Browser tab. The custom forward listener is removed |
 | Backups, archives, departure | [Backup](../objects/storage/backup.md), [Departed](../objects/control-plane/departed.md), [user-departure](../processes/user-departure.md) | user data retention; `ALLOW_HOME_REMOVE` |
 | Compose files, overlays, env names | [Compose overlays](../objects/config/compose-overlays.md) | live hosts combine overlays and a local override (below) |
 | Release workflow, image names, CHANGELOG headings | [release](../processes/release.md) | the maintainer tags; agents never do |
