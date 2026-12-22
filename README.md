@@ -135,13 +135,13 @@ internal/netpolicy/         admin network policy: validation, persistence, confi
 
 ## Release images
 
-The current stable release is **1.3.0** on `main`. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9. It pins the supply chain (Python lock files with hashes, a Go build image pinned by digest, a required `TERMIPLUS_VERSION`) and lets server admins choose the workspace Python packages. See [the changelog](CHANGELOG.md#130---2026-12-09) and the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
+The current stable release is **1.3.1** on `main`. It is a security release. It targets Open WebUI 0.13.5 and Open Terminal 0.18.9. It builds with Go 1.27.5, updates Keycloak to 26.8.4 and the Debian and PostgreSQL base images, and adds the hardening fixes for the socket proxy, the gateway, the MCP listener and the host firewall. Before you upgrade, read the upgrade notes in [the changelog](CHANGELOG.md#131---2026-12-22): Docker Engine 26.0 or newer is now required, and the host needs the new `termiplus-firewall-boot.service` unit. See the [deployment guide](docs/deploy-alpha.md) for notes on installation and upgrade. The security warning of the project above still applies.
 
 To use the published images, set these values in `deploy/.env`:
 
 ```dotenv
-TERMIPLUS_VERSION=1.3.0
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.0
+TERMIPLUS_VERSION=1.3.1
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.1
 ```
 
 Follow these rules for published images:

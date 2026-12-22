@@ -60,7 +60,7 @@ TERMIPLUS_SECRETS_DIR=/opt/docker/termiplus/secrets \
 WEBUI_URL=https://chat.example.com \
 KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 DESKTOP_PUBLIC_URL=https://desk.example.com \
-TERMIPLUS_VERSION=1.3.0 \
+TERMIPLUS_VERSION=1.3.1 \
 deploy/setup-alpha.sh
 sudo chown -R 65534:65534 deploy/mcp-data deploy/backups
 ```
@@ -99,7 +99,7 @@ Open WebUI and the oauth2-proxies must reach the issuer (`KEYCLOAK_PUBLIC_URL/re
 For the published amd64 desktop, set this value in `deploy/.env` after you run setup. `setup-alpha.sh` has already written `TERMIPLUS_VERSION`. Change it there if the tag is wrong. A re-run of the script keeps this line:
 
 ```dotenv
-TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.0
+TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.1
 ```
 
 When you pin deployed images, prefer digest references. The release assets list the digests.

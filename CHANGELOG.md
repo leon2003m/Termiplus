@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-22
+
+### Upgrade notes
+
+- Docker Engine 26.0 or newer is required. `deploy/setup-alpha.sh` and
+  `deploy/firewall.sh` refuse to run on an older engine while `ot-offline`
+  exists. Check with `docker version --format '{{.Server.Version}}'`.
+- Install and enable the new unit `deploy/termiplus-firewall-boot.service`
+  on the host, as the other firewall units. It blocks sandbox traffic after
+  a reboot until the full firewall rules apply.
+- The socket proxy now refuses to start when `ALLOWED_RUNTIMES` names a
+  runtime other than `runsc`, `sysbox-runc` or `io.containerd.runsc.*`.
+- With `MCP_AUTH=proxy`, the MCP listener answers only `mcp-oidc`. If your
+  oauth2-proxy service has another name, set `MCP_TRUSTED_PEER`.
+- Keycloak moves to 26.8.4. Back up the Keycloak database before the
+  upgrade.
+
 ### Added
 
 - Nightly upstream updates: `scripts/upstream-check.sh` detects new Open WebUI and Open Terminal releases and rewrites the pins. `scripts/nightly.sh` runs the checks and the browser E2E in a disposable VM, merges a green bump to `dev` and can deploy it. `deploy/live-update.sh` deploys a commit to a running stack and rolls back (images and config files) when the health checks fail. After an Open Terminal bump it regenerates the shipped Python locks in the bump commit. The merge waits for the required CI contexts and never outlasts the hard stop, then merges locally under the maintainer identity (the Forgejo merge API would write the bot identity); the idle guard ignores the login screen and fails closed. See [docs/nightly-updates.md](docs/nightly-updates.md).
