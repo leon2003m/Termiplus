@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HERE="$ROOT/test/integration/oidc"
 P="tp-oidc-it"
-KC_IMAGE="quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
+KC_IMAGE="quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"
 MCP_IMAGE="termiplus-mcp:oidc-it"
 ISSUER="http://keycloak:8080/realms/termiplus"
 WORK="$(mktemp -d)"
