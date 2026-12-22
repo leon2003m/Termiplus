@@ -288,7 +288,8 @@ native() {
   docker exec tp-a2e-client curl -s -m 120 -H "Authorization: Bearer $GWKEY" \
     -H "X-User-Id: $1" -H 'X-Session-Id: saved-chat' "http://gateway:8080/p/desk/$2" "${@:3}"
 }
-code="$(native owui-alice desktop/screenshot -o /tmp/native-desktop.png -w '%{http_code}')"
+code="$(native owui-alice desktop/manage -H 'Content-Type: application/json' -d '{"method":"screenshot"}' \
+  -o /tmp/native-desktop.png -w '%{http_code}')"
 check "native Desktop screenshot works in the sandbox" "$(is "$code" 200)" "$code"
 out="$(native owui-alice files/cwd)"
 check "the same native connection exposes files" "$(has "$out" cwd)" "$out"
