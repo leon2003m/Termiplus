@@ -3,7 +3,7 @@
 # the sandbox, not on the host.
 # The base is pinned to a tag and digest; Updatecli refreshes the digest
 # (updatecli.d/docker-images.yaml).
-ARG BASE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG BASE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 FROM ${BASE}
 
 ARG OPEN_TERMINAL_VERSION=0.18.9
