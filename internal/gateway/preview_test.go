@@ -408,3 +408,70 @@ func TestBlankPreviewOfYoungDesktopIsStarting(t *testing.T) {
 		t.Fatalf("old black: %d %v", code, hd)
 	}
 }
+
+// Open Terminal 0.18 has no /desktop/manage. Only 404 and 405 select the old
+// route.
+func TestDesktopPreviewFallsBackForOlderWorkspace(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manage   int
+		want     int
+		fallback bool
+	}{
+		{"not found", http.StatusNotFound, http.StatusOK, true},
+		{"method not allowed", http.StatusMethodNotAllowed, http.StatusOK, true},
+		{"server error", http.StatusInternalServerError, http.StatusBadGateway, false},
+		{"redirect", http.StatusFound, http.StatusBadGateway, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var h *harness
+			h = newHarness(t, withDesktop(&h))
+			_, body := h.control(t, http.MethodPost, "sessions", testControlKey, "alice", `{"workspace":"desk"}`)
+			var session sessionInfo
+			_ = json.Unmarshal([]byte(body), &session)
+			inst := h.g.mgr.streamTarget(session.ID, "alice")
+			if inst == nil {
+				t.Fatal("missing desktop")
+			}
+			var frame bytes.Buffer
+			painted := image.NewRGBA(image.Rect(0, 0, 320, 200))
+			for y := 150; y < 200; y++ {
+				for x := 0; x < 320; x++ {
+					painted.Set(x, y, color.RGBA{180, 190, 200, 255})
+				}
+			}
+			_ = png.Encode(&frame, painted)
+			var old atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+h.g.mgr.containerKey(inst.name) || r.Header.Get("X-User-Id") != "alice" {
+					t.Error("wrong execution auth")
+				}
+				if r.URL.Path == "/desktop/manage" {
+					w.Header().Set("Location", "/desktop/screenshot")
+					w.WriteHeader(tc.manage)
+					return
+				}
+				if r.Method != http.MethodGet || r.URL.Path != "/desktop/screenshot" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				old.Add(1)
+				_, _ = w.Write(frame.Bytes())
+			}))
+			defer server.Close()
+			orig := h.g.mgr.addrFor
+			h.g.mgr.addrFor = func(name string, port int) string {
+				if name == inst.name {
+					return strings.TrimPrefix(server.URL, "http://")
+				}
+				return orig(name, port)
+			}
+			status, _ := h.control(t, http.MethodGet, "preview/"+session.ID, testControlKey, "alice", "")
+			if status != tc.want {
+				t.Fatalf("status %d, want %d", status, tc.want)
+			}
+			if got := old.Load() == 1; got != tc.fallback {
+				t.Fatalf("old route used: %v", got)
+			}
+		})
+	}
+}

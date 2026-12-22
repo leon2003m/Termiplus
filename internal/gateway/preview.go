@@ -143,16 +143,18 @@ func (g *Gateway) capturePreview(ctx context.Context, inst *instance, work *prev
 	defer cancelFetch()
 	// Open Terminal 0.19 serves every desktop call on POST /desktop/manage. The
 	// request model forbids unknown fields.
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodPost, "http://"+g.mgr.addrFor(inst.name, g.mgr.port)+"/desktop/manage", strings.NewReader(`{"method":"screenshot"}`))
+	resp, err := g.fetchScreenshot(fetchCtx, inst, http.MethodPost, "/desktop/manage", `{"method":"screenshot"}`)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+g.mgr.containerKey(inst.name))
-	req.Header.Set("X-User-Id", inst.userID)
-	resp, err := previewClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch screenshot: %w", err)
+	// A workspace that still runs an Open Terminal 0.18 image during an upgrade
+	// has no manage route until it is recreated. Both calls share fetchCtx.
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		_ = resp.Body.Close()
+		resp, err = g.fetchScreenshot(fetchCtx, inst, http.MethodGet, "/desktop/screenshot", "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -172,4 +174,27 @@ func (g *Gateway) capturePreview(ctx context.Context, inst *instance, work *prev
 	}
 	defer work.ImageReady()
 	return preview.Thumbnail(data)
+}
+
+// fetchScreenshot sends one screenshot request to the workspace. The caller
+// closes the response body.
+func (g *Gateway) fetchScreenshot(ctx context.Context, inst *instance, method, path, body string) (*http.Response, error) {
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+g.mgr.addrFor(inst.name, g.mgr.port)+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+g.mgr.containerKey(inst.name))
+	req.Header.Set("X-User-Id", inst.userID)
+	resp, err := previewClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch screenshot: %w", err)
+	}
+	return resp, nil
 }

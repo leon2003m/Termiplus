@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format is based on 
 - Back up the Open WebUI database before you upgrade Open WebUI.
 - Keep the machine setting "Open WebUI Access" off. Termiplus has not tested
   it.
+- A workspace that still runs an Open Terminal 0.18.9 image keeps its console
+  preview. Recreate it to get the new tools.
 - The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified
   live.
 

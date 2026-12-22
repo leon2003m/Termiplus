@@ -22,7 +22,11 @@ Kasm server, VNC password, owner stream listener, player or port 6901 exists.
 Source: `image/Dockerfile`, `image/desktop/Dockerfile`.
 
 Console previews use the native `POST /desktop/manage` screenshot method with
-`X-User-Id` (`internal/gateway/preview.go:capturePreview`),
+`X-User-Id` (`internal/gateway/preview.go:capturePreview`). A workspace that
+still runs an Open Terminal 0.18.9 image answers that route with 404 or 405. Only
+for these two statuses, the gateway reads `GET /desktop/screenshot` with the same
+headers, deadline and size limit
+(`preview_test.go:TestDesktopPreviewFallsBackForOlderWorkspace`). The previews use
 320-pixel normalization and a 30-second cache. A frame captured in the first
 2 minutes after a start stays valid for 3 seconds only
 (`internal/gateway/preview.go:previewTTL`). The frame time is taken before the
