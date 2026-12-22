@@ -63,7 +63,7 @@ jobs:
   fuzz:
     runs-on: docker
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -84,7 +84,7 @@ jobs:
   test:
     runs-on: docker
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -113,7 +113,7 @@ jobs:
     runs-on: docker
     # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -139,7 +139,7 @@ jobs:
     runs-on: docker
     # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 20
     steps:
       - name: Checkout (all branches and tags)
@@ -166,7 +166,7 @@ jobs:
     runs-on: docker
     # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
     timeout-minutes: 20
     steps:
       - name: Checkout

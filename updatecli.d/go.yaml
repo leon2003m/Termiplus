@@ -124,10 +124,11 @@ targets:
     {{- end }}
     spec:
       file: .forgejo/workflows/ci.yml
-      # The test (20 min) and govulncheck (10 min) images; the lint image
-      # (15 min) is held back by hand.
-      matchpattern: '(dockerhub/library/golang:)[0-9.]+(-bookworm\n    timeout-minutes: (?:10|20))'
-      replacepattern: '${1}{{ source "minor" }}${2}'
+      # The test (20 min) and govulncheck (10 min) images. The digest pin
+      # makes the runner use this image, not an old copy of the tag in its
+      # cache.
+      matchpattern: '(dockerhub/library/golang:)[0-9.]+(-bookworm)@sha256:[0-9a-f]{64}(\n    timeout-minutes: (?:10|20))'
+      replacepattern: '${1}{{ source "minor" }}${2}@{{ source "golang-image" }}${3}'
   workflow-version:
     name: 'Go {{ source "go" }} tarball'
     kind: file
