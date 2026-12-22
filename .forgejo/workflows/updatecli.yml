@@ -41,8 +41,8 @@ env:
   UPDATECLI_VERSION: "0.123.0"
   UPDATECLI_SHA256: "a0cc40caee73c6efb217762a94ab90ef57617b651409d0077524f13cc07e0760"
   # Go is needed by Updatecli's golang/gomod autodiscovery and `go mod tidy`.
-  GO_VERSION: "1.27.4"
-  GO_SHA256: "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+  GO_VERSION: "1.27.5"
+  GO_SHA256: "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
 
 jobs:
   updatecli:
