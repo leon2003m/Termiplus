@@ -83,17 +83,16 @@ def run_check(cid):
 def login(user):
     key = "ctx-" + user
     if key not in S:
-        ctx, page, tok = L.sso_login(S["browser"], user)
-        S[key] = (ctx, page, tok)
-        S["ids"][user] = L.whoami(tok).get("id", "")
+        ctx, page = L.sso_login(S["browser"], user)
+        S[key] = (ctx, page)
+        S["ids"][user] = L.whoami(page).get("id", "")
     return S[key]
 
 
 def fresh_page(user):
     """A new tab in the user's signed-in context."""
-    ctx, _, tok = login(user)
-    page = ctx.new_page()
-    return page, tok
+    ctx, _ = login(user)
+    return ctx.new_page()
 
 
 def uid(user):
@@ -110,7 +109,7 @@ def chat(user, script, terminal=None, tools=True, timeout=240, shot=None, extra_
     The terminal picker is clicked in the UI when ui_select is set; otherwise the
     selection Open WebUI itself remembers (localStorage, see L.remember_terminal) is set,
     which keeps the many chats of one check short."""
-    page, tok = fresh_page(user)
+    page = fresh_page(user)
     url_tools = ["server:mcp:termiplus"] if tools else []
     url_tools += extra_tools or []
     url = L.CHAT + "/?models=stub" + ("&tools=" + ",".join(url_tools) if url_tools else "")
@@ -220,7 +219,6 @@ def term_out(txt):
 @check("00_bootstrap", "Bootstrap: local admin, terminal and native MCP connections, stub model")
 def bootstrap(c):
     tok = L.admin_token()
-    S["admin"] = tok
     L.register_connections(tok)
     code, d = L.owui("GET", "/api/v1/machines/", None, tok)
     ids = sorted(x["id"] for x in d) if code == 200 else []
@@ -245,9 +243,9 @@ def bootstrap(c):
 @check("01_sso", "SSO login through Keycloak in the browser (normal and entitled user)")
 def sso(c):
     for user, groups in (("bob", set()), ("alice", {"termiplus-persist"}), ("root", {"termiplus-admin"})):
-        ctx, page, tok = L.sso_login(S["browser"], user)
-        S["ctx-" + user] = (ctx, page, tok)
-        who = L.whoami(tok)
+        ctx, page = L.sso_login(S["browser"], user)
+        S["ctx-" + user] = (ctx, page)
+        who = L.whoami(page)
         S["ids"][user] = who.get("id", "")
         img = L.shot(page, "01_sso_%s" % user)
         c.ok("%s signs in through Keycloak and lands in Open WebUI as %s" % (user, who.get("email")),
@@ -672,7 +670,7 @@ def console(c):
     url = [h for h in hrefs if "desk.test/ui" in h]
     c.ok("the plugin's open_console returns the console URL (a link in the chat)", bool(url), "%s %s" % (hrefs[:4], done_text(txt)[:200]))
     page.close()
-    ctx, p0, _ = login("alice")
+    ctx, _ = login("alice")
     cp = ctx.browser.new_context(ignore_https_errors=True, viewport={"width": 1400, "height": 1000}, locale="en-US")
     page = cp.new_page()
     page.goto("https://desk.test/ui/")
@@ -764,7 +762,7 @@ def firewall(c):
     page.close()
 
 
-@check("07_desktop_tab", "Open WebUI desktop tab: screenshot, file browser, app/port preview, Kate")
+@check("07_desktop_tab", "Open WebUI desktop tab: screenshot, file browser, port list, blocked port proxy, Kate")
 def desktop_tab(c):
     alice = uid("alice")
     page, txt, img = chat("alice", run_cmd_script("echo seed > ~/e2e-seed.txt; echo ok"), terminal="Desktop", tools=False)
@@ -821,16 +819,23 @@ def desktop_tab(c):
     page.wait_for_timeout(3000)
     c.ok("screenshot with Kate open", bool(L.shot(page, "07_desktop_kate")), "")
     page.close()
-    # App / port preview through Open WebUI's terminal proxy.
+    # A listening app: Open WebUI lists the port but does not proxy it.
     L.run_in(alice, "default", "pkill -f 'http.server 301[7]'; echo preview-ok > /tmp/index.html; echo ready")
     # As a model's run_command would: the app is a child of Open Terminal's process, so /ports finds it.
     L.native(alice, "default", "execute?wait=0", "POST", {"command": "cd /tmp && python3 -m http.server 3017 --bind 127.0.0.1"}, session="saved-chat")
     time.sleep(4)
-    _, tok = fresh_page("alice")
-    code, d = L.owui("GET", "/api/v1/machines/tp-default/ports", None, tok)
+    page = fresh_page("alice")
+    L.open_app(page)
+    code, d = L.page_api(page, "GET", "/api/v1/machines/tp-default/ports")
     c.ok("Open WebUI's /ports lists the running app", code == 200 and "3017" in json.dumps(d), "%s %s" % (code, str(d)[:200]))
-    code, d, _ = L.http("GET", L.CHAT + "/api/v1/machines/tp-default/proxy/3017/", None, {"Authorization": "Bearer " + tok}, raw=True)
-    c.ok("app preview through Open WebUI's proxy returns the page", code == 200 and b"preview-ok" in d, "%s %s" % (code, d[:150]))
+    # Open WebUI 0.14 opens a machine's ports only in the machine's own Browser,
+    # never on its own origin.
+    code, d = L.page_api(page, "GET", "/api/v1/machines/tp-default/proxy/3017/")
+    c.ok("Open WebUI refuses to proxy the app port (403 'Path not allowed')", code == 403 and "Path not allowed" in json.dumps(d), "%s %s" % (code, str(d)[:150]))
+    # Test-only oracle: the 403 above is Open WebUI's, the app itself answers.
+    code, d, _ = L.native(alice, "default", "proxy/3017/", raw=True)
+    c.ok("the app answers on the gateway's own route (test oracle)", code == 200 and b"preview-ok" in d, "%s %s" % (code, d[:150]))
+    page.close()
 
 
 def cold_run(c, timeout_s, stress=False):
@@ -854,7 +859,7 @@ def cold_run(c, timeout_s, stress=False):
     t_kc = time.time()
     for attempt in range(3):
         try:
-            ctx, page0, tok = L.sso_login(S["browser"], "alice", timeout=240)
+            ctx, _ = L.sso_login(S["browser"], "alice", timeout=240)
             break
         except Exception:
             if attempt == 2:
@@ -1132,8 +1137,6 @@ def main():
     with sync_playwright() as p:
         S["browser"] = p.chromium.launch(args=["--no-sandbox"])
         try:
-            if "00_bootstrap" not in want and "admin" not in S:
-                S["admin"] = L.admin_token()
             for cid in ORDER:
                 if cid in want or (cid == "00_bootstrap" and cid not in want and False):
                     run_check(cid)

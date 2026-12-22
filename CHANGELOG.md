@@ -9,6 +9,13 @@ All notable changes to this project are documented here. The format is based on 
 - The desktop image no longer preinstalls `httpx`. JupyterLab 4.7 uses
   `httpx2`. Add `httpx` to `deploy/workspace-packages.in` if your users need
   it.
+- Open WebUI 0.14 gives a browser no token to copy. A browser session uses
+  cookies only. A bearer from the sign-in API expires after 15 minutes. Use
+  an API key for scripts that run longer.
+- Open WebUI 0.14 no longer proxies the ports of a machine
+  (`/api/v1/machines/<id>/proxy/...` answers 403). `/ports` still lists them.
+  To preview a local app, open it in the Browser tab. This needs the desktop
+  image.
 
 ### Changed
 

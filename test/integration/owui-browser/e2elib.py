@@ -96,6 +96,11 @@ def owui(method, path, body=None, token=None, timeout=120):
 
 
 def admin_token():
+    """A fresh bearer of the local bootstrap admin, for the harness API client.
+
+    Open WebUI 0.14 returns the bearer in the sign-in body only to a client that
+    sends no browser headers. It lives 15 minutes (ACCESS_TOKEN_MAX_AGE) and
+    cannot be renewed. Call this again for each phase; never store the result."""
     code, d = owui("POST", "/api/v1/auths/signin", {"email": ADMIN["email"], "password": ADMIN["password"]})
     if code != 200:
         code, d = owui("POST", "/api/v1/auths/signup", {**ADMIN, "profile_image_url": "/user.png"})
@@ -234,7 +239,7 @@ def shot(page, name, full=False):
 
 
 def sso_login(browser, user, timeout=90):
-    """Sign in through Keycloak in a fresh context; returns (context, page, owui token)."""
+    """Sign in through Keycloak in a fresh context; returns (context, page)."""
     ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 1400, "height": 1000}, locale="en-US", timezone_id="UTC")
     page = ctx.new_page()
     page.goto(CHAT + "/auth")
@@ -245,11 +250,33 @@ def sso_login(browser, user, timeout=90):
     page.click("#kc-login")
     page.wait_for_url(CHAT + "/**", timeout=timeout * 1000)
     page.wait_for_selector("#chat-input", timeout=timeout * 1000)
-    return ctx, page, page.evaluate("localStorage.getItem('token')")
+    return ctx, page
 
 
-def whoami(token):
-    code, d = owui("GET", "/api/v1/auths/", None, token)
+def open_app(page):
+    """Load Open WebUI in a tab of a signed-in context."""
+    page.goto(CHAT + "/")
+    page.wait_for_selector("#chat-input", timeout=60000)
+
+
+def page_api(page, method, path, body=None):
+    """An Open WebUI API call as the signed-in browser makes it. Returns (status, data).
+
+    Open WebUI 0.14 gives a browser no token to copy. The call runs in the app's
+    page: the HttpOnly session cookie authenticates it, and the app's own fetch
+    wrapper renews the session."""
+    code, text = page.evaluate("""async ([m, p, b]) => { const r = await fetch(p, {method: m,
+        headers: b === null ? {} : {'Content-Type': 'application/json'},
+        body: b === null ? undefined : JSON.stringify(b), signal: AbortSignal.timeout(120000)});
+        return [r.status, await r.text()]; }""", [method, path, body])
+    try:
+        return code, json.loads(text or "null")
+    except ValueError:
+        return code, text
+
+
+def whoami(page):
+    code, d = page_api(page, "GET", "/api/v1/auths/")
     return d if code == 200 else {}
 
 
