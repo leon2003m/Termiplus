@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Security
+
+- Build with Go 1.27.5. Go 1.27.4 left five standard library
+  vulnerabilities reachable from the gateway and the MCP server
+  (GO-2026-7037, GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+  Most allow CPU or memory exhaustion without login.
+- Update Keycloak to 26.8.4. It fixes 21 CVEs, among them a redirect URI
+  allowlist bypass, a missed mandatory PKCE check, skipped required
+  actions and tokens issued to disabled users.
+- Refresh the Debian trixie base (13.8, with the December glibc and
+  OpenSSL updates) and the PostgreSQL 17 image (17.12). Images built from
+  this release also get the current sudo, dbus and Chromium packages.
+
 ### Added
 
 - Nightly upstream updates: `scripts/upstream-check.sh` detects new Open WebUI and Open Terminal releases and rewrites the pins. `scripts/nightly.sh` runs the checks and the browser E2E in a disposable VM, merges a green bump to `dev` and can deploy it. `deploy/live-update.sh` deploys a commit to a running stack and rolls back (images and config files) when the health checks fail. After an Open Terminal bump it regenerates the shipped Python locks in the bump commit. The merge waits for the required CI contexts and never outlasts the hard stop, then merges locally under the maintainer identity (the Forgejo merge API would write the bot identity); the idle guard ignores the login screen and fails closed. See [docs/nightly-updates.md](docs/nightly-updates.md).
