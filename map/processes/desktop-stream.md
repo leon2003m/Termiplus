@@ -17,11 +17,12 @@ on the three narrowly matched native view endpoints. Other sockets retain
 first-frame auth. Source: `internal/gateway/ws.go:serveWebSocket`,
 `internal/gateway/gateway.go:ServeHTTP`, `internal/gateway/native_test.go`.
 
-The image uses Open Terminal 0.18.9, XFCE and TigerVNC's Unix socket. No second
+The image uses Open Terminal 0.19.4, XFCE and TigerVNC's Unix socket. No second
 Kasm server, VNC password, owner stream listener, player or port 6901 exists.
 Source: `image/Dockerfile`, `image/desktop/Dockerfile`.
 
-Console previews use the same native `/desktop/screenshot` with `X-User-Id`,
+Console previews use the native `POST /desktop/manage` screenshot method with
+`X-User-Id` (`internal/gateway/preview.go:capturePreview`),
 320-pixel normalization and a 30-second cache. A frame captured in the first
 2 minutes after a start stays valid for 3 seconds only
 (`internal/gateway/preview.go:previewTTL`). The frame time is taken before the

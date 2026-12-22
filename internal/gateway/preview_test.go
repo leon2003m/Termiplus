@@ -40,8 +40,12 @@ func TestDesktopPreview(t *testing.T) {
 	data := frame.Bytes()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.URL.Path != "/desktop/screenshot" || r.Header.Get("Authorization") != "Bearer "+h.g.mgr.containerKey(inst.name) {
+		if r.Method != http.MethodPost || r.URL.Path != "/desktop/manage" || r.Header.Get("Authorization") != "Bearer "+h.g.mgr.containerKey(inst.name) || r.Header.Get("X-User-Id") != "alice" {
 			t.Error("wrong execution target/auth")
+		}
+		// Open Terminal 0.19.4 ManageDesktopRequest: extra fields are a 422.
+		if body, err := io.ReadAll(r.Body); err != nil || string(body) != `{"method":"screenshot"}` || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("screenshot request: %q %v", body, err)
 		}
 		_, _ = w.Write(data)
 	}))
@@ -160,6 +164,7 @@ func TestSlowWorkspaceDoesNotBlockOtherPreviews(t *testing.T) {
 				var slow atomic.Bool
 				started := make(chan struct{}, 1)
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
 					if slow.Load() && r.Header.Get("X-User-Id") == "alice" {
 						if phase == "body" {
 							w.WriteHeader(http.StatusOK)
@@ -234,6 +239,9 @@ func TestWorkspaceFetchDeadlineCoversHeadersAndBody(t *testing.T) {
 				}
 				cancelled := make(chan struct{})
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					// The server sees a client disconnect only after the request
+					// body is read, as Open Terminal does.
+					_, _ = io.Copy(io.Discard, r.Body)
 					if phase == "body" {
 						w.WriteHeader(http.StatusOK)
 						w.(http.Flusher).Flush()

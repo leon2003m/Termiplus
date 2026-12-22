@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"termiplus/internal/preview"
@@ -140,10 +141,13 @@ func previewTTL(startedAt, now time.Time) time.Duration {
 func (g *Gateway) capturePreview(ctx context.Context, inst *instance, work *preview.ScreenRequest) ([]byte, error) {
 	fetchCtx, cancelFetch := context.WithTimeout(ctx, preview.FetchTimeout)
 	defer cancelFetch()
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, "http://"+g.mgr.addrFor(inst.name, g.mgr.port)+"/desktop/screenshot", nil)
+	// Open Terminal 0.19 serves every desktop call on POST /desktop/manage. The
+	// request model forbids unknown fields.
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodPost, "http://"+g.mgr.addrFor(inst.name, g.mgr.port)+"/desktop/manage", strings.NewReader(`{"method":"screenshot"}`))
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+g.mgr.containerKey(inst.name))
 	req.Header.Set("X-User-Id", inst.userID)
 	resp, err := previewClient.Do(req)

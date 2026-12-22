@@ -15,6 +15,11 @@ All notable changes to this project are documented here. The format is based on 
 - Upgrade to Open Terminal 0.19.4 (`image/Dockerfile`). The shipped Python
   lock files are regenerated.
 
+### Fixed
+
+- The console desktop preview uses `POST /desktop/manage`. Open Terminal
+  0.19.4 removed `GET /desktop/screenshot`.
+
 ## [1.3.1] - 2026-12-22
 
 ### Upgrade notes

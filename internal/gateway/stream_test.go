@@ -51,7 +51,7 @@ func TestNativeDesktopPolicyAndOwnership(t *testing.T) {
 	}
 	frame := nativeScreen(t)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/desktop/screenshot" || r.Header.Get("Authorization") != "Bearer "+h.g.mgr.containerKey(s.ID) || r.Header.Get("X-User-Id") != "alice" {
+		if r.Method != "POST" || r.URL.Path != "/desktop/manage" || r.Header.Get("Authorization") != "Bearer "+h.g.mgr.containerKey(s.ID) || r.Header.Get("X-User-Id") != "alice" {
 			t.Error("wrong native target or identity")
 		}
 		_, _ = w.Write(frame)
