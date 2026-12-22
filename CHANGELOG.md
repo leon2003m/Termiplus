@@ -14,6 +14,54 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- With `MCP_AUTH=proxy`, the MCP listener answers only connections from
+  `mcp-oidc` (setting `MCP_TRUSTED_PEER`). The gateway shares a network with
+  this listener; before, a compromised gateway that also had the plugin key
+  could set the identity headers and act as any user. Every other peer now
+  gets 401.
+- The socket proxy now accepts only known sandbox runtimes in
+  `ALLOWED_RUNTIMES`: `runsc`, `sysbox-runc` and `io.containerd.runsc.*`.
+  Before, only the exact name `runc` was refused, so `io.containerd.runc.v2`
+  or a daemon alias of runc could give terminals plain runc. Any other name
+  stops the start unless `ALLOW_RUNC_INSECURE=1` (local tests only).
+- The socket proxy refuses a container `stop` or `DELETE` request when a query
+  key (`t`, `force`) appears more than once. Before, only the first value was
+  checked and sent.
+- `deploy/firewall.sh` now checks the Compose service label of the gateway and the offline gateway, as it did for the DNS forwarder. A workspace that holds the gateway address gets no gateway pin or allow rule.
+- The fixed deny-list (firewall and policy validation) now also covers `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15`, `224.0.0.0/4` and `240.0.0.0/4`. They are no longer treated as public, and no admin entry can open them.
+- `deploy/live-update.sh` creates its backups with umask 077 and keeps the full path of each file, so two files with the same name cannot overwrite each other on rollback.
+- `deploy/setup-alpha.sh` passes URLs and paths to Python through the environment, not through the program text, and runs `python3 -I`.
+- The control API no longer returns raw internal errors. A failed
+  `user/archive` or `user/restore` answers "internal error, see the gateway
+  log"; the per-home note of an archive says the same. The full error goes to
+  the gateway log. Messages for bad input, missing backups and limits are
+  unchanged.
+- `POST /control/v1/sessions` rejects a body with data after the first JSON
+  value (400). Trailing white space is still accepted.
+- Boot guard for the host firewall. After a reboot, Docker started the
+  gateway again, and the gateway could start terminals before
+  `termiplus-firewall.service` had applied the rules. In that time terminals
+  could reach the LAN, the host and the internet without a filter. The new
+  unit `deploy/termiplus-firewall-boot.service` runs before Docker. It runs
+  `firewall.sh --boot-guard`, which needs no Docker and drops all forwarded
+  and host-bound traffic from the sandbox and offline subnets (chain
+  `TERMIPLUS-BOOT`). A full apply removes the guard only after its own rules
+  are in place. If the full apply fails, the guard stays. Install and enable
+  the unit on existing hosts (see
+  [docs/deploy-alpha.md](docs/deploy-alpha.md#install-the-update)).
+- The gateway limits WebSocket upgrades that wait for their first (auth)
+  message to 256 at the same time. The next upgrade gets `503` before it is
+  upgraded. A socket that has not authenticated has a 10 second read and write
+  deadline.
+- A snapshot download and a snapshot restore stop at the export limit
+  (`EXPORT_MAX_BYTES`, or 64 GiB if no limit is set). An oversize snapshot
+  gets `413`. A restore reads the unpacked stream with this limit, so a
+  gzip bomb cannot fill the home. The management console aborts a download
+  that passes the limit.
+- The gateway cuts off a terminal that does not send response headers within
+  10 minutes. `mcpfront` gives every write to the client a 2 minute idle
+  deadline, so a client that stops reading cannot hold a connection forever.
+  Streams that make progress are not limited.
 - `deploy/firewall.sh` and `deploy/setup-alpha.sh` refuse to run on Docker Engine older than 26.0. Before 26.0 the embedded DNS server of an internal network (`ot-offline`) still forwarded outside names to the resolvers of the host, so an offline workspace could leak data in DNS queries (CVE-2024-29018). `firewall.sh` checks only while the `ot-offline` network exists. Both scripts also refuse an unreadable or unparsable version. There is no override. README and the admin guide name the minimum version.
 - Build with Go 1.27.5. Go 1.27.4 left five standard library
   vulnerabilities reachable from the gateway and the MCP server
@@ -39,6 +87,10 @@ All notable changes to this project are documented here. The format is based on 
   with "run make lock-python". `make build` now also builds the desktop image.
   `docs/examples/workspace-derived.Dockerfile` shows the same for the released
   image. Maintainers use `make lock-python-shipped` for the shipped locks.
+
+### Fixed
+
+- Nightly upstream updates (audit fixes): the hard stop now kills the whole process group of the checks, the lock step and the E2E run; a leftover local branch no longer blocks the next run; every failure path notifies; an E2E run without usable results is red; a deploy needs `DEPLOY_MIN_SECONDS` (default 900) before the deadline; a failed or skipped deploy is retried the next night while `dev` has not moved; the commits are checked for the maintainer identity before the push; `live-update.sh` rolls back on SIGTERM, SIGINT and SIGHUP; the idle guard skips the run when its probe fails; the start window is validated. See [docs/nightly-updates.md](docs/nightly-updates.md).
 
 ### Changed
 

@@ -20,15 +20,15 @@ The model decides *what* to call, so nothing on the model's side may decide *whe
 
 ## Steps
 
-1. Plugin: bearer token, plugin key and user headers. Model-supplied `_` arguments are stripped: `integrations/openwebui/termiplus_workspaces.py:218`.
+1. Plugin: bearer token, plugin key and user headers. Model-supplied `_` arguments are stripped: `integrations/openwebui/termiplus_workspaces.py:187`.
 2. `mcpfront` (`mcp-auth`) reads the whole body (at most 1 MiB) and forwards it chunked, with no auth and no header changes (responses have no total time limit, but each write to the client must finish within `writeIdle`, 2 min): `cmd/mcpfront/main.go:newHandler`, `deploy/docker-compose.mcp.yml:57`. oauth2-proxy (`mcp-oidc`) checks the token and sets `X-Forwarded-User`/`-Groups`: `deploy/docker-compose.mcp.yml:84`. The front exists because a Content-Length POST can race in oauth2-proxy's transport and cut the response (see the comment at `writeBody`, `internal/mcp/server.go`).
-3. `ServeHTTP`: POST only, body ≤ 1 MiB, JSON-RPC 2.0, dispatch: `internal/mcp/server.go:288`.
-4. `callTool`: `Authenticate` builds the [Principal](../objects/identity/principal.md); `ids.Record` binds subject → user id and fails closed on a conflict: `server.go:385-395`, `internal/mcp/auth.go:40`. It then strips every `_` argument (`server.go:419`) and sets `_confirmed` only from the wire (`server.go:423`, `wireConfirmed` at `:460`).
-5. `invoke`: the tool's gate checks role and entitlement (refusal is audited `denied`): `server.go:482`.
-6. Confirmation: static (`destructive`) or per-argument (`confirmIf`). Without a wire confirmation, `codeConfirmRequired` is returned and nothing is audited: `server.go:496-501`.
-7. Plugin shows the modal and re-calls with the header on yes: `termiplus_workspaces.py:230-236`.
-8. Handler → `GatewayBackend.do` → `/control/v1/...` with `X-Control-Key` and `X-User-Id`: `internal/mcp/gateway_backend.go:187`.
-9. Audit `ok` or `error`, then a text result: `server.go:512`, `internal/mcp/audit.go:187`.
+3. `ServeHTTP`: POST only, body ≤ 1 MiB, JSON-RPC 2.0, dispatch: `internal/mcp/server.go:268` (ServeHTTP).
+4. `callTool`: `Authenticate` builds the [Principal](../objects/identity/principal.md); `ids.Record` binds subject → user id and fails closed on a conflict: `server.go:365-377` (callTool, Record), `internal/mcp/auth.go:49` (Authenticate). It then strips every `_` argument (`server.go:399`) and sets `_confirmed` only from the wire (`server.go:403-404`, `wireConfirmed` at `:440`).
+5. `invoke`: the tool's gate checks role and entitlement (refusal is audited `denied`): `server.go:460` (invoke).
+6. Confirmation: static (`destructive`) or per-argument (`confirmIf`). Without a wire confirmation, `codeConfirmRequired` is returned and nothing is audited: `server.go:471-483` (confirmIf, codeConfirmRequired).
+7. Plugin shows the modal and re-calls with the header on yes: `termiplus_workspaces.py:219-233` (_confirm).
+8. Handler → `GatewayBackend.do` → `/control/v1/...` with `X-Control-Key` and `X-User-Id`: `internal/mcp/gateway_backend.go:181` (do).
+9. Audit `ok` or `error`, then a text result: `server.go:490`, `internal/mcp/audit.go:188` (audit).
 
 ## If you change this
 

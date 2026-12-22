@@ -32,6 +32,7 @@ test-firewall: ## Unprivileged source identity, firewall and compose hardening r
 	python3 -I -B test/firewall/test_source_pins.py
 	python3 -I -B test/firewall/test_units.py
 	python3 -I -B test/firewall/test_policy.py
+	python3 -I -B test/firewall/test_boot_guard.py
 	python3 -I -B test/firewall/test_docker_version.py
 	python3 -I -B test/firewall/test_dns_forwarder.py
 	python3 -I -B test/firewall/test_compose.py
@@ -77,8 +78,9 @@ lock-python-tools: ## Maintainers: refresh image/pip-tools.lock, the pinned lock
 test-image: ## Workspace package scripts (no docker needed)
 	test/image/test_workspace_packages.sh
 
-test-deploy: ## setup-alpha.sh keeps TERMIPLUS_VERSION and checks the Docker version (stub docker)
+test-deploy: ## setup-alpha.sh, live-update.sh backup and Docker version checks (stub docker)
 	test/deploy/test_setup_alpha.sh
+	test/deploy/test_live_update_backup.sh
 
 lint: fmt-check vet staticcheck ## Go linters
 	shellcheck deploy/firewall.sh deploy/live-update.sh deploy/setup-alpha.sh scripts/*.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
@@ -91,6 +93,8 @@ lint: fmt-check vet staticcheck ## Go linters
 	@# The Open Terminal lock must hold the version named in image/Dockerfile.
 	@v="$$(sed -n 's/^ARG OPEN_TERMINAL_VERSION=//p' image/Dockerfile)"; \
 	  grep -q "^open-terminal==$$v " image/requirements-open-terminal.lock || { echo "image/requirements-open-terminal.lock does not match OPEN_TERMINAL_VERSION=$$v (make lock-python-shipped)"; exit 1; }
+	@# Every `path:line (Symbol)` citation in map/ must find its symbol near the cited line.
+	python3 -I scripts/check-map-citations.py
 	@# map/AGENTS.md and map/routing.md are generated from map/CLAUDE.md (make map).
 	@for f in map/AGENTS.md map/routing.md; do \
 	  cmp -s map/CLAUDE.md "$$f" || { echo "$$f differs from map/CLAUDE.md (run make map)"; exit 1; }; \
