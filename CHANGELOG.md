@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format is based on 
 - Upgrade to Open Terminal 0.19.4 (`image/Dockerfile`). The shipped Python
   lock files are regenerated.
 - Upgrade to Open WebUI 0.14.3. The browser E2E pins this image.
+- The Open WebUI tool is version 0.7.0 and requires Open WebUI 0.14.0 or
+  newer. Update the tool in Open WebUI.
 
 ### Fixed
 

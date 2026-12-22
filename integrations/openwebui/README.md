@@ -2,11 +2,11 @@
 
 This tool needs these items:
 
-- Open WebUI **0.13.5+**
+- Open WebUI **0.14.3+**
 - OIDC sign-in
 - the Termiplus MCP overlay
 
-Open Terminal **0.18.9** supplies the desktop and browser interaction through the native terminal connection.
+Open Terminal **0.19.4** supplies the desktop and browser interaction through the native terminal connection.
 
 This tool manages only these items:
 
@@ -38,7 +38,7 @@ This tool does not give access to these administration functions:
 | MCP overlay | The Termiplus deploy files that add the MCP server |
 | OIDC | OpenID Connect. The sign-in standard for users |
 | snapshot | A backup of a home |
-| admin credential | The API token of an Open WebUI administrator |
+| admin credential | An API key of an Open WebUI administrator, or a sign-in token. A sign-in token expires after 15 minutes |
 | human console | The Termiplus web page for human administration |
 | tool ID | The identifier of the tool in Open WebUI |
 | model ID | The identifier of a model in Open WebUI |
@@ -47,7 +47,7 @@ This tool does not give access to these administration functions:
 
 The administrator does these steps in Open WebUI and in its deployment settings. This is one way to install. The next sections give the other way, through the API.
 
-1. Install `termiplus_workspaces.py` (version 0.6.0) under Workspace → Tools.
+1. Install `termiplus_workspaces.py` (version 0.7.0) under Workspace → Tools.
 2. Set the valve `mcp_url`. The default is `http://mcp-auth:4180/`.
 3. Set the valve `plugin_key`. Take it from `deploy/secrets/mcp_owui_plugin_key`.
 4. Optional: set the valve `ui_url`. It points to the human console.
@@ -87,7 +87,7 @@ See [control plane](../../docs/mcp.md) for the complete contract.
 
 ## Install through the Open WebUI API
 
-The following requests apply to Open WebUI 0.13.5. Send them in the order of the steps.
+The following requests apply to Open WebUI 0.14.3. Send them in the order of the steps.
 
 Before the administrator starts, the administrator prepares these items:
 
@@ -107,7 +107,7 @@ Rules for the credential. These rules are for the administrator and for any scri
 - Do not recover credentials from the database.
 - Do not mint a token as an install step.
 
-1. Read `integrations/openwebui/termiplus_workspaces.py` from the checked-out release. Its header must say `version: 0.6.0`.
+1. Read `integrations/openwebui/termiplus_workspaces.py` from the checked-out release. Its header must say `version: 0.7.0`.
    Send `GET /api/v1/tools/`. Find the exact tool name `termiplus workspaces` or the ID
    `termiplus_workspaces`. Reuse an existing ID. Stop if the match is ambiguous.
 2. Create the tool with `POST /api/v1/tools/create`. Or update it with
@@ -149,7 +149,7 @@ Rules for the credential. These rules are for the administrator and for any scri
    and all other model settings, including access grants. POST that model
    object to `/api/v1/models/model/update`. Do not replace `meta` as a whole.
 5. Verify with new GET requests. Check these items:
-   - `/api/v1/tools/id/<TOOL_ID>` contains source that matches the local file and the header `version: 0.6.0`.
+   - `/api/v1/tools/id/<TOOL_ID>` contains source that matches the local file and the header `version: 0.7.0`.
    - `/api/v1/tools/id/<TOOL_ID>/valves` has nonempty `mcp_url`, `plugin_key` and `ui_url`.
    - `/api/v1/models/model?id=<MODEL_ID>` includes the ID in `meta.toolIds`.
 

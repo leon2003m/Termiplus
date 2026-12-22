@@ -2,8 +2,8 @@
 title: termiplus workspaces
 author: termiplus
 description: Provision and manage your termiplus sandbox sessions. Lifecycle and backups; administration is human-only.
-version: 0.6.0
-required_open_webui_version: 0.13.0
+version: 0.7.0
+required_open_webui_version: 0.14.0
 license: see the termiplus repository
 """
 
