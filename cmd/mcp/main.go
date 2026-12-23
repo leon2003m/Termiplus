@@ -20,7 +20,9 @@ import (
 var version = "dev"
 
 func main() {
-	config.HealthcheckIfRequested(config.Get("LISTEN_ADDR", ":8090"), "/healthz")
+	// A connect only: in proxy mode the listener answers no HTTP request from
+	// this container itself (see mainHandler).
+	config.HealthcheckIfRequested(config.Get("LISTEN_ADDR", ":8090"), "")
 
 	addr := config.Get("LISTEN_ADDR", ":8090")
 	gatewayURL := config.Get("GATEWAY_URL", "http://gateway:8080")

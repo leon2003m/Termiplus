@@ -16,6 +16,9 @@ func TestStartupChild(t *testing.T) {
 	if os.Getenv("TP_TEST_CHILD") != "1" {
 		t.Skip("helper for the startup refusal tests")
 	}
+	if os.Getenv("TP_TEST_HEALTHCHECK") == "1" {
+		os.Args = []string{"mcp", "-healthcheck"}
+	}
 	main()
 }
 

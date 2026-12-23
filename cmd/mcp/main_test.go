@@ -75,3 +75,33 @@ func TestMainHandlerPeerFilter(t *testing.T) {
 		t.Error("dev mode must not filter peers (static token, no proxy)")
 	}
 }
+
+// The container healthcheck runs inside the mcp container, so the peer filter
+// of proxy mode refuses its HTTP requests. The check must pass anyway while the
+// listener accepts connections, and fail when nothing listens.
+func TestHealthcheckPassesBehindPeerFilter(t *testing.T) {
+	t.Setenv("MCP_AUTH", "proxy")
+	t.Setenv("MCP_TRUSTED_PEER", "")
+	h := mainHandler(http.NotFoundHandler())
+	h.(*mcp.PeerFilter).Lookup = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.2")}}, nil
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("loopback request: %d, want 401 (the filter must stay strict)", resp.StatusCode)
+	}
+	env := map[string]string{"TP_TEST_HEALTHCHECK": "1", "LISTEN_ADDR": srv.Listener.Addr().String()}
+	if out, err := runMCPChild(t, env, nil); err != nil {
+		t.Errorf("listening: %v\n%s", err, out)
+	}
+	srv.Close()
+	if out, err := runMCPChild(t, env, nil); err == nil {
+		t.Errorf("port closed: healthcheck passed\n%s", out)
+	}
+}

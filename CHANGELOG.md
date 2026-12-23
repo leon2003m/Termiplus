@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as
+  unhealthy although it worked, and `deploy/live-update.sh` rolled the update
+  back. The healthcheck was refused by the new rule that the MCP listener
+  answers only `mcp-oidc`. The check now only connects to the port; the rule
+  is unchanged.
+
 ## [1.3.1] - 2026-12-22
 
 ### Upgrade notes
