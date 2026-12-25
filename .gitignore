@@ -4,6 +4,7 @@ deploy/secrets/
 *.pem
 .env
 .env.*
+!/deploy/.env.example
 
 # Server-local workspace packages (docs/workspace-packages.md)
 /deploy/workspace-packages.in

@@ -223,6 +223,7 @@ MANAGED=" MCP_OIDC_ISSUER_URL KEYCLOAK_PUBLIC_URL DESKTOP_PUBLIC_URL"
 MANAGED="$MANAGED "
 write_env() {
   echo "# written by setup-alpha.sh"
+  echo "# all settings with their defaults: .env.example"
   echo "MCP_OIDC_ISSUER_URL=$ISSUER"
   echo "KEYCLOAK_PUBLIC_URL=$KEYCLOAK_PUBLIC_URL"
   echo "DESKTOP_PUBLIC_URL=$DESKTOP_PUBLIC_URL"
@@ -232,6 +233,7 @@ write_env() {
   if [ -f "$DEPLOY/.env" ] && [ "$ENVFILE" != /dev/stdout ]; then
     awk -v managed="$MANAGED" '
       $0 == "# written by setup-alpha.sh" { next }
+      $0 == "# all settings with their defaults: .env.example" { next }
       /^[A-Za-z_][A-Za-z0-9_]*=/ {
         key = $0; sub(/=.*/, "", key)
         if (index(managed, " " key " ")) next

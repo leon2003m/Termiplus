@@ -297,5 +297,19 @@ class ComposeHardening(unittest.TestCase):
             self.assertIn(policy.get("runtime"), {"runsc", "sysbox-runc"}, name)
 
 
+class EnvExample(unittest.TestCase):
+    def test_lists_every_setting_with_its_default(self):
+        used = {}
+        for path in DEPLOY.glob("docker-compose*.yml"):
+            for line in path.read_text().splitlines():
+                for name, kind, value in re.findall(r"\$\{([A-Z0-9_]+)(?::?([-?])([^}]*))?\}", strip_comment(line)):
+                    used.setdefault(name, set()).add(value if kind == "-" else "")
+        example = dict(re.findall(r"^#([A-Z0-9_]+)=(.*)$", (DEPLOY / ".env.example").read_text(), re.M))
+        self.assertEqual(sorted(example), sorted(used))
+        for name, value in example.items():
+            with self.subTest(setting=name):
+                self.assertEqual({value}, used[name])
+
+
 if __name__ == "__main__":
     unittest.main()

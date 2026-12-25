@@ -583,6 +583,8 @@ There are two ways to read the counts:
 
 ## Settings
 
+`deploy/.env.example` lists every setting that the Compose files read, with its default. Copy the lines that you need into `deploy/.env`. The table below also has settings that you can change only in a Compose file.
+
 | Variable | Used by | Default |
 |---|---|---|
 | `TERMINAL_IMAGE` | both | Required. It must be identical in both |

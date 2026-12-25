@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- `deploy/.env.example` lists every setting for `deploy/.env` with its default.
 - `integrations/openwebui/update_tool.py` updates the termiplus tool in a
   running Open WebUI container. It needs no admin credential and keeps the
   valves and access grants. `deploy/live-update.sh` runs it after each deploy
