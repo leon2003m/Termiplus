@@ -244,7 +244,7 @@ sudo deploy/firewall.sh --lock-ports
 sudo deploy/firewall.sh --if-needed
 ```
 
-Both final commands must succeed after the containers have settled.
+Both final commands must succeed after the containers have settled. The units run the script from `/opt/termiplus/deploy`. That directory should be writable by root only: see [Run the firewall from a root-owned copy](admin-hardening.md#run-the-firewall-from-a-root-owned-copy).
 
 The boot guard closes a gap after a reboot. Docker starts the gateway again, and the gateway can start terminals before the full rules are back. The boot guard runs before Docker. It needs no Docker. It drops all forwarded and host-bound traffic from 172.30.0.0/24 and 172.30.1.0/24 (chain `TERMIPLUS-BOOT`). A full apply of `firewall.sh` removes the guard after its own rules are in place. If the full apply fails, the guard stays and the terminals have no traffic. Do not delete `TERMIPLUS-BOOT` by hand. Run `sudo deploy/firewall.sh` and correct the error that it shows.
 

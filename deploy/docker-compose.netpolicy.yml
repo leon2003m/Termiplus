@@ -30,6 +30,14 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
     user: "65534:65534"
+    # Listening check only (dnsmasq serves TCP 53 too), with the bash that the
+    # image already has. It does not ask the upstream resolver.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/53"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
     environment:
       DNS_UPSTREAM: ${DNS_UPSTREAM:?set DNS_UPSTREAM to your internal resolver (never a public one)}
       DNS_REBIND_OK_DOMAINS: ${DNS_REBIND_OK_DOMAINS:-}

@@ -21,7 +21,7 @@ Nothing reaches `dev` or the live stack unless every check is green. Guards keep
 
 1. Pin detection and rewrite: `scripts/upstream-check.sh`.
 2. Guards, VM run, PR, CI wait, merge, deploy order: `scripts/nightly.sh`.
-3. Deploy and rollback: `deploy/live-update.sh`. Before any step, `check_cpus` exits 64 when a policy asks for more `cpus` than `docker info` reports; `nightly.sh:do_deploy` reports that as refused. With `OWUI_CONTAINER` set, it then updates the tool in the Open WebUI database (`integrations/openwebui/update_tool.py`). It saves the old source in the backup directory first. A failure or a later rollback does not undo or fail the deploy.
+3. Deploy and rollback: `deploy/live-update.sh`. Before any step, `check_cpus` exits 64 when a policy asks for more `cpus` than `docker info` reports; `nightly.sh:do_deploy` reports that as refused. With `OWUI_CONTAINER` set, it then updates the tool in the Open WebUI database (`integrations/openwebui/update_tool.py`). It saves the old source in the backup directory first. A failure or a later rollback does not undo or fail the deploy. The health step also asks `mcp-auth` (401 without a token) and `desk-auth` (302/401/403 without a cookie) at their container addresses (`probe_auth`; `AUTH_PROBE=0` turns it off). With `FIREWALL_INSTALL`, root runs a root-owned installed copy of the deployed commit's `firewall.sh` (`install_firewall`), passed the `Environment=` of `termiplus-firewall.service` (`firewall_env`); the rollback installs the previous commit's script.
 
 ## If you change this
 

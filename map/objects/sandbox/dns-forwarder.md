@@ -24,6 +24,7 @@ Terminals must resolve names without reaching internal resolvers directly, and D
 
 ## Shape
 
+- Compose healthcheck: bash connects to its own TCP 53. It shows that dnsmasq listens, not that the upstream answers.
 - `DNS_UPSTREAM` (comma-separated, required), `HOSTSDIR` (default `/data/netpolicy/hosts`, read-only mount), `DNS_CACHE_SIZE`, `DNS_REBIND_OK_DOMAINS` (optional, becomes one `--rebind-domain-ok=/d1/d2/`), `DNS_LOCAL_ZONES` (optional, becomes one `--local=/z1/z2/`). Both go through one shared validator in the script: edge whitespace trimmed, interior whitespace and non-DNS characters rejected with a message.
 - dnsmasq flags: `--no-resolv --no-hosts`, so only the listed upstreams and the hosts dir are used. `--bogus-priv --stop-dns-rebind` block private PTRs and private answers (see the 2026-11-10 note).
 - Gateway: `ALLOWED_DNS` → `ForwarderDNS`. It is pinned into each container's `Dns` and `OPEN_TERMINAL_RESOLVER`, and it is part of the config hash.

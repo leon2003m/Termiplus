@@ -35,6 +35,8 @@ that join existing services through `!override`/merge. For example, without the 
 
 The browser sign-in proxy `desk-auth` sets `--cookie-refresh=5m` and `--cookie-expire=8h`: each refresh re-reads the Keycloak groups claim and fails for a disabled user, so a removed or disabled user loses console access within minutes instead of the oauth2-proxy default of 168h. A refresh renews the cookie, so the absolute limit is the realm's `ssoSessionMaxLifespan` (8h, `deploy/keycloak/realm-termiplus.json.tmpl`; imported on first start only) (`test/firewall/test_oidc_cookies.py`). `mcp-oidc` takes bearer tokens only and has no cookie session.
 
+Health: `mcp` is healthy only when its peers' names resolve and the gateway answers, so `mcp-oidc` waits for it only to be started (waiting for health would be a cycle) and `mcp` has a 120s `start_period`. `dns-forwarder` checks that it listens. `mcp-oidc` and `desk-auth` have no healthcheck (the image holds only the oauth2-proxy binary); `deploy/live-update.sh` asks them from the host.
+
 Policy data lives in `deploy/policies.json` ([Policy](../workspaces/policy.md)). Secrets live in `deploy/secrets/` (gitignored). Host pieces (`firewall.sh`, systemd units, `daemon.json`, `sysctl.d/`) are installed outside compose.
 
 Citations: `deploy/docker-compose.yml:1-20`, `:26`, `:55`, `:77`, `:87-102`, `deploy/docker-compose.separate-vm.yml:1-16`, `deploy/docker-compose.netpolicy.yml:1-6`, `deploy/docker-compose.mcp.yml:1-5`, `:57`, `:84`, `:120`, `:158`, `deploy/docker-compose.desktop.yml:1-6`, `:56`, `:102`, `:150`, `deploy/docker-compose.keycloak.yml:1-6`, `deploy/docker-compose.mcp-users.yml:1-6`, `deploy/docker-compose.mcp-netpolicy.yml:1-6`, `deploy/docker-compose.mqtt.yml:1-5`
