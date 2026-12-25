@@ -167,7 +167,7 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 	inst, err := g.mgr.ensure(r.Context(), userID, sessionID, policyName, pol)
 	if err != nil {
 		log.Printf("ws ensure %q/%q: %q", userID, policyName, err)
-		writeClose(conn, 1011, "Terminal unavailable")
+		writeClose(conn, 1011, wsUnavailable(err))
 		return
 	}
 

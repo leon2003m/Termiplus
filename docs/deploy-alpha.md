@@ -168,6 +168,10 @@ The last command applies the host firewall in the same way as for the base stack
 
 Run `firewall.sh` again whenever the gateway container is recreated (new image or config). The gateway then gets a new MAC address. Until the firewall pins the new MAC address, terminals cannot be reached.
 
+### Keep the workspace image
+
+The gateway creates workspaces on demand. While no workspace container exists, Docker sees the workspace image as unused, and `docker image prune -a` or `docker system prune -a` deletes it. Then no workspace starts until you pull or build the image again. The homes are not affected. The gateway log shows `WARNING: workspace image ... is missing`.
+
 ### Host source-identity update
 
 The MAC port locks of the original 1.0.0 release do not prevent one attack. In this attack, a Sysbox workspace claims the IPv4 address of another workspace in ARP.

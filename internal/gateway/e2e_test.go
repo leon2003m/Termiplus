@@ -315,6 +315,9 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Like Docker: the default driver, and no options (no test sets a quota).
 		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "Labels": labels})
+	case p == "/containers/create" && d.image == "":
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"message":"No such image"}`)
 	case p == "/containers/create":
 		raw, _ := io.ReadAll(r.Body)
 		d.seen = append(d.seen, string(raw))

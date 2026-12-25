@@ -116,6 +116,11 @@ All notable changes to this project are documented here. The format is based on 
   is unchanged.
 - The install steps now include `termiplus-firewall.service`. This unit
   applies the full firewall rules as soon as Docker starts.
+- A missing workspace image is now named in the error for the user and in the
+  gateway log. Before, every start failed with only `terminal unavailable`.
+  The gateway also checks its images every minute and logs a warning when one
+  is gone. `docker image prune -a` deletes the workspace image while no
+  workspace container exists.
 
 ## [1.3.1] - 2026-12-22
 
