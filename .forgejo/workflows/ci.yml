@@ -14,6 +14,13 @@ on:
 permissions:
   contents: read
 
+# The job images are Alpine: the registry refuses images with a critical
+# vulnerability, and the Debian Go images often have one. They have no bash, so
+# the steps use sh; each job installs what it needs.
+defaults:
+  run:
+    shell: sh
+
 concurrency:
   group: forgejo-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -34,9 +41,11 @@ jobs:
     runs-on: docker
     container:
       # staticcheck cannot read Go 1.27 export data yet, so lint on 1.26.
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.26-bookworm
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe
     timeout-minutes: 15
     steps:
+      - name: Install packages
+        run: apk add --no-cache -q bash curl git make tar xz
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
@@ -51,8 +60,6 @@ jobs:
           git checkout -q FETCH_HEAD
       - name: Install tools
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends xz-utils >/dev/null
           .github/scripts/install-tools.sh actionlint hadolint shellcheck
           go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"
       - name: make lint
@@ -63,9 +70,11 @@ jobs:
   fuzz:
     runs-on: docker
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     timeout-minutes: 20
     steps:
+      - name: Install packages
+        run: apk add --no-cache -q bash git make
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
@@ -84,9 +93,11 @@ jobs:
   test:
     runs-on: docker
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     timeout-minutes: 20
     steps:
+      - name: Install packages
+        run: apk add --no-cache -q bash coreutils findutils gawk gcc git grep make musl-dev python3 sed util-linux
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
@@ -99,10 +110,6 @@ jobs:
           git -c http.extraHeader="Authorization: token $TOKEN" \
             fetch -q $depth "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - name: Install python3
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends python3 >/dev/null
       - name: make test test-plugin test-firewall
         run: make test test-plugin test-firewall
 
@@ -113,9 +120,11 @@ jobs:
     runs-on: docker
     # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     timeout-minutes: 10
     steps:
+      - name: Install packages
+        run: apk add --no-cache -q git
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
@@ -139,9 +148,11 @@ jobs:
     runs-on: docker
     # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     timeout-minutes: 20
     steps:
+      - name: Install packages
+        run: apk add --no-cache -q bash curl git tar
       - name: Checkout (all branches and tags)
         env:
           TOKEN: ${{ github.token }}
@@ -166,9 +177,11 @@ jobs:
     runs-on: docker
     # updatecli.d/go.yaml finds this image by the timeout below; keep both.
     container:
-      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      image: ${{ vars.REGISTRY }}/dockerhub/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     timeout-minutes: 20
     steps:
+      - name: Install packages
+        run: apk add --no-cache -q bash curl git tar
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
