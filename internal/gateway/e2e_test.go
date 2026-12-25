@@ -68,6 +68,10 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		}
 		_, _ = io.WriteString(w, `{"openapi":"3.1.0","paths":{"/desktop/manage":{"post":{}}}}`)
 	})
+	mux.HandleFunc("/system", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"old"`)
+		_, _ = io.WriteString(w, `{"prompt":"base prompt","kept":12345678901234567}`)
+	})
 	wsHandler := func(w http.ResponseWriter, r *http.Request) {
 		conn, brw, err := w.(http.Hijacker).Hijack()
 		if err != nil {

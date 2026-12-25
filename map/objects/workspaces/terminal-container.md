@@ -22,7 +22,7 @@ The name *is* the lookup key. The gateway finds a user's container by hashing th
 - Env: `OPEN_TERMINAL_API_KEY` = HMAC(`KEY_SECRET`, name). DNS is pinned to the [DNS forwarder](../sandbox/dns-forwarder.md).
 - Lifecycle: `ensure` adopts, creates or recreates it on a config-hash mismatch or when it is on any network but its policy's one. `adopt` (at startup) and `checkNetworks` (every minute) list running managed containers from Docker, remove any that has gained an extra network and register the rest, so a removal or inspection that failed once is retried. The reaper stops persistent containers and removes ephemeral ones once idle. Admission enforces `MAX_RUNNING` and `max_per_user`.
 
-Citations: `internal/naming/naming.go:36-45` (ContainerName, EphemeralName, PolicyName), `:49-82` (Suffix, Container, Ephemeral, IsManagedContainer, UserHash), `internal/gateway/lifecycle.go:162` (containerKey), `:181` (networkOK), `:226` (ensure), `:256-262` (cached-instance owner check), `:530-541` (volume owner check), `:391` (admit), `:524` (create), `:652` (adopt), `:661` (checkNetworks), `:730` (reap)
+Citations: `internal/naming/naming.go:36-45` (ContainerName, EphemeralName, PolicyName), `:49-82` (Suffix, Container, Ephemeral, IsManagedContainer, UserHash), `internal/gateway/lifecycle.go:164` (containerKey), `:183` (networkOK), `:228` (ensure), `:260-266` (cached-instance owner check), `:534-545` (volume owner check), `:395` (admit), `:528` (create), `:656` (adopt), `:665` (checkNetworks), `:734` (reap)
 
 ## Connected to
 

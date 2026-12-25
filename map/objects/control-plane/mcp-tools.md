@@ -20,7 +20,10 @@ backup store returns a capacity error; the human console handles pruning.
 
 Network policy, entitlements, user/group, audit and departed management stay in
 the internal dispatcher for human administration/background services. They are
-not model tools. `internal/mcp/ui.go` checks OIDC, roles and CSRF before `invoke`.
+not model tools. `get_desktop_size` and `set_desktop_size`
+(`internal/mcp/desktop_size.go`) are console-only in the same way; they need the
+entitlement of the workspace, and the set needs a confirmation.
+`internal/mcp/ui.go` checks OIDC, roles and CSRF before `invoke`.
 The provider console handles user/group membership. `invoke` retains ownership,
 RBAC, confirmation and audit behavior for all authorized paths.
 

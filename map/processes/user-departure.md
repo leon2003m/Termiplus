@@ -24,7 +24,7 @@ Deletion is irreversible and Keycloak can be briefly wrong, so departure only st
 2. `CheckDeparted`: list users, and on error stop. Record `disabled`. Delete the entries of users who came back. Record `deleted` only for a non-empty listing. Collect due entries: `departed.go:134-207`.
 3. Back: restore via `userHomes(…, "restore")` with an audit entry: `departed.go:195-199`, `:216`.
 4. Due: `archiveDeparted` → `userHomes(…, "archive")` for each id from `gatewayUserIDs` (Open WebUI id and subject): `departed.go:120`, `:234`.
-5. Gateway control API `POST user/archive` / `user/restore`: `internal/gateway/control.go:129`, `:138`; error text redacted by `homesErrorText`.
+5. Gateway control API `POST user/archive` / `user/restore`: `internal/gateway/control.go:129`, `:143`; error text redacted by `homesErrorText`.
 6. `archiveUser`: for each persistent home, back it up as `archived`, then `removeHome`; then remove every container of the user: `internal/gateway/userhomes.go:215-259`.
 7. `restoreUser` restores the newest archived backup per home: `userhomes.go:261`.
 8. Admins can force, list or restore with `manage_departed`: `departed.go:261`, `:310`.

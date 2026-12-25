@@ -1084,7 +1084,10 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             try:
                 async def guidance():
                     description = inventory["manage_desktop"].get("description", "")
-                    require("%dx%d" % self.desktop_size in description and "RAW PIXELS" in description,
+                    # Where users choose the size, the shared schema names none.
+                    require(("%dx%d" % self.desktop_size in description
+                             or "Use the pixel size of the latest screenshot" in description)
+                            and "RAW PIXELS" in description,
                             "manage_desktop live native coordinate guidance")
                     fields = inventory["manage_desktop"]["parameters"]["properties"]["actions"]["items"]["properties"]
                     for axis in ("x", "y"):

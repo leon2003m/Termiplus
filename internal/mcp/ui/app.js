@@ -186,6 +186,7 @@ async function loadSessions() {
       el("span", { class: "name", text: sessionName(s) }),
       el("span", { class: "meta", text: meta.join(" · ") }),
     ]);
+    if (s.persistent && s.desktop === true) actions.push(desktopSizeControl(s));
     const card = el("li", { class: "session-card", "data-session": s.session_id }, [
       heading, s.desktop === true ? desktopPreview(s) : terminalPreview(s),
       el("div", { class: "session-actions" }, actions),
@@ -195,6 +196,76 @@ async function loadSessions() {
   refreshPreviews();
   $("sessions-section").hidden = false;
   autoStart();
+}
+
+// --- desktop size --------------------------------------------------------------
+// The size changes only here, on a click, with a restart of the workspace: the
+// model's pixel coordinates then always match the screen.
+const DESKTOP_SIZES = ["1280x800", "1920x1080", "2560x1440"];
+
+// monitorSize proposes this monitor's size in device pixels, scaled down in
+// proportion to at most 2560x1600 and made even. It is null when the screen is
+// smaller than the smallest desktop, 1024x720.
+function monitorSize() {
+  const ratio = window.devicePixelRatio || 1;
+  const width = window.screen.width * ratio;
+  const height = window.screen.height * ratio;
+  const scale = Math.min(1, 2560 / width, 1600 / height);
+  const even = (n) => 2 * Math.floor(Math.round(n * scale) / 2);
+  const w = even(width), h = even(height);
+  return w >= 1024 && h >= 720 ? w + "x" + h : null;
+}
+
+// desktopSizeControl stays hidden when the server offers no choice.
+function desktopSizeControl(s) {
+  const box = el("div", { class: "desktop-size", role: "group", "aria-label": "Desktop size of " + sessionName(s), hidden: "hidden" });
+  const path = "desktop-size/" + encodeURIComponent(s.workspace);
+  api(path).then((info) => {
+    const id = "desktop-size-" + s.session_id;
+    const select = el("select", { id: id });
+    const option = (size, note) => el("option", { value: size, text: size.replace("x", " × ") + (note ? " (" + note + ")" : "") });
+    for (const size of new Set([...DESKTOP_SIZES, info.default, info.size])) {
+      select.append(option(size, size === info.default ? "default" : ""));
+    }
+    select.value = info.size;
+    const monitor = el("button", { type: "button", text: "Use this monitor's size" });
+    const apply = el("button", { type: "button", text: "Apply" });
+    const note = el("span", { class: "help", role: "status" });
+    const sync = () => { apply.disabled = select.value === info.size; };
+    select.addEventListener("change", () => { note.textContent = ""; sync(); });
+    monitor.addEventListener("click", () => {
+      const size = monitorSize();
+      if (!size) {
+        note.textContent = "This screen is too small: a desktop needs at least 1024 × 720 pixels.";
+        return;
+      }
+      if (!Array.from(select.options).some((o) => o.value === size)) select.append(option(size, "this monitor"));
+      select.value = size;
+      note.textContent = "This monitor: " + size.replace("x", " × ") + ". Press Apply to use it.";
+      sync();
+    });
+    apply.addEventListener("click", () => setDesktopSize(s, path, select.value, apply));
+    sync();
+    box.append(el("label", { for: id, text: "Desktop size" }), select, el("div", { class: "size-buttons" }, [monitor, apply]), note);
+    box.hidden = false;
+  }).catch(() => {});
+  return box;
+}
+
+async function setDesktopSize(s, path, size, button) {
+  const what = "Change the desktop size of " + sessionName(s) + " to " + size.replace("x", " × ") + "? The workspace restarts: open programs close, and programs installed outside the home folder are lost. Files in your home folder stay. Larger sizes need a faster connection.";
+  if (!await confirmAction(what, { title: "Change desktop size?", accept: "Apply" })) return;
+  button.disabled = true;
+  status("Changing the desktop size of " + sessionName(s) + " …");
+  try {
+    const res = await api(path, { method: "POST", body: JSON.stringify({ size: size }) });
+    done("Desktop size set to " + res.size.replace("x", " × ") + (res.restarted ? ". The workspace restarted." : "."));
+    await loadSessions();
+  } catch (e) {
+    // The size may be saved although the restart failed: show what is stored.
+    await loadSessions().catch(() => {});
+    status(e.message, true);
+  }
 }
 
 // autoStart starts the first persistent workspace once per page load, when the

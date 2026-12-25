@@ -143,6 +143,8 @@ type manager struct {
 
 	helperSem map[string]chan struct{} // per-home archive helper locks (homes.go)
 
+	sizes *desktopSizeStore // users' desktop sizes; nil without BackupDir
+
 	exportLimits exportLimits
 }
 
@@ -251,6 +253,8 @@ func (m *manager) doEnsure(ctx context.Context, userID, sessionID, policyName st
 	l := m.lockFor(name)
 	l.Lock()
 	defer l.Unlock()
+	// Read the user's choice under the lock (see setDesktopSize).
+	pol = m.userPolicy(userID, policyName, pol)
 
 	m.mu.Lock()
 	inst := m.instances[name]

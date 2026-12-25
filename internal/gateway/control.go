@@ -134,6 +134,11 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 	r, cancel := finishPost(r)
 	defer cancel()
 
+	if ws, ok := strings.CutSuffix(strings.TrimPrefix(rest, "workspaces/"), "/desktop-size"); ok && strings.HasPrefix(rest, "workspaces/") {
+		g.serveDesktopSize(w, r, userID, ws)
+		return true
+	}
+
 	if ws, sub, ok := strings.Cut(strings.TrimPrefix(rest, "workspaces/"), "/home/"); ok && strings.HasPrefix(rest, "workspaces/") {
 		g.serveHomeControl(w, r, userID, ws, sub)
 		return true
@@ -148,6 +153,11 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		log.Printf("archived user %q: %d home(s)", userID, len(res))
+		if g.mgr.sizes != nil {
+			if err := g.mgr.sizes.removeUser(userID); err != nil {
+				log.Printf("archive user %q: desktop sizes kept: %q", userID, err)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"homes": res})
 	case rest == "user/restore" && r.Method == http.MethodPost:
 		res, err := g.restoreUser(r.Context(), userID)

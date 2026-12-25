@@ -28,6 +28,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- Each user can choose the size of a persistent desktop in the console. The
+  workspace restarts when it runs. The system prompt names the size of the
+  user's desktop. With `BACKUP_DIR` set, the shared tool schema of a persistent
+  desktop no longer names a fixed size.
 - Policy field `desktop_size` sets the screen size of a desktop, width 1024 to
   2560 and height 720 to 1600, both even numbers.
 

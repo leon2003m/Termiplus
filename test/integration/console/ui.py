@@ -23,6 +23,7 @@ workspaces = [dict(name='shell', label='Terminal', persistent=True, idle_seconds
 sessions = [dict(session_id='terminal',workspace='temp',persistent=False,running=True,
     started_at=NOW,last_activity=NOW,idle_expires_at=EXPIRY),
     dict(session_id='desktop',workspace='desktop',persistent=True,running=True,desktop=True)]
+SIZE = dict(workspace='desktop',chosen='',default='1280x800',size='1280x800')
 posted = []
 # What the stub answers; the admin and automatic start checks change it.
 state = dict(roles=[], sessions=sessions, forbid=False, slow_lookup=False, lookups=0)
@@ -45,6 +46,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = state['sessions'];state['lookups']+=1
             # Holds the lookup of the automatic start, which follows the first list.
             if state['slow_lookup'] and state['lookups']>1: time.sleep(1.5)
+        elif path == '/ui/api/desktop-size/desktop': data = SIZE
         elif path.startswith('/ui/api/admin/'): data = admin[path.removeprefix('/ui/api/admin/')]
         elif path.startswith('/ui/api/'): data = dict(snapshots=[],keep=3)
         if data is not None:
@@ -61,7 +63,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'null')
         posted.append((self.path,body))
         self.send_response(403 if state['forbid'] else 200);self.send_header('Content-Type','application/json');self.end_headers()
-        self.wfile.write(json.dumps(dict(error='forbidden') if state['forbid'] else dict()).encode())
+        answer = dict(size=body['size'],restarted=True) if self.path.startswith('/ui/api/desktop-size/') else dict()
+        self.wfile.write(json.dumps(dict(error='forbidden') if state['forbid'] else answer).encode())
 
     do_PUT = do_POST
 
@@ -153,6 +156,38 @@ for dark in (False,True):
         assert js('return Array.from(document.querySelectorAll("button")).every(b => !/share/i.test(b.textContent))')
         # A running persistent session: nothing is started.
         assert starts()==[]
+
+        # Desktop size: only the persistent desktop has it, labelled, and it
+        # changes only after Apply and the confirmation.
+        size='document.querySelector("[data-session=desktop] .desktop-size")'
+        wait('return !!'+size+' && !'+size+'.hidden')
+        assert js('return document.querySelectorAll(".desktop-size").length')==1
+        assert js('return '+size+'.querySelector("select").labels[0].textContent')=='Desktop size'
+        assert js('return Array.from('+size+'.querySelectorAll("option"), o => o.value)')==['1280x800','1920x1080','2560x1440']
+        assert js('return '+size+'.querySelector("option").textContent').endswith('(default)')
+        apply='Array.from('+size+'.querySelectorAll("button")).find(b => b.textContent === "Apply")'
+        monitor='Array.from('+size+'.querySelectorAll("button")).find(b => b.textContent.startsWith("Use this"))'
+        assert js('return '+apply+'.disabled')
+        # The monitor button only proposes: scaled down in proportion and even.
+        # wrappedJSObject: Firefox hides changes of a WebDriver script from the page.
+        screen='const w=window.wrappedJSObject||window;const set=(o,k,v)=>w.Object.defineProperty(o,k,{value:v,configurable:true});set(w,"devicePixelRatio",%s);set(w.screen,"width",%s);set(w.screen,"height",%s);return true'
+        js(screen % (1, 800, 600)); js(monitor+'.click(); return true')
+        assert 'too small' in js('return '+size+'.querySelector("[role=status]").textContent') and js('return '+apply+'.disabled')
+        js(screen % (2, 1920, 1200)); js(monitor+'.click(); return true')
+        assert js('return '+size+'.querySelector("select").value')=='2560x1600'
+        assert posted==[] and not js('return '+apply+'.disabled'), posted
+        screenshot('size')
+        js(apply+'.click(); return true')
+        wait('return !!document.querySelector("dialog[open]")')
+        assert 'programs installed outside the home folder are lost' in js('return document.querySelector("dialog p").textContent')
+        assert posted==[], posted
+        js('document.querySelector("dialog button[type=submit]").click(); return true')
+        for _ in range(100):
+            if posted:break
+            time.sleep(.05)
+        assert posted==[('/ui/api/desktop-size/desktop',dict(size='2560x1600'))], posted
+        wait('return document.querySelector("#status").textContent.startsWith("Desktop size set to 2560 × 1600")')
+        posted.clear()
 
         # Without one, the first persistent workspace starts exactly once.
         state['sessions']=sessions[:1];load()

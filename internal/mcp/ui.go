@@ -165,6 +165,27 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 			return
 		}
 		u.run(w, r, p, "manage_snapshots", map[string]any{"workspace": parts[0], "action": "delete", "snapshot_id": parts[1], "_confirmed": true})
+	case strings.HasPrefix(rest, "desktop-size/") && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+		// desktop-size/<workspace> (GET shows, POST chooses)
+		ws := strings.TrimPrefix(rest, "desktop-size/")
+		if ws == "" || strings.Contains(ws, "/") {
+			uiError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if r.Method == http.MethodGet {
+			u.run(w, r, p, "get_desktop_size", map[string]any{"workspace": ws})
+			return
+		}
+		var req struct {
+			Size string `json:"size"`
+		}
+		dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || req.Size == "" || len(req.Size) > 16 {
+			uiError(w, http.StatusBadRequest, "invalid request")
+			return
+		}
+		u.run(w, r, p, "set_desktop_size", map[string]any{"workspace": ws, "size": req.Size, "_confirmed": true})
 	case strings.HasPrefix(rest, "desktops/") && strings.HasSuffix(rest, "/preview") && r.Method == http.MethodGet:
 		u.preview(w, r, p, strings.TrimSuffix(strings.TrimPrefix(rest, "desktops/"), "/preview"))
 	case strings.HasPrefix(rest, "sessions/") && r.Method == http.MethodDelete:

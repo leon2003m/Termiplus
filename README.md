@@ -309,7 +309,7 @@ The base `image/` is a build dependency. Deploy the complete `image/desktop` ima
 | `runtime`, `memory_mb`, `cpus`, `pids` | Required. The values must stay within the caps of the proxy. `pids` counts processes and threads. A desktop with two browsers needs more than 512 |
 | `label`, `description` | Optional. The name and the short help text. The console and `list_workspaces` show them. Each is at most 60 and 300 bytes, on one line. A change does not recreate containers |
 | `desktop` | Turns on native Desktop and Browser. It is true in both shipped policies |
-| `desktop_size` | Desktop only. The screen size in pixels. The shipped policies use `1920x1080`; without the field the size is `1280x800`. The width is 1024 to 2560 and the height is 720 to 1600. Both must be even numbers. A larger screen needs more CPU, and the model gets larger screenshots. A change recreates the workspaces on their next use; the homes stay |
+| `desktop_size` | Desktop only. The screen size in pixels. The shipped policies use `1920x1080`; without the field the size is `1280x800`. The width is 1024 to 2560 and the height is 720 to 1600. Both must be even numbers. A larger screen needs more CPU, and the model gets larger screenshots. A change recreates the workspaces on their next use; the homes stay. For a persistent desktop this is the default, and each user can choose another size in the console |
 | `storage` | `persistent` (default) or `ephemeral` |
 | `home` | Persistent only. Policies with the same `home` share the volume of the user |
 | `idle_timeout` | Replaces `IDLE_TIMEOUT` for this policy. The minimum is `1m` |
@@ -319,6 +319,8 @@ The base `image/` is a build dependency. Deploy the complete `image/desktop` ima
 | `record` | Desktop only. `true` records the desktop at 2 fps into `~/recordings`. The recordings stay for 2 days. The user can review what a model did |
 | `image` | Optional. Runs this policy on another image than `TERMINAL_IMAGE`, for example a Python or Node image. The socket proxy must list the image in `EXTRA_IMAGES` |
 | `egress` | `internet` (default) or `offline`. Offline means no internet, no LAN and no DNS. It needs the offline overlay. See *Offline workspaces* |
+
+**Desktop size per user.** In the console, the card of a persistent desktop has the setting *Desktop size*. It offers 1280x800, 1920x1080, 2560x1440 and the size of the monitor (scaled to at most 2560x1600). The size changes only when the user presses *Apply*. A running workspace then restarts: open programs close and programs installed outside the home folder are lost. The files in the home folder stay. Temporary desktops always use the size of the policy. The gateway stores the choices in `BACKUP_DIR/settings/desktop-sizes.json`; without `BACKUP_DIR` there is no setting. If this file is damaged, every workspace has the size of its policy and no new choice is saved until an administrator repairs or removes the file and restarts the gateway.
 
 The shipped desktop policies use 4 CPUs. Docker refuses a container with more CPUs than the host has. On a smaller host, lower `cpus`. `setup-alpha.sh` and `live-update.sh` check this and stop before they change anything.
 

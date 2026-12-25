@@ -261,6 +261,7 @@ func New(cfg Config) (*Gateway, error) {
 			return nil, err
 		}
 		g.backups = b
+		m.sizes = openDesktopSizes(cfg.BackupDir)
 	}
 	return g, nil
 }
@@ -345,6 +346,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ws := isWebSocket(r)
+	// Open WebUI shows one schema per connection to every user, so it names no
+	// fixed screen size when users choose it. Decided on the requested policy,
+	// before a spec request moves to a shared one.
+	anySize := g.mgr.sizeChoosable(pol)
 	// WebSocket auth happens in the first message (Open WebUI protocol);
 	// everything else must carry the bearer key.
 	if !ws && !g.checkBearer(r) {
@@ -418,7 +423,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.ensureError(w, userID, policyName, err)
 		return
 	}
-	g.proxyHTTP(w, r, inst, rest)
+	g.proxyHTTP(w, r, inst, rest, anySize)
 }
 
 func (g *Gateway) ensureError(w http.ResponseWriter, userID, policy string, err error) {
@@ -466,7 +471,10 @@ func (g *Gateway) tokenOK(tok string) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(g.cfg.APIKey)) == 1
 }
 
-func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instance, rest string) {
+func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instance, rest string, anySize bool) {
+	// Open WebUI loads /system for each chat with the user's id, so the desktop
+	// size of this user goes there. Never for the spec container.
+	screen := r.Method == http.MethodGet && rest == "/system" && inst.desktop && inst.userID != specUser
 	target := &url.URL{Scheme: "http", Host: inst.addr}
 	rp := &httputil.ReverseProxy{
 		Transport: terminalTransport,
@@ -481,14 +489,17 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 			for _, h := range []string{"Cookie", "X-Proxy-Token", controlKeyHeader, adminKeyHeader} {
 				pr.Out.Header.Del(h)
 			}
-			if r.Method == http.MethodGet && rest == "/openapi.json" {
+			if (r.Method == http.MethodGet && rest == "/openapi.json") || screen {
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
 		},
 		ModifyResponse: func(response *http.Response) error {
 			confineLocation(response.Header, inst.addr, policyPrefix(r.URL.Path))
 			if r.Method == http.MethodGet && rest == "/openapi.json" {
-				return describeDesktopActions(response, inst.desktopSize)
+				return describeDesktopActions(response, inst.desktopSize, anySize)
+			}
+			if screen {
+				return describeDesktopScreen(response, inst.desktopSize)
 			}
 			return nil
 		},

@@ -48,7 +48,7 @@ func NewServer(auth Authenticator, backend Backend, version string) *Server {
 // assembleTools builds the tool list.
 func (s *Server) assembleTools() {
 	s.tools = s.buildTools()
-	extras := [][]tool{s.homeTools(), s.departedTools(), []tool{s.appTool()}}
+	extras := [][]tool{s.homeTools(), s.departedTools(), s.sizeTools(), []tool{s.appTool()}}
 	for _, extra := range extras {
 		s.tools = append(s.tools, extra...)
 	}

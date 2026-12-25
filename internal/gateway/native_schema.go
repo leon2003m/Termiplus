@@ -30,7 +30,48 @@ var schemaDecodeHook func()
 // The Linux Desktop's screenshot has the size of the workspace's policy
 // (desktop_size; the image smoke test checks it). Make the pixel scale explicit for vision models
 // that otherwise supply normalized 0..1000 points and repeatedly get HTTP 400.
-func describeDesktopActions(response *http.Response, size string) error {
+// With anySize each user has their own screen size, so the text names none.
+func describeDesktopActions(response *http.Response, size string, anySize bool) error {
+	width, height, err := parseDesktopSize(size)
+	if err != nil {
+		return fmt.Errorf("native schema annotation: %w", err)
+	}
+	return rewriteTerminalJSON(response, func(body []byte) ([]byte, error) {
+		return annotateSchema(body, width, height, anySize)
+	})
+}
+
+// describeDesktopScreen appends the user's screen size to the prompt of
+// GET /system ({"prompt": "..."}). Anything else passes through unchanged.
+func describeDesktopScreen(response *http.Response, size string) error {
+	width, height, err := parseDesktopSize(size)
+	if err != nil {
+		return fmt.Errorf("system prompt annotation: %w", err)
+	}
+	return rewriteTerminalJSON(response, func(body []byte) ([]byte, error) {
+		var document map[string]json.RawMessage
+		var prompt *string
+		if json.Unmarshal(body, &document) != nil || json.Unmarshal(document["prompt"], &prompt) != nil || prompt == nil {
+			return nil, nil
+		}
+		text := fmt.Sprintf("The screen of this Linux desktop is %dx%d pixels. Valid desktop coordinates are x=0..%d and y=0..%d. Convert a normalized 0..1000 point (u,v) to pixel (round(u*%d/1000),round(v*%d/1000)). If the latest screenshot has another size, use the size of the screenshot.",
+			width, height, width-1, height-1, width, height)
+		if *prompt != "" {
+			text = *prompt + "\n\n" + text
+		}
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			return nil, err
+		}
+		document["prompt"] = encoded
+		return json.Marshal(document)
+	})
+}
+
+// rewriteTerminalJSON replaces a terminal's JSON answer with rewrite's result;
+// a nil result keeps the body. Error answers, compressed and oversized bodies
+// pass through unchanged.
+func rewriteTerminalJSON(response *http.Response, rewrite func([]byte) ([]byte, error)) error {
 	if response.StatusCode != http.StatusOK || (response.Header.Get("Content-Encoding") != "" && response.Header.Get("Content-Encoding") != "identity") {
 		return nil
 	}
@@ -50,10 +91,6 @@ func describeDesktopActions(response *http.Response, size string) error {
 		if response.Request.URL != nil {
 			host = response.Request.URL.Host
 		}
-	}
-	width, height, err := parseDesktopSize(size)
-	if err != nil {
-		return fmt.Errorf("native schema annotation: %w", err)
 	}
 	release, err := acquireInstanceSlot(ctx, host)
 	if err != nil {
@@ -88,9 +125,27 @@ func describeDesktopActions(response *http.Response, size string) error {
 	if schemaDecodeHook != nil {
 		schemaDecodeHook()
 	}
+	updated, err := rewrite(body)
+	if err != nil {
+		return fmt.Errorf("rewrite terminal answer: %w", err)
+	}
+	if updated == nil {
+		return nil
+	}
+	response.Body = io.NopCloser(bytes.NewReader(updated))
+	response.ContentLength = int64(len(updated))
+	response.Header.Set("Content-Length", strconv.Itoa(len(updated)))
+	response.Header.Del("ETag")
+	response.Header.Del("Content-MD5")
+	return nil
+}
+
+// annotateSchema adds the desktop guidance to the OpenAPI document. It returns
+// nil for a body that is not a JSON object.
+func annotateSchema(body []byte, width, height int, anySize bool) ([]byte, error) {
 	var document map[string]any
 	if json.Unmarshal(body, &document) != nil {
-		return nil
+		return nil, nil
 	}
 	object := func(value any) map[string]any {
 		result, _ := value.(map[string]any)
@@ -101,35 +156,36 @@ func describeDesktopActions(response *http.Response, size string) error {
 	paths := object(document["paths"])
 	desktop := object(paths["/desktop/manage"])
 	fields := object(desktopActionSchema(schemas, object(desktop["post"]))["properties"])
-	for field, description := range map[string]string{
+	descriptions := map[string]string{
 		"action": "click, double_click, move and drag REQUIRE both x and y. Drag ALSO requires to_x and to_y. Type requires text; key requires key.",
 		"x":      fmt.Sprintf("REQUIRED for click, double_click, move and drag: raw horizontal PIXEL coordinate, 0..%d on this %dx%d Linux desktop. Convert a normalized 0..1000 point u to round(u*%d/1000). For move this is the destination; for drag this is the start.", width-1, width, height, width),
 		"y":      fmt.Sprintf("REQUIRED for click, double_click, move and drag: raw vertical PIXEL coordinate, 0..%d on this %dx%d Linux desktop. Convert a normalized 0..1000 point v to round(v*%d/1000). The bottom panel is near y=%d. For move this is the destination; for drag this is the start.", height-1, width, height, height, height-25),
 		"to_x":   "Drag destination X ONLY. For click, double_click or move use x instead; to_x does not provide their required coordinate.",
 		"to_y":   "Drag destination Y ONLY. For click, double_click or move use y instead; to_y does not provide their required coordinate.",
 		"text":   "Required when action is type: literal text to paste.",
-	} {
-		if property := object(fields[field]); property != nil {
-			property["description"] = description
-		}
 	}
 	// The example converts the normalized point (500,960), rounding half up.
 	coordinates := fmt.Sprintf("This Linux desktop returns %dx%d screenshots. Use RAW PIXELS: x=0..%d, y=0..%d, NOT normalized 0..1000 points. Convert normalized (u,v) to (round(u*%d/1000),round(v*%d/1000)); for example (500,960) becomes pixel (%d,%d). Recalculate after an out-of-bounds error; do not repeat the failed coordinates.",
 		width, height, width-1, height-1, width, height, (500*width+500)/1000, (960*height+500)/1000)
+	if anySize {
+		descriptions["x"] = "REQUIRED for click, double_click, move and drag: raw horizontal PIXEL coordinate, 0..width-1 of the latest screenshot; the system prompt names the size of this desktop. Convert a normalized 0..1000 point u to round(u*width/1000). For move this is the destination; for drag this is the start."
+		descriptions["y"] = "REQUIRED for click, double_click, move and drag: raw vertical PIXEL coordinate, 0..height-1 of the latest screenshot; the system prompt names the size of this desktop. Convert a normalized 0..1000 point v to round(v*height/1000). The bottom panel is near y=height-25. For move this is the destination; for drag this is the start."
+		coordinates = "Use the pixel size of the latest screenshot; the system prompt names the size of this desktop. Use RAW PIXELS: x=0..width-1, y=0..height-1, NOT normalized 0..1000 points. Convert normalized (u,v) to (round(u*width/1000),round(v*height/1000)). Example only, for a 1600x900 screenshot: (500,960) becomes pixel (800,864). Recalculate after an out-of-bounds error; do not repeat the failed coordinates."
+	}
+	for field, description := range descriptions {
+		if property := object(fields[field]); property != nil {
+			property["description"] = description
+		}
+	}
 	if operation := object(desktop["post"]); operation != nil {
 		original, _ := operation["description"].(string)
 		operation["description"] = coordinates + "\nCoordinate fields: click, double_click and move require x AND y (not to_x/to_y). Example move: {\"method\":\"update\",\"actions\":[{\"action\":\"move\",\"x\":20,\"y\":20}]}. Example click: {\"method\":\"update\",\"actions\":[{\"action\":\"click\",\"x\":500,\"y\":400}]}. Drag requires x/y for the start AND to_x/to_y for the destination. Coordinates refer to the latest screenshot. If the latest screenshot has another size than stated here, use the size of the screenshot.\n\n" + original
 	}
 	updated, err := json.Marshal(document)
 	if err != nil {
-		return fmt.Errorf("encode native schema: %w", err)
+		return nil, fmt.Errorf("encode native schema: %w", err)
 	}
-	response.Body = io.NopCloser(bytes.NewReader(updated))
-	response.ContentLength = int64(len(updated))
-	response.Header.Set("Content-Length", strconv.Itoa(len(updated)))
-	response.Header.Del("ETag")
-	response.Header.Del("Content-MD5")
-	return nil
+	return updated, nil
 }
 
 // desktopActionSchema finds the schema of one desktop action. Open Terminal

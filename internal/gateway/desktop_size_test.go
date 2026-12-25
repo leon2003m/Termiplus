@@ -60,7 +60,7 @@ func TestDesktopSizeSpecNotShared(t *testing.T) {
 
 func TestDesktopSizeSchemaTexts(t *testing.T) {
 	r := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(openTerminal0194Schema))}
-	if err := describeDesktopActions(r, "1920x1080"); err != nil {
+	if err := describeDesktopActions(r, "1920x1080", false); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(r.Body)

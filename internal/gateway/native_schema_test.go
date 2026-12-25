@@ -19,7 +19,7 @@ func TestDesktopDescriptionsPreserveNativeContract(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			original := `{"components":{"schemas":{"` + name + `":{"properties":{"x":{"type":"integer","minimum":0},"to_x":{"type":"integer"}},"required":["action"],"additionalProperties":false}}},"paths":{"/desktop/manage":{"post":{"description":"Native behavior","security":[{"HTTPBearer":[]}]}}}}`
 			r := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Etag": {"old"}}, Body: io.NopCloser(strings.NewReader(original))}
-			if err := describeDesktopActions(r, "1280x800"); err != nil {
+			if err := describeDesktopActions(r, "1280x800", false); err != nil {
 				t.Fatal(err)
 			}
 			body, _ := io.ReadAll(r.Body)
@@ -38,7 +38,7 @@ func TestDesktopDescriptionsPreserveNativeContract(t *testing.T) {
 func TestDesktopDescriptionsPassThroughOtherBodies(t *testing.T) {
 	for _, original := range []string{`{"detail":"not a schema"}`, `not JSON`, strings.Repeat("x", schemaLimit+10)} {
 		r := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(original))}
-		if err := describeDesktopActions(r, "1280x800"); err != nil {
+		if err := describeDesktopActions(r, "1280x800", false); err != nil {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -64,7 +64,7 @@ func TestSchemaLimitBoundary(t *testing.T) {
 	}
 	over := pad(schemaLimit + 1)
 	r := schemaResponse(context.Background(), over)
-	if err := describeDesktopActions(r, "1280x800"); err != nil {
+	if err := describeDesktopActions(r, "1280x800", false); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := io.ReadAll(r.Body)
@@ -72,7 +72,7 @@ func TestSchemaLimitBoundary(t *testing.T) {
 		t.Fatalf("oversized body altered or decoded (%d)", decoded)
 	}
 	r = schemaResponse(context.Background(), pad(schemaLimit))
-	if err := describeDesktopActions(r, "1280x800"); err != nil {
+	if err := describeDesktopActions(r, "1280x800", false); err != nil {
 		t.Fatal(err)
 	}
 	if decoded != 1 {
@@ -100,7 +100,7 @@ func TestSchemaDecodeIsSerialized(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := describeDesktopActions(schemaResponse(context.Background(), `{"a":1}`), "1280x800"); err != nil {
+			if err := describeDesktopActions(schemaResponse(context.Background(), `{"a":1}`), "1280x800", false); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -119,7 +119,7 @@ func TestSchemaWaiterHonoursCancellation(t *testing.T) {
 	defer hold()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- describeDesktopActions(schemaResponse(ctx, `{"a":1}`), "1280x800") }()
+	go func() { done <- describeDesktopActions(schemaResponse(ctx, `{"a":1}`), "1280x800", false) }()
 	select {
 	case err := <-done:
 		t.Fatalf("returned while slot was held: %v", err)
@@ -154,7 +154,7 @@ func TestSchemaWaiterReadsNoBodyWhileSlotHeld(t *testing.T) {
 	r := schemaResponse(context.Background(), "")
 	r.Body = recordingBody{Reader: strings.NewReader(`{"a":1}`), reads: &reads}
 	done := make(chan error, 1)
-	go func() { done <- describeDesktopActions(r, "1280x800") }()
+	go func() { done <- describeDesktopActions(r, "1280x800", false) }()
 	time.Sleep(30 * time.Millisecond)
 	if reads.Load() != 0 {
 		t.Fatal("waiting request read its body before getting the slot")
@@ -168,7 +168,7 @@ func TestSchemaWaiterReadsNoBodyWhileSlotHeld(t *testing.T) {
 func TestSchemaOversizeHoldsSlotUntilPrefixDrained(t *testing.T) {
 	over := strings.Repeat("x", schemaLimit+10)
 	r := schemaResponse(context.Background(), over)
-	if err := describeDesktopActions(r, "1280x800"); err != nil {
+	if err := describeDesktopActions(r, "1280x800", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(schemaSlot) != 0 {
@@ -186,7 +186,7 @@ func TestSchemaOversizeHoldsSlotUntilPrefixDrained(t *testing.T) {
 		t.Fatalf("altered=%v", string(got) != over)
 	}
 	r = schemaResponse(context.Background(), over)
-	if err := describeDesktopActions(r, "1280x800"); err != nil {
+	if err := describeDesktopActions(r, "1280x800", false); err != nil {
 		t.Fatal(err)
 	}
 	_ = r.Body.Close()
@@ -209,12 +209,12 @@ func TestSchemaStalledInstanceDoesNotBlockOthers(t *testing.T) {
 	a.Request.URL.Host = "instance-a:8000"
 	a.Body = block
 	doneA := make(chan error, 1)
-	go func() { doneA <- describeDesktopActions(a, "1280x800") }()
+	go func() { doneA <- describeDesktopActions(a, "1280x800", false) }()
 	time.Sleep(20 * time.Millisecond)
 	b := schemaResponse(context.Background(), `{"a":1}`)
 	b.Request.URL.Host = "instance-b:8000"
 	doneB := make(chan error, 1)
-	go func() { doneB <- describeDesktopActions(b, "1280x800") }()
+	go func() { doneB <- describeDesktopActions(b, "1280x800", false) }()
 	select {
 	case err := <-doneB:
 		if err != nil {
@@ -264,7 +264,7 @@ const openTerminal0194Schema = `{"openapi":"3.1.0","components":{"schemas":{
 func annotate(t *testing.T, original string) map[string]any {
 	t.Helper()
 	r := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(original))}
-	if err := describeDesktopActions(r, "1280x800"); err != nil {
+	if err := describeDesktopActions(r, "1280x800", false); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(r.Body)

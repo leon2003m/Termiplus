@@ -130,6 +130,8 @@ Over a native connection alone, the server refuses gated tools with "confirmatio
 
 Snapshot restore, snapshot delete, pruning and administration stay in the human console.
 
+The desktop size is also a console setting only. The tools `get_desktop_size` and `set_desktop_size` are not model tools: `tools/list` does not show them and `tools/call` refuses them. The console route `desktop-size/<workspace>` needs the same sign-in, origin and CSRF checks as the other console actions, and the entitlement for the workspace. A change needs a confirmation in the page and gets an audit entry. The gateway control API is `GET`, `POST {"size":"1920x1080"}` and `DELETE` on `/control/v1/workspaces/<workspace>/desktop-size`. See [native integration](native-integration.md).
+
 A native Open WebUI MCP connection (Streamable HTTP) goes through the same `oauth2-proxy` as the plugin. To set it up, edit the settings of that connection in Open WebUI:
 
 1. Set the authentication to **OAuth** (the SSO token of the user).
@@ -211,6 +213,8 @@ The human console supports these functions:
 - snapshots
 
 Admins manage entitlements and network policy in the console.
+
+A user can choose the size of a persistent desktop in the session card. The choice needs a click and, when the workspace runs, a restart, so the pixel coordinates of the agent match the screen. Open programs close and programs installed outside the home folder are lost. Home files stay. A larger size needs a faster connection. When a departed user's homes are archived, the stored sizes are removed.
 
 The console of the identity provider manages user and group membership. Internal directory support remains for the departure watcher and role checks.
 

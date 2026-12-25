@@ -82,7 +82,10 @@ The screen size is the policy's `desktop_size` (the shipped policies use
 Terminal at image build to read it (fallback 1280x800). Native schema
 descriptions name that size and explain raw pixels and conversion from
 normalized vision coordinates; `specPolicies` does not share a schema across
-sizes. The size is part of the config hash, so a changed one recreates the
+sizes. A user's choice for a persistent desktop replaces the policy's size
+(see [Policy](../objects/workspaces/policy.md)). The schema then names no size
+(`proxyHTTP`, `anySize`), and `describeDesktopScreen` adds the user's size to
+`GET /system`. The size is part of the config hash, so a changed one recreates the
 container on its next use. `internal/preview/image.go` accepts screens up to
 2560x1600. The smoke test checks the size.
 `image/desktop/files/usr/local/bin/xdotool` intercepts only the two native

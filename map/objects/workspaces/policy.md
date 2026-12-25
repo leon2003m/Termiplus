@@ -29,7 +29,7 @@ Open WebUI only knows "a terminal connection with a URL". Putting runtime, limit
 - `egress`: `internet` (default) | `offline`. Offline terminals join `OFFLINE_NETWORK` (ot-offline, internal-only) with no resolver; without that network the gateway refuses to start. A container found on the wrong network is recreated (`manager.networkFor`, adoption check in `ensure`).
 - Name: `[a-z0-9]{1,24}` (`internal/naming/naming.go:41`)
 
-Citations: `internal/gateway/lifecycle.go:24-73` (Policy, localeRe, keyboardRe), `internal/gateway/lifecycle.go:202-224` (configHash), `internal/gateway/gateway.go:265` (specPolicies), `cmd/gateway/main.go:32-35` (POLICIES_FILE), `deploy/policies.json`
+Citations: `internal/gateway/lifecycle.go:24-73` (Policy, localeRe, keyboardRe), `internal/gateway/lifecycle.go:204-226` (configHash), `internal/gateway/gateway.go:266` (specPolicies), `cmd/gateway/main.go:32-35` (POLICIES_FILE), `deploy/policies.json`
 
 ## Connected to
 
@@ -67,3 +67,16 @@ desktop/browser enabled. The original `default` home group stays unchanged;
 legacy `desk`/`sysbox` share that home and are retired from the shipped picker.
 Custom policies may still disable capabilities explicitly. Resource limits are
 unchanged from the original default/scratch policies.
+
+## Desktop size per user (2026-12-25)
+
+`desktop_size` is the default. For a persistent desktop with `BACKUP_DIR` set, a
+user's choice replaces it in `manager.userPolicy` (`internal/gateway/user_size.go`),
+which `doEnsure` applies before the config hash. Without a choice the hash is
+unchanged. Temporary desktops and the spec user never use a choice. Store:
+`desktopSizeStore` (`internal/gateway/desktop_sizes.go`), file
+`<BACKUP_DIR>/settings/desktop-sizes.json`, mode 0600, at most 4096 entries and
+1 MiB; a damaged file is logged, ignored and never overwritten. Control API:
+`serveDesktopSize` on `workspaces/<ws>/desktop-size`. `archiveUser` removes the
+entries. Console tools: `internal/mcp/desktop_size.go`, not model tools.
+Tests: `internal/gateway/user_size_test.go`, `internal/mcp/desktop_size_test.go`.
