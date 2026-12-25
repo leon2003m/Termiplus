@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The management UI is a small web console on its own listener (UI_LISTEN_ADDR)
@@ -91,6 +93,13 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 		return
 	}
 	p = Principal{UserID: owui, Roles: p.Roles}
+	if r.Method == http.MethodPost {
+		// As in the gateway: a started change finishes, and its audit entry
+		// tells the real result, also when the browser loses the connection.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Hour)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 
 	switch {
 	case rest == "workspaces" && r.Method == http.MethodGet:

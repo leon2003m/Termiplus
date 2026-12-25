@@ -361,12 +361,17 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		case errors.Is(err, errNoBackup):
 			httpError(w, http.StatusNotFound, "no such snapshot")
 		case errors.Is(err, errSnapshotTooLarge):
+			g.mgr.restartPolicies(r.Context(), userID, []string{ws})
 			httpError(w, http.StatusRequestEntityTooLarge, errSnapshotTooLarge.Error())
 		case err != nil:
 			log.Printf("restore %q of %q/%q: %q", parts[1], userID, home, err)
+			g.mgr.restartPolicies(r.Context(), userID, []string{ws})
 			httpError(w, http.StatusBadGateway, "could not restore the snapshot")
 		default:
 			log.Printf("restored snapshot %q of %q/%q", parts[1], userID, home)
+			// The restore stopped the workspace. Start it, so that the user
+			// does not have to. A failed start does not undo the restore.
+			g.mgr.restartPolicies(r.Context(), userID, []string{ws})
 			writeJSON(w, http.StatusOK, map[string]any{"restored": parts[1], "home": home})
 		}
 	default:

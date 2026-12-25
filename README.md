@@ -591,8 +591,8 @@ There are two ways to read the counts:
 | `KEY_SECRET` / `_FILE` | gateway | Required, at least 32 characters |
 | `POLICIES_FILE` | gateway | One `default` gVisor policy |
 | `DOCKER_API` | gateway | `http://sockproxy:2375` |
-| `IDLE_TIMEOUT` | gateway | `30m` |
-| `MAX_RUNNING` | gateway | `50` running containers in total |
+| `IDLE_TIMEOUT` | gateway | `30m`. Set it in `deploy/.env`, for example `IDLE_TIMEOUT=2h`. After this time without use, the gateway stops a persistent workspace (it keeps the container and the home) and deletes a temporary one. An open terminal, desktop or events connection counts as use |
+| `MAX_RUNNING` | gateway | `50` running containers in total. Set it in `deploy/.env` |
 | `START_TIMEOUT` | gateway | `90s` |
 | `TERMINAL_PORT` | gateway | `8000` |
 | `ALLOWED_DNS` | both | Empty. The forwarder address that the terminals are pinned to (the netpolicy overlay sets it) |

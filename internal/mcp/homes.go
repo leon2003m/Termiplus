@@ -338,7 +338,7 @@ func (s *Server) homeTools() []tool {
 		},
 		{
 			name:        "manage_snapshots",
-			description: "Snapshots of the home (/home/user) of one of your persistent workspaces: list them (with download links), create one now, restore one (writes its files back; stops the workspace first) or delete one. Restore and delete require explicit human confirmation. A few snapshots per home are kept; the oldest go first.",
+			description: "Snapshots of the home (/home/user) of one of your persistent workspaces: list them (with download links), create one now, restore one (writes its files back; restarts the workspace) or delete one. Restore and delete require explicit human confirmation. A few snapshots per home are kept; the oldest go first.",
 			inputSchema: `{"type":"object","properties":{"action":{"type":"string","enum":["list","create","restore","delete"]},"workspace":{"type":"string"},"snapshot_id":{"type":"string"}},"required":["action","workspace"],"additionalProperties":true}`,
 			destructive: true,
 			gate:        s.snapshotsGate,

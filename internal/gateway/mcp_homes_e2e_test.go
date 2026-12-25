@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,8 +144,8 @@ func TestMCPSnapshots(t *testing.T) {
 	if f := c.files(vol); f["a"] != "1" || f["b"] != "new" {
 		t.Fatalf("after restore: %v", f)
 	}
-	if c.h.ctr(s.ID).running {
-		t.Fatal("restore must stop the workspace")
+	if !c.h.ctr(s.ID).running {
+		t.Fatal("the workspace must run again after a restore")
 	}
 
 	// The download is the gzip'd tar of the home at snapshot time.
@@ -632,4 +634,37 @@ func TestRestartPoliciesSurvivesCancelledRequest(t *testing.T) {
 	cancel()
 	c.h.g.mgr.restartPolicies(ctx, "bob", stopped)
 	assertRunning(t, c, s.ID)
+}
+
+// A wipe that started finishes also when its client is gone: a browser on the
+// Docker host loses its requests when the workspace stops.
+func TestWipeFinishesAfterTheClientLeft(t *testing.T) {
+	h := newHarness(t, withBackups(t, 3, true))
+	if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != http.StatusOK {
+		t.Fatalf("%d %s", code, b)
+	}
+	vol := naming.Volume("alice", "default")
+	h.docker.mu.Lock()
+	h.docker.files[vol] = map[string]string{"old": "file"}
+	h.docker.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequest(http.MethodPost, "/control/v1/sessions/"+naming.Container("alice", "default")+"/wipe-home", nil).WithContext(ctx)
+	r.Header.Set(controlKeyHeader, testControlKey)
+	r.Header.Set("X-User-Id", "alice")
+	w := httptest.NewRecorder()
+	h.g.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("wipe: %d %s", w.Code, w.Body)
+	}
+	h.docker.mu.Lock()
+	left := len(h.docker.files[vol])
+	h.docker.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d files left after the wipe", left)
+	}
+	if _, list := h.control(t, http.MethodGet, "workspaces/default/home/snapshots", testControlKey, "alice", ""); !strings.Contains(list, `"id"`) {
+		t.Errorf("no backup was made: %s", list)
+	}
 }

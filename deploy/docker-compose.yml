@@ -68,8 +68,9 @@ services:
       # Same opt-in as the sockproxy's: lets wipe_home (factory reset) refuse
       # with a clear message when homes cannot be deleted. Grants nothing.
       ALLOW_HOME_REMOVE: ${ALLOW_HOME_REMOVE:-}
-      IDLE_TIMEOUT: 30m
-      MAX_RUNNING: "50"
+      # Set both in deploy/.env. An idle workspace is stopped, not removed.
+      IDLE_TIMEOUT: ${IDLE_TIMEOUT:-30m}
+      MAX_RUNNING: ${MAX_RUNNING:-50}
       # Exports (downloads, snapshots, archives) stop at EXPORT_MAX_BYTES, by
       # default HOME_VOLUME_SIZE plus an eighth plus 64M: sparse files count
       # at their full size in a tar but barely against the quota.

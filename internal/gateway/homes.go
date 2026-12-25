@@ -388,15 +388,15 @@ func (m *manager) restartPolicies(ctx context.Context, userID string, policies [
 	defer cancel()
 	for _, p := range policies {
 		if _, err := m.ensure(ctx, userID, "", p, m.policies[p]); err != nil {
-			log.Printf("restart %q/%q after a refused home operation: %q", userID, p, err)
+			log.Printf("start %q/%q after a home operation: %q", userID, p, err)
 		}
 	}
 }
 
 // importHome extracts a tar written by exportHome into the user's home,
 // creating the home if needed. Files in the home that the tar does not
-// contain stay. Workspaces using the home are stopped first and start again
-// on their next use.
+// contain stay. Workspaces using the home are stopped first; the caller starts
+// them again (restartPolicies) or they start on their next use.
 func (m *manager) importHome(ctx context.Context, userID, home string, r io.Reader) error {
 	if len(m.policiesForHome(home)) == 0 {
 		return fmt.Errorf("no persistent policy uses home %q", home)

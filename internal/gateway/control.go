@@ -89,6 +89,17 @@ var (
 	errNoSession = errors.New("no such session")
 )
 
+// finishPost lets a started change (wipe, restore, reset, backup) finish when
+// the client goes away. Stopping a workspace removes a network interface, and a
+// browser on the same host then drops its open requests.
+func finishPost(r *http.Request) (*http.Request, context.CancelFunc) {
+	if r.Method != http.MethodPost {
+		return r, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Hour)
+	return r.WithContext(ctx), cancel
+}
+
 // serveControl handles /control/v1/*. It returns true if it handled the request.
 func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path != strings.TrimSuffix(controlPrefix, "/") && !strings.HasPrefix(r.URL.Path, controlPrefix) {
@@ -119,6 +130,8 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		httpError(w, http.StatusBadRequest, "valid X-User-Id required")
 		return true
 	}
+	r, cancel := finishPost(r)
+	defer cancel()
 
 	if ws, sub, ok := strings.Cut(strings.TrimPrefix(rest, "workspaces/"), "/home/"); ok && strings.HasPrefix(rest, "workspaces/") {
 		g.serveHomeControl(w, r, userID, ws, sub)
