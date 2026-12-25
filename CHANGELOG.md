@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- `integrations/openwebui/update_tool.py` updates the termiplus tool in a
+  running Open WebUI container. It needs no admin credential and keeps the
+  valves and access grants. `deploy/live-update.sh` runs it after each deploy
+  when `OWUI_CONTAINER` is set.
+
 ### Upgrade notes
 
 - Open WebUI 0.14 gives a browser no token to copy. A browser session uses
@@ -41,9 +48,6 @@ All notable changes to this project are documented here. The format is based on 
 - The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without
   this change, models got no guidance with Open Terminal 0.19.4.
 - The desktop context text and the plugin name the tool `manage_desktop`.
-
-### Fixed
-
 - With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as
   unhealthy although it worked, and `deploy/live-update.sh` rolled the update
   back. The healthcheck was refused by the new rule that the MCP listener

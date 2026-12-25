@@ -55,6 +55,45 @@ The administrator does these steps in Open WebUI and in its deployment settings.
 6. Make Open WebUI supply the user ID.
 7. Set `OAUTH_SESSION_TOKEN_ENCRYPTION_KEY` for the stored OAuth session of Open WebUI.
 
+## Update the tool
+
+After an update of Termiplus, update the tool too. There are two ways. In both ways, the valves and the access grants stay.
+
+### Update with the script
+
+Use this way if Open WebUI runs in a Docker container and you can use Docker on that host. The script needs no admin credential.
+
+1. Go to the checked-out release.
+2. See if an update is available. This step changes nothing:
+
+   ```sh
+   integrations/openwebui/update_tool.py --check
+   ```
+
+3. Do the update. The old source goes into the backup file:
+
+   ```sh
+   integrations/openwebui/update_tool.py --backup termiplus_workspaces.old.py
+   ```
+
+If the container has a name other than `open-webui`, add `--container <name>`.
+
+The script runs functions of Open WebUI in the container. It stops in these cases:
+
+- The tool is not installed. Do the first install by hand.
+- The installed tool is newer, or somebody changed it. To replace it anyway, add `--force`.
+- Open WebUI is too old for the tool.
+
+You do not have to restart Open WebUI. It uses the new source at the next tool call.
+
+To update the tool with each deploy, set `OWUI_CONTAINER=open-webui` in the configuration of `deploy/live-update.sh`.
+
+### Update by hand
+
+1. Open Workspace → Tools → "termiplus workspaces".
+2. Replace the source with the contents of `termiplus_workspaces.py`.
+3. Save. Do not change the valves.
+
 ## Use in a chat
 
 1. Select the native terminal connection that you want in the chat.
