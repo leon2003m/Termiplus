@@ -72,7 +72,8 @@ Factory reset: `wipe_home` (`internal/mcp/homes.go`, tool; `GatewayBackend.WipeH
 is a destructive, app-visible tool that always requires a wire confirmation (plugin header or panel `_meta`)
 (same gate as `destroy_session`). It is distinct from `reset_workspace`, which
 keeps the home. `gateway.wipeHome` (`internal/gateway/userhomes.go`) is
-fail-closed and ordered: (0) known prerequisites are checked before anything
+fail-closed and ordered (at the backup limit the control API answers 409, and
+`app.js:wipeHome` says so before it asks): (0) known prerequisites are checked before anything
 is stopped (`Config.AllowHomeRemove`, the gateway's copy of `ALLOW_HOME_REMOVE`, else `errHomeRemoveOff` -> 403 "factory reset is disabled"; backups configured, home exists, snapshot limit not reached via
 `backupStore.wouldPrune`); (1) mandatory `g.snapshot(..., prune=false)` of the
 home; any error (backups not configured, snapshot limit reached, no home)

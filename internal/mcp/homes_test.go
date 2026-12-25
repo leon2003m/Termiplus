@@ -339,9 +339,15 @@ func TestSnapshotCreateAtLimitNeedsConfirmation(t *testing.T) {
 	}
 	args["_confirmed"] = true
 	consoleToolCall(t, s, "persist-tok", "manage_snapshots", args)
-	if got := b.creates()[len(b.creates())-1]; got != "create prune=true" {
-		t.Fatalf("confirmed create: %v", b.snapCalls)
+	if got := b.creates()[len(b.creates())-1]; got != "create prune=false" {
+		t.Fatalf("confirmed create without _prune: %v", b.snapCalls)
 	}
+	args["_prune"] = true
+	consoleToolCall(t, s, "persist-tok", "manage_snapshots", args)
+	if got := b.creates()[len(b.creates())-1]; got != "create prune=true" {
+		t.Fatalf("confirmed create with _prune: %v", b.snapCalls)
+	}
+	delete(args, "_prune")
 	// With room left, create runs without confirmation and without prune.
 	b.snapshots, b.snapCalls = listOf(1, 5), nil
 	delete(args, "_confirmed")

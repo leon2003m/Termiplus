@@ -320,7 +320,7 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		switch {
 		case errors.Is(err, errWouldPrune):
 			log.Printf("snapshot %q/%q: %q", userID, home, err)
-			httpError(w, http.StatusConflict, err.Error()+"; it needs a confirmation")
+			httpError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, errNoHome):
 			httpError(w, http.StatusNotFound, "this workspace has no home yet: start it once")
 		case errors.Is(err, errExportTooLarge):

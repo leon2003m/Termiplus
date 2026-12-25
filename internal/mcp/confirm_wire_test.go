@@ -170,7 +170,8 @@ func TestConfirmationNeverOpensConsolePaths(t *testing.T) {
 		var out map[string]any
 		result(t, confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": "create", "workspace": desk.Workspace}), &out)
 	}
-	resp := confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": "create", "workspace": desk.Workspace})
+	// A tool call cannot ask for pruning, whatever it puts in its arguments.
+	resp := confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": "create", "workspace": desk.Workspace, "prune": true, "_prune": true, "_confirmed": true})
 	if resp.Error != nil && resp.Error.Code != codeConfirmRequired {
 		t.Fatalf("create at limit: %+v", resp.Error)
 	}

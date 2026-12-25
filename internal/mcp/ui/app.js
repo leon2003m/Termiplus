@@ -127,11 +127,15 @@ function sessionName(s) {
 }
 
 async function removeSession(s, button) {
-  const keep = s.persistent ? " Your home folder is kept." : "";
+  // Opening the page starts only the first persistent workspace (autoStart).
+  const first = workspaceList.find((w) => w.persistent);
+  const what = s.persistent
+    ? "The workspace and programs installed outside the home folder are deleted. Your home folder and backups stay. It starts again when you use it next" + (first && first.name === s.workspace ? " or open this console again." : ".")
+    : "All its files are deleted.";
   // Someone who removes a session does not want one to be started for them.
   autoStartAllowed = false;
   autoStartCancelled = true;
-  if (!await confirmAction("Remove " + sessionName(s) + "?" + keep, { title: "Remove session?", accept: "Remove", danger: true })) return;
+  if (!await confirmAction("Remove " + sessionName(s) + "? " + what, { title: "Remove session?", accept: "Remove", danger: true })) return;
   button.disabled = true;
   try {
     await api("sessions/" + encodeURIComponent(s.session_id), { method: "DELETE" });
@@ -353,6 +357,13 @@ async function resetSession(s, button) {
 let homeRemoveEnabled = false;
 
 async function wipeHome(s, button) {
+  // A wipe makes a backup first and never replaces one. If the list cannot be
+  // read, the server still refuses at the limit.
+  const backups = await api("snapshots/" + encodeURIComponent(s.workspace)).catch(() => null);
+  if (backups && backups.snapshots.length >= backups.keep) {
+    status("Cannot wipe the home of " + sessionName(s) + ": the backup limit is reached (" + backups.snapshots.length + " of " + backups.keep + "). Delete a backup first, then try again.", true);
+    return;
+  }
   const what = "Wipe the home of " + sessionName(s) + "? All files in your home folder are erased and the workspace starts again with an empty home. A backup is made first. If the backup fails, nothing is erased.";
   if (!await confirmAction(what, { title: "Wipe home?", accept: "Wipe home", danger: true })) return;
   button.disabled = true;
@@ -393,22 +404,11 @@ async function loadBackups(workspaces) {
     any = true;
     const title = ws.label || ws.name;
     const take = el("button", { class: "primary", type: "button", text: "Back up now" });
-    take.addEventListener("click", async () => {
-      take.disabled = true;
-      status("Backing up the home of " + title + " …");
-      try {
-        await api("snapshots/" + encodeURIComponent(ws.name), { method: "POST" });
-        await loadBackups(workspaces);
-        done("Backup created.");
-      } catch (e) {
-        status(e.message, true);
-        take.disabled = false;
-      }
-    });
+    take.addEventListener("click", () => backUp(ws, title, take, workspaces));
     const head = [el("span", { class: "name", text: "Home of " + title }), take];
     const now = res.current_home_download_url && safeURL(res.current_home_download_url);
     if (now) head.splice(1, 0, el("a", { class: "button", href: now, text: "Download home" }));
-    head.push(el("span", { class: "meta", text: "Keeps the newest " + res.keep + " backups" }));
+    head.push(el("span", { class: "meta", text: res.snapshots.length + " of " + res.keep + " backups" }));
     const ul = el("ul", { class: "backup-list" });
     for (const sn of res.snapshots) {
       const when = fmtDate(sn.created);
@@ -450,6 +450,35 @@ async function loadBackups(workspaces) {
     box.append(el("div", { class: "home" }, [el("div", { class: "home-head" }, head), ul]));
   }
   $("backups-section").hidden = !any;
+}
+
+// backUp makes a backup. At the limit it asks first and names what is deleted.
+async function backUp(ws, title, button, workspaces) {
+  const path = "snapshots/" + encodeURIComponent(ws.name);
+  button.disabled = true;
+  try {
+    // Ask the server again: the page may be old, and the dialog names a date.
+    const res = await api(path);
+    const excess = res.snapshots.length - res.keep + 1;
+    const replace = excess > 0;
+    if (replace) {
+      // The list is newest first.
+      const oldest = fmtDate(res.snapshots[res.snapshots.length - 1].created);
+      const gone = excess === 1 ? "the oldest backup, from " + oldest + ", is deleted" : "the " + excess + " oldest backups are deleted, the oldest from " + oldest;
+      if (!await confirmAction("The backup limit is reached. If you make a new backup, " + gone + ". This cannot be undone.", { title: "Replace oldest backup?", accept: "Replace oldest", danger: true })) return;
+    }
+    status("Backing up the home of " + title + " …");
+    await api(path + (replace ? "?prune=1" : ""), { method: "POST" });
+    await loadBackups(workspaces);
+    done("Backup created.");
+  } catch (e) {
+    if (e.status === 409) {
+      await loadBackups(workspaces);
+      status("No backup was made. The list is now up to date. If the backup limit is reached, press Back up now again to replace the oldest, or delete a backup. (" + e.message + ")", true);
+    } else status(e.message, true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // afterRestore says what happened to the workspace. restarted is absent when

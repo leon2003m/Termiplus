@@ -218,10 +218,12 @@ func (s *Server) manageSnapshots(ctx context.Context, p Principal, args map[stri
 		return nil, err
 	}
 	action := argString(args, "action")
-	// Pruning is allowed only with the human confirmation; the gateway
-	// enforces it at the commit, so overlapping unconfirmed creates cannot
-	// both slip past snapshotWouldPrune.
-	raw, err := hb.Snapshots(ctx, p, ws, action, argString(args, "snapshot_id"), confirmed(args))
+	// Pruning needs the human confirmation and "_prune", which only the
+	// console sets (ui.go): callTool drops every "_" argument of a tool call.
+	// The gateway enforces the limit at the commit, so overlapping creates
+	// without prune cannot both slip past it.
+	prune := confirmed(args) && argBool(args, "_prune")
+	raw, err := hb.Snapshots(ctx, p, ws, action, argString(args, "snapshot_id"), prune)
 	if err != nil {
 		return nil, err
 	}

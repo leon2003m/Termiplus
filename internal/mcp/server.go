@@ -247,6 +247,7 @@ type toolResult struct {
 	Content           []contentBlock  `json:"content"`
 	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
 	IsError           bool            `json:"isError,omitempty"`
+	err               error           // the cause of IsError, for the console
 }
 
 type toolAnnotations struct {
@@ -485,7 +486,7 @@ func (s *Server) invoke(ctx context.Context, p Principal, name string, args map[
 	result, herr := t.handle(ctx, p, args)
 	if herr != nil {
 		s.audit(p, t, args, "error", herr)
-		return &toolResult{Content: []contentBlock{{Type: "text", Text: clientError(t.name, p.UserID, herr)}}, IsError: true}, nil
+		return &toolResult{Content: []contentBlock{{Type: "text", Text: clientError(t.name, p.UserID, herr)}}, IsError: true, err: herr}, nil
 	}
 	s.audit(p, t, args, "ok", nil)
 	js, err := json.Marshal(result)

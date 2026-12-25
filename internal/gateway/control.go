@@ -204,6 +204,9 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 			httpError(w, http.StatusForbidden, fmt.Sprintf("%s (snapshot %s was taken first and is kept)", err.Error(), snap.ID))
 		case errors.Is(err, errNoBackups), errors.Is(err, errNoHome):
 			httpError(w, http.StatusConflict, "home not wiped: "+err.Error())
+		case errors.Is(err, errWouldPrune):
+			// A wipe cannot replace a backup, so only deleting one helps.
+			httpError(w, http.StatusConflict, "home not wiped: the backup limit is reached: delete a backup first")
 		case err != nil:
 			g.ensureError(w, userID, name, err)
 		default:

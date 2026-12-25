@@ -40,7 +40,7 @@ var errNoBackup = errors.New("no such backup")
 // errWouldPrune: a snapshot create that would delete the oldest snapshot was
 // not allowed to (security audit run 2: the MCP confirmation is checked
 // against a separate list, so overlapping creates could both pass it).
-var errWouldPrune = errors.New("the snapshot limit is reached: a new snapshot would delete the oldest")
+var errWouldPrune = errors.New("the backup limit is reached: delete a backup or replace the oldest one in the management console")
 
 // Backup describes one stored archive.
 type Backup struct {

@@ -78,7 +78,11 @@ The MCP transport rejects direct calls to these items. It rejects them for an ad
 
 Human console routes call an internal dispatcher. They do this after OIDC, role and CSRF checks.
 
-Only the human path can delete, restore or prune snapshots. You administer the identity provider in its own console. In the shipped setup, this is the Keycloak admin console (see [Users](deploy-alpha.md#6-users)).
+Only the human path can delete, restore or prune snapshots.
+
+At the backup limit, the console asks before "Back up now" deletes the oldest backup. The console then sends `?prune=1`. A tool argument cannot set this. "Wipe home" never deletes a backup. Delete a backup first.
+
+You administer the identity provider in its own console. In the shipped setup, this is the Keycloak admin console (see [Users](deploy-alpha.md#6-users)).
 
 ### How confirmation reaches the server
 

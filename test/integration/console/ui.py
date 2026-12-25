@@ -25,7 +25,8 @@ sessions = [dict(session_id='terminal',workspace='temp',persistent=False,running
     dict(session_id='desktop',workspace='desktop',persistent=True,running=True,desktop=True)]
 posted = []
 # What the stub answers; the admin and automatic start checks change it.
-state = dict(roles=[], sessions=sessions, forbid=False, slow_lookup=False, lookups=0)
+state = dict(roles=[], sessions=sessions, forbid=False, slow_lookup=False, lookups=0,
+    snapshots=[], home_remove=False, conflict=False)
 admin = {
     'entitlements': dict(editable=True, entitlements=dict(default='allow', workspaces=dict(docker=['devs'], gone=['ops']))),
     'netpolicy': dict(dns_entries=[dict(name='files.internal', ip='10.0.0.5')], egress_allow=[]),
@@ -39,14 +40,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         data = None
-        if path == '/ui/api/me': data = dict(linked=True,roles=state['roles'])
+        if path == '/ui/api/me': data = dict(linked=True,roles=state['roles'],home_remove=state['home_remove'])
         elif path == '/ui/api/workspaces': data = workspaces
         elif path == '/ui/api/sessions':
             data = state['sessions'];state['lookups']+=1
             # Holds the lookup of the automatic start, which follows the first list.
             if state['slow_lookup'] and state['lookups']>1: time.sleep(1.5)
         elif path.startswith('/ui/api/admin/'): data = admin[path.removeprefix('/ui/api/admin/')]
-        elif path.startswith('/ui/api/'): data = dict(snapshots=[],keep=3)
+        elif path.startswith('/ui/api/'): data = dict(snapshots=state['snapshots'],keep=3)
         if data is not None:
             self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers()
             self.wfile.write(json.dumps(data).encode());return
@@ -60,8 +61,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'null')
         posted.append((self.path,body))
-        self.send_response(403 if state['forbid'] else 200);self.send_header('Content-Type','application/json');self.end_headers()
-        self.wfile.write(json.dumps(dict(error='forbidden') if state['forbid'] else dict()).encode())
+        self.send_response(409 if state['conflict'] else 403 if state['forbid'] else 200);self.send_header('Content-Type','application/json');self.end_headers()
+        self.wfile.write(json.dumps(dict(error='forbidden') if state['forbid'] else dict(error='limit') if state['conflict'] else dict()).encode())
 
     do_PUT = do_POST
 
@@ -72,7 +73,7 @@ def starts():
     return [body for path, body in posted if path == '/ui/api/sessions']
 
 for dark in (False,True):
-    posted.clear();state.update(roles=[], sessions=sessions, forbid=False)
+    posted.clear();state.update(roles=[], sessions=sessions, forbid=False, snapshots=[], home_remove=False, conflict=False)
     profile = pathlib.Path('/tmp/console-profile-' + str(dark));profile.mkdir(exist_ok=True)
     (profile/'user.js').write_text('user_pref("marionette.port",2828);\nuser_pref("marionette.host","127.0.0.1");\nuser_pref("layout.css.prefers-color-scheme.content-override",'+('0' if dark else '1')+');\n')
     browser = subprocess.Popen(['firefox-esr','--headless','--marionette','--no-remote','--profile',str(profile),'about:blank'],stdout=open('/tmp/console-firefox.log','w'),stderr=subprocess.STDOUT)
@@ -217,7 +218,49 @@ for dark in (False,True):
         assert js('return document.querySelector("#np-dirty").textContent')=='Unsaved changes'
         js('document.querySelector("#np-discard").click(); return true')
         assert js('return document.querySelectorAll("#np-egress > *").length === 0 && document.querySelector("#np-dirty").textContent === "" && !!'+button)
-        print('PASS Firefox '+('dark' if dark else 'light')+': dialogs, Escape/focus restoration, no sharing controls, automatic start, entitlements form, network policy hint',flush=True)
+        # Backups: the count, and at the limit a question before one is deleted.
+        old=[dict(id=str(i),created='2026-01-0%dT12:00:00Z'%i,size=1) for i in (3,2,1)]
+        posted.clear();state.update(roles=[],sessions=sessions,snapshots=old,home_remove=True);load()
+        wait('return !!document.querySelector("#backups .home-head")')
+        assert js('return document.querySelector("#backups .home-head .meta").textContent')=='3 of 3 backups'
+        take='document.querySelector("#backups .home-head button.primary")'
+        def dialog(click):
+            js(click+'.click(); return true')
+            wait('return !!document.querySelector("dialog[open]")')
+            return js('return document.querySelector("dialog p").textContent')
+        def cancel():
+            js('document.querySelector("dialog button").click(); return true')
+            wait('return !document.querySelector("dialog")')
+        assert '2026-01-01' in dialog(take)
+        assert js('return document.querySelector("dialog button[type=submit]").textContent')=='Replace oldest'
+        cancel()
+        assert posted==[], posted
+        dialog(take)
+        js('document.querySelector("dialog button[type=submit]").click(); return true')
+        wait('return document.querySelector("#status").textContent === "Backup created."')
+        assert posted==[('/ui/api/snapshots/shell?prune=1',None)], posted
+
+        # Wipe home at the limit: a message, no dialog and no request.
+        posted.clear()
+        js('document.querySelector("[data-session=desktop] .danger-zone button").click(); return true')
+        wait('return document.querySelector("#status").textContent.startsWith("Cannot wipe")')
+        assert posted==[] and not js('return !!document.querySelector("dialog")'), posted
+
+        # Below the limit there is no question; a 409 reloads and says what to do.
+        state.update(snapshots=old[1:],conflict=True);load()
+        wait('return !!document.querySelector("#backups .home-head")')
+        js(take+'.click(); return true')
+        wait('return document.querySelector("#status").textContent.startsWith("No backup was made.")')
+        assert posted==[('/ui/api/snapshots/shell',None)], posted
+        state['conflict']=False
+
+        # Remove says what is deleted and what stays.
+        assert 'Your home folder and backups stay.' in dialog('document.querySelectorAll("[data-session=desktop] .action-row button")[1]')
+        cancel()
+        assert dialog('document.querySelectorAll("[data-session=terminal] .action-row button")[1]').endswith('All its files are deleted.')
+        cancel()
+        state.update(snapshots=[],home_remove=False)
+        print('PASS Firefox '+('dark' if dark else 'light')+': dialogs, Escape/focus restoration, no sharing controls, automatic start, entitlements form, network policy hint, backup limit, Remove texts',flush=True)
         command('Marionette:Quit',dict(flags=['eForceQuit']))
     finally:
         browser.terminate()
