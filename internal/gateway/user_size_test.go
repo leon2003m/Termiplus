@@ -462,8 +462,10 @@ func TestUserSizeRestartDoesNotUndoRemoval(t *testing.T) {
 			early := false
 			sizeRestartHook = func() {
 				go func() {
-					code, _ := h.control(t, c.method, c.path, testControlKey, "alice", "")
-					done <- code
+					// t.Fatal in control ends this goroutine: still report.
+					code := 0
+					defer func() { done <- code }()
+					code, _ = h.control(t, c.method, c.path, testControlKey, "alice", "")
 				}()
 				select {
 				case code := <-done:
@@ -476,8 +478,13 @@ func TestUserSizeRestartDoesNotUndoRemoval(t *testing.T) {
 			if code, _, raw := h.size(t, http.MethodPost, "default", "alice", `{"size":"1920x1080"}`); code != 200 {
 				t.Fatal(raw)
 			}
-			if code := <-done; code != c.status || early {
-				t.Fatalf("status %d, ran before the restart: %t", code, early)
+			select {
+			case code := <-done:
+				if code != c.status || early {
+					t.Fatalf("status %d, ran before the restart: %t", code, early)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the removal did not finish")
 			}
 			if h.ctr(naming.Container("alice", "default")) != nil {
 				t.Fatal("the workspace came back")
@@ -554,8 +561,12 @@ func TestUserSizeArchiveFailsUntilSizesAreRemoved(t *testing.T) {
 		Homes  []ArchivedHome
 	}
 	if err := json.Unmarshal([]byte(raw), &out); err != nil || code != http.StatusBadGateway ||
-		!strings.Contains(out.Detail, "desktop sizes") || len(out.Homes) != 1 || !out.Homes[0].Removed || strings.Contains(raw, dir) {
+		!strings.Contains(out.Detail, "desktop sizes") || len(out.Homes) != 0 || strings.Contains(raw, dir) {
 		t.Fatalf("%d %s", code, raw)
+	}
+	// Nothing was archived, so retries cannot fill the backup directory.
+	if list, err := h.g.backups.list(kindArchived, naming.Volume("alice", "default")); err != nil || len(list) != 0 {
+		t.Fatalf("archived: %v %v", list, err)
 	}
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)

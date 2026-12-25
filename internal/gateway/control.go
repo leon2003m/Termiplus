@@ -146,6 +146,15 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 
 	switch {
 	case rest == "user/archive" && r.Method == http.MethodPost:
+		// Sizes first: the caller retries a failure, and a retry after the homes
+		// were archived would store every kept home once more.
+		if g.mgr.sizes != nil {
+			if err := g.mgr.sizes.removeUser(userID); err != nil {
+				log.Printf("archive user %q: desktop sizes kept: %q", userID, err)
+				writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "nothing is archived: the stored desktop sizes could not be removed: " + sizesErrorText(err), "homes": []ArchivedHome{}})
+				return true
+			}
+		}
 		res, err := g.archiveUser(r.Context(), userID)
 		if err != nil {
 			log.Printf("archive user %q: %q", userID, err)
@@ -153,14 +162,6 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		log.Printf("archived user %q: %d home(s)", userID, len(res))
-		if g.mgr.sizes != nil {
-			// Not done until the sizes are gone too: the caller retries.
-			if err := g.mgr.sizes.removeUser(userID); err != nil {
-				log.Printf("archive user %q: desktop sizes kept: %q", userID, err)
-				writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "the homes are archived, but the stored desktop sizes could not be removed: " + sizesErrorText(err), "homes": res})
-				return true
-			}
-		}
 		writeJSON(w, http.StatusOK, map[string]any{"homes": res})
 	case rest == "user/restore" && r.Method == http.MethodPost:
 		res, err := g.restoreUser(r.Context(), userID)

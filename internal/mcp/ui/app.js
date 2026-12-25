@@ -259,9 +259,13 @@ function desktopSizeControl(s) {
 }
 
 async function setDesktopSize(s, path, size, current, button) {
-  const what = "Change the desktop size of " + sessionName(s) + " to " + size.replace("x", " × ") + "? The workspace restarts: open programs close, and programs installed outside the home folder are lost. Files in your home folder stay. Larger sizes need a faster connection.";
-  // The current size again only clears a stored choice: nothing restarts.
-  if (size !== current && !await confirmAction(what, { title: "Change desktop size?", accept: "Apply" })) return;
+  const restarts = " restarts: open programs close, and programs installed outside the home folder are lost. Files in your home folder stay.";
+  // The current size again only clears a stored choice. Another tab may have
+  // changed the size since, so this asks too.
+  const what = size === current
+    ? "Use the default desktop size for " + sessionName(s) + " from now on? If the size was changed in another window, the workspace" + restarts
+    : "Change the desktop size of " + sessionName(s) + " to " + size.replace("x", " × ") + "? The workspace" + restarts + " Larger sizes need a faster connection.";
+  if (!await confirmAction(what, { title: "Change desktop size?", accept: "Apply" })) return;
   button.disabled = true;
   status("Changing the desktop size of " + sessionName(s) + " …");
   try {

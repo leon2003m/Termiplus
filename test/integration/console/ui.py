@@ -192,12 +192,15 @@ for dark in (False,True):
         wait('return document.querySelector("#status").textContent.startsWith("Desktop size set to 2560 × 1600")')
         posted.clear()
 
-        # A stored choice equal to the default can be cleared, without a
-        # confirmation because nothing restarts.
+        # A stored choice equal to the default can be cleared. It asks too:
+        # another tab may have changed the size.
         SIZE.update(chosen='1280x800');load()
         wait('return !!'+size+' && !'+size+'.hidden')
         assert not js('return '+apply+'.disabled')
         js(apply+'.click(); return true')
+        wait('return !!document.querySelector("dialog[open]")')
+        assert 'Use the default desktop size' in js('return document.querySelector("dialog p").textContent') and posted==[], posted
+        js('document.querySelector("dialog button[type=submit]").click(); return true')
         wait('return document.querySelector("#status").textContent === "Desktop size set to 1280 × 800."')
         assert posted==[('/ui/api/desktop-size/desktop',dict(size='1280x800'))], posted
         assert not js('return !!document.querySelector("dialog[open]")')
