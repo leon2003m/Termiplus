@@ -6,13 +6,16 @@
 #   sudo RUNTIME=runsc       test/integration/alpha-e2e.sh
 #   BUILD=0 ...   # reuse images tagged :it
 #
-# Brings up base + mcp + desktop + keycloak overlays exactly as shipped (with
-# secrets and realm from deploy/setup-alpha.sh), puts Caddy with an internal CA
+# Brings up base + netpolicy + mcp + desktop + keycloak overlays exactly as
+# shipped (with secrets and realm from deploy/setup-alpha.sh), requires every
+# service to run and be healthy, puts Caddy with an internal CA
 # in front as the TLS reverse proxy (sso.test, desk.test console), creates test
 # users in Keycloak, then plays Open WebUI (plugin calls with a real access
 # token and the plugin key) and a browser (sign-in through Keycloak, console and
 # the native desktop in a real sandbox).
 # Refuses to run next to an existing deployment.
+# The release workflow runs it (.github/workflows/alpha-e2e.yml) before anything
+# is published.
 
 # Helpers are called through check and the EXIT trap.
 # shellcheck disable=SC2317
@@ -44,12 +47,20 @@ lacks() { [[ "$1" == *"$2"* ]] && echo 1 || echo 0; }
 
 compose() {
   docker compose -p "$PROJECT" --env-file "$WORK/deploy/.env" \
-    -f "$WORK/deploy/docker-compose.yml" -f "$WORK/deploy/docker-compose.mcp.yml" \
+    -f "$WORK/deploy/docker-compose.yml" -f "$WORK/deploy/docker-compose.netpolicy.yml" \
+    -f "$WORK/deploy/docker-compose.mcp.yml" \
     -f "$WORK/deploy/docker-compose.desktop.yml" -f "$WORK/deploy/docker-compose.keycloak.yml" \
     -f "$WORK/deploy/a2e.override.yml" "$@"
 }
 
 cleanup() {
+  local rc=$?
+  # Test-only secrets, gone with the host: the logs may go into the artifact.
+  if [ "$rc" -ne 0 ] && [ -f "$WORK/deploy/a2e.override.yml" ]; then
+    log "container state and logs"
+    compose ps -a 2>&1 || true
+    compose logs --no-color --tail 200 2>&1 || true
+  fi
   log "cleanup"
   if [ -n "$WATCH_PID" ]; then kill -- "-$WATCH_PID" >/dev/null 2>&1 || true; fi
   docker rm -f tp-a2e-edge tp-a2e-client >/dev/null 2>&1 || true
@@ -83,13 +94,14 @@ if [ "${BUILD:-1}" = 1 ]; then
   done
   docker build -q -t "$REG/termiplus-terminal:$TAG" "$ROOT/image" >/dev/null
   docker build -q --build-arg BASE="$REG/termiplus-terminal:$TAG" -t "$REG/termiplus-desktop:$TAG" "$ROOT/image/desktop" >/dev/null
+  docker build -q -t "$REG/termiplus-dns-forwarder:$TAG" "$ROOT/deploy/dns-forwarder" >/dev/null
 fi
 
 log "prepare deployment (runtime $RUNTIME)"
 cp -r "$ROOT/deploy" "$WORK/deploy"
-rm -rf "$WORK/deploy/secrets" "$WORK/deploy/.env" "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
+rm -rf "$WORK/deploy/secrets" "$WORK/deploy/.env" "$WORK/deploy/mcp-data" "$WORK/deploy/backups" "$WORK/deploy/netpolicy"
 mkdir -p "$WORK/deploy/secrets"
-for s in proxy_token gateway_api_key key_secret; do
+for s in proxy_token gateway_api_key key_secret admin_api_key; do
   openssl rand -hex 32 | tr -d '\n' >"$WORK/deploy/secrets/$s"
 done
 chmod 0644 "$WORK"/deploy/secrets/*
@@ -107,11 +119,16 @@ check "setup-alpha.sh starts closed (entitlements deny all)" \
 # Test-only: every workspace open, so the scenarios below need no admin step
 # first; the admin console part narrows it again.
 printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
-chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
+mkdir -p "$WORK/deploy/netpolicy"
+chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups" "$WORK/deploy/netpolicy"
 cat >>"$WORK/deploy/.env" <<ENV
 TERMINAL_IMAGE=$REG/termiplus-desktop:$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+DNS_UPSTREAM=192.0.2.53
 ENV
+# DNS_UPSTREAM is a documentation address (RFC 5737) that nothing answers: the
+# forwarder must start and be wired in, no test resolves a name through it, and
+# no public resolver is involved.
 # Test-only: the oauth2-proxies trust Caddy's internal CA, and the sandbox
 # runtime is pinned.
 cat >"$WORK/deploy/a2e.override.yml" <<YAML
@@ -188,14 +205,49 @@ mkuser root termiplus-admin
 OWUI_CID="$(kc get clients -r termiplus -q clientId=owui --fields id --format csv --noquotes)"
 kc update "clients/$OWUI_CID" -r termiplus -s directAccessGrantsEnabled=true
 
+# Every compose service is long-running: it must be running, healthy if it has
+# a healthcheck, and its restart count must not grow between two calls.
+declare -A RESTARTS=()
+services_ok() { # when
+  local svc services id state health restarts bad
+  services="$(compose config --services)"
+  [ -n "$services" ] || { fail "no services in the compose config"; return; }
+  for svc in $services; do
+    id="$(compose ps -a -q "$svc")"
+    if [ -z "$id" ]; then fail "$1: $svc has no container"; continue; fi
+    # The first healthcheck may still be pending.
+    for _ in $(seq 1 60); do
+      read -r state health restarts <<<"$(docker inspect -f \
+        '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}' "$id")"
+      [ "$health" = starting ] || break
+      sleep 2
+    done
+    bad=""
+    [ "$state" = running ] || bad="state $state"
+    case "$health" in healthy | none) ;; *) bad="$bad health $health" ;; esac
+    if [ -n "${RESTARTS[$svc]:-}" ] && [ "$restarts" != "${RESTARTS[$svc]}" ]; then
+      bad="$bad restarts ${RESTARTS[$svc]} -> $restarts"
+    fi
+    RESTARTS[$svc]="$restarts"
+    if [ -z "$bad" ]; then pass "$1: $svc (health: $health)"; else fail "$1: $svc: $bad"; fi
+  done
+}
+
 log "start the full stack"
-compose up -d --no-build --pull missing --wait --wait-timeout 300
+if ! compose up -d --no-build --pull missing --wait --wait-timeout 300; then
+  fail "compose up --wait"
+  services_ok "after up"
+  exit 1
+fi
 "$WORK/deploy/firewall.sh" >/dev/null
 # As termiplus-portlock.service does live: a new terminal's locked bridge port
 # carries no traffic until the watcher gives it its entry. Own process group
 # because the watcher forks a monitor and a worker.
 setsid "$WORK/deploy/firewall.sh" --watch-ports >/dev/null 2>&1 &
 WATCH_PID=$!
+
+log "every service runs and is healthy"
+services_ok "after up"
 
 # V30 (VALIDATION.md): the control-plane services and their sign-in proxies are
 # hardened like gateway/sockproxy in run.sh. None of them may hold the socket.
@@ -245,6 +297,11 @@ if d.get("error"): print("ERROR", d["error"]["code"])
 else: print(d.get("result", {}).get("content", [{}])[0].get("text", ""))'
 }
 
+log "no token, no access"
+code="$(docker exec tp-a2e-client curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://mcp-auth:4180/ || true)"
+check "mcp-auth answers 401 without a token" "$(is "$code" 401)" "$code"
+
 log "Open WebUI plugin path (mcp-auth front and mcp-oidc with a real token)"
 TA="$(token alice)"
 TB="$(token bob)"
@@ -259,6 +316,8 @@ check "alice gets a native desktop session" "$(has "$out" '"desktop":true')" "$o
 SID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["session_id"])' "$out" 2>/dev/null || true)"
 rt="$(docker inspect -f '{{.HostConfig.Runtime}}' "$SID" 2>/dev/null || true)"
 check "the desktop runs under $RUNTIME" "$(is "$rt" "$RUNTIME")" "$rt"
+dns="$(docker inspect -f '{{.HostConfig.Dns}}' "$SID" 2>/dev/null || true)"
+check "the desktop uses only the DNS forwarder" "$(is "$dns" '[172.30.0.3]')" "$dns"
 out="$(docker exec tp-a2e-client curl -s -m 10 -H "Authorization: Bearer $TA" -H 'X-Termiplus-Owui-User: owui-alice' \
   -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}' \
   http://mcp-auth:4180/)"
@@ -326,6 +385,9 @@ out="$(docker exec tp-a2e-client curl -s -m 120 -H "Authorization: Bearer $(cat 
 check "Open WebUI's terminal for owui-alice works" "$(has "$out" cwd)" "$out"
 homes="$(docker volume ls -q --filter label=termiplus.user=owui-alice | wc -l)"
 check "terminal and desktop share one home volume" "$(is "$homes" 1)" "$homes volumes"
+
+log "every service still runs and is healthy"
+services_ok "at the end"
 
 if [ "$FAILED" -ne 0 ]; then
   log "alpha end-to-end test FAILED (runtime $RUNTIME)"

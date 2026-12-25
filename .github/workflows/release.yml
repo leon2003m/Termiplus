@@ -36,12 +36,19 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not point to a commit on main"; exit 1
           fi
 
+  # The full production stack of the tagged commit must start and be healthy
+  # (a called workflow checks out the commit of this run).
+  e2e:
+    name: full stack
+    needs: verify
+    uses: ./.github/workflows/alpha-e2e.yml
+
   # Nothing is pushed, signed or published before the maintainer approves the
   # run in the protected "release" environment (required reviewer, v* tags
   # only). Every publishing job depends on this one.
   approve:
     name: maintainer approval
-    needs: verify
+    needs: [verify, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: release
@@ -251,6 +258,8 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist
+      - name: Compose overlays that pin the images by digest
+        run: .github/scripts/compose-images.sh dist dist
       - name: Release notes from CHANGELOG.md
         run: |
           v="${GITHUB_REF_NAME#v}"

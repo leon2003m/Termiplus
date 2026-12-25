@@ -9,6 +9,9 @@ deploy/secrets/
 /deploy/workspace-packages.in
 /deploy/workspace-packages.lock
 
+# Digest overlays downloaded from a release (README, "Release images")
+/deploy/docker-compose.images*.yml
+
 # Build output
 /bin/
 /dist/
