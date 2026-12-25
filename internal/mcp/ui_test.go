@@ -237,6 +237,60 @@ func (f uiFixture) seedPersistent(t *testing.T) string {
 	return ""
 }
 
+// At the limit only the console with ?prune=<id> may replace the oldest backup.
+func TestUIBackupPruneNeedsFlag(t *testing.T) {
+	ids, err := OpenIdentityStore(filepath.Join(t.TempDir(), "ids.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ids.Record("kc-alice", "owui-alice")
+	srv := NewServer(ProxyHeaderAuthenticator{}, NewStubDevBackend("https://gw.example"), "test").WithIdentities(ids)
+	f := uiFixture{ui: NewUI(srv, ids)}
+	f.seedPersistent(t)
+	_, body, _ := f.do(t, http.MethodGet, "/ui/api/sessions", "kc-alice", "termiplus-persist", "", nil)
+	var sessions []Session
+	if err := json.Unmarshal([]byte(body), &sessions); err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	for _, s := range sessions {
+		if s.Persistent {
+			path = "/ui/api/snapshots/" + s.Workspace
+		}
+	}
+	post := func(query string, hdr map[string]string) (int, string) {
+		code, body, _ := f.do(t, http.MethodPost, path+query, "kc-alice", "termiplus-persist", "", hdr)
+		return code, body
+	}
+	for i := 0; i < stubSnapshotKeep; i++ {
+		if code, body := post("", nil); code != http.StatusOK {
+			t.Fatalf("create %d: %d %s", i, code, body)
+		}
+	}
+	for _, query := range []string{"", "?prune=1", "?_prune=1", "?prune=20000101T000000Z"} {
+		if code, body := post(query, nil); code == http.StatusOK {
+			t.Fatalf("create %q at the limit pruned: %s", query, body)
+		}
+	}
+	_, body, _ = f.do(t, http.MethodGet, path, "kc-alice", "termiplus-persist", "", nil)
+	var list struct {
+		Snapshots []struct{ ID string } `json:"snapshots"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil || len(list.Snapshots) != stubSnapshotKeep {
+		t.Fatalf("list: %v %s", err, body)
+	}
+	query := "?prune=" + list.Snapshots[stubSnapshotKeep-1].ID
+	if code, _ := post(query, map[string]string{uiCSRFHeader: ""}); code != http.StatusForbidden {
+		t.Fatalf("prune without CSRF header: %d", code)
+	}
+	if code, body := post(query, nil); code != http.StatusOK {
+		t.Fatalf("prune: %d %s", code, body)
+	}
+	if code, body := post(query, nil); code == http.StatusOK {
+		t.Fatalf("a second yes for the same backup pruned: %s", body)
+	}
+}
+
 func TestUIWipeHome(t *testing.T) {
 	ids, err := OpenIdentityStore(filepath.Join(t.TempDir(), "ids.json"))
 	if err != nil {

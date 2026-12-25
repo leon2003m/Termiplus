@@ -159,7 +159,7 @@ func TestInvalidArchiveDoesNotPublishSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		volume := naming.Volume("alice", "default")
-		if _, err := store.create(kindSnapshot, volume, false, func(w io.Writer) error {
+		if _, err := store.create(kindSnapshot, volume, "", func(w io.Writer) error {
 			return copyHomeArchive(w, bytes.NewReader(input), 1<<20)
 		}); err == nil {
 			t.Fatal("published an invalid or truncated archive")

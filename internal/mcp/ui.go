@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -157,6 +158,10 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 			uiError(w, http.StatusNotFound, "not found")
 			return
 		}
+		// ?prune=<id>: the person agreed to delete this backup and older ones.
+		if id := r.URL.Query().Get("prune"); args["action"] == "create" && snapshotIDPattern.MatchString(id) {
+			args["_prune"] = id
+		}
 		u.run(w, r, p, "manage_snapshots", args)
 	case strings.HasPrefix(rest, "snapshots/") && r.Method == http.MethodDelete:
 		parts := strings.Split(strings.TrimPrefix(rest, "snapshots/"), "/")
@@ -256,7 +261,14 @@ func (u *UI) run(w http.ResponseWriter, r *http.Request, p Principal, tool strin
 	case rerr != nil:
 		uiError(w, http.StatusBadRequest, rerr.Message)
 	case res.IsError:
-		uiError(w, http.StatusBadRequest, res.Content[0].Text)
+		// A gateway conflict (e.g. the backup limit) stays a 409, so the page
+		// can tell it from other failures.
+		status := http.StatusBadRequest
+		var ge *gatewayError
+		if errors.As(res.err, &ge) && ge.status == http.StatusConflict {
+			status = http.StatusConflict
+		}
+		uiError(w, status, res.Content[0].Text)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, res.Content[0].Text)

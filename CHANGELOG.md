@@ -60,6 +60,13 @@ All notable changes to this project are documented here. The format is based on 
 - A workspace that ran before a restore runs again after it, also when the
   restore fails. If none ran, the console starts one, if you may start it. The
   `manage_snapshots` tool never starts a workspace that was not running.
+- The console shows how many backups exist, for example "3 of 5 backups".
+- At the backup limit, "Back up now" in the console asks before it deletes the
+  oldest backup. The yes covers only the backups shown: if the list changed
+  meanwhile, nothing is deleted.
+- After "Wipe home" the console reloads the backup list and its count.
+- At the backup limit, "Wipe home" tells you to delete a backup first.
+- The confirmation of "Remove" says what is deleted and what stays.
 - The session cards in the console show the workspace description.
 - Set `IDLE_TIMEOUT` and `MAX_RUNNING` in `deploy/.env`. Before, the Compose
   file fixed them to 30 minutes and 50 workspaces. These stay the defaults.
@@ -90,6 +97,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- "Back up now" in the console no longer deletes the oldest backup without a
+  question.
 - With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as
   unhealthy although it worked, and `deploy/live-update.sh` rolled the update
   back. The healthcheck was refused by the new rule that the MCP listener

@@ -39,7 +39,7 @@ func (h *homeRecorder) ResetSession(context.Context, Principal, string) (json.Ra
 func (h *homeRecorder) WipeHome(context.Context, Principal, string) (json.RawMessage, error) {
 	return nil, errors.New("not used")
 }
-func (h *homeRecorder) Snapshots(context.Context, Principal, string, string, string, bool) (json.RawMessage, error) {
+func (h *homeRecorder) Snapshots(context.Context, Principal, string, string, string, string) (json.RawMessage, error) {
 	return nil, errors.New("not used")
 }
 func (h *homeRecorder) UserHomes(context.Context, string, string) (json.RawMessage, error) {
