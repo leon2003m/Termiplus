@@ -687,6 +687,7 @@ func TestRestoreStartsOnlyWhatItStopped(t *testing.T) {
 		{"stopped", "broken tar", http.StatusBadGateway, ""},
 		{"absent", "broken tar", http.StatusBadGateway, ""},
 		{"running", "start fails", http.StatusOK, `"restarted":false`},
+		{"running", "inspect fails", http.StatusBadGateway, ""},
 	} {
 		t.Run(tc.state+"/"+tc.backup, func(t *testing.T) {
 			h := newHarness(t, withBackups(t, 3, false))
@@ -730,6 +731,9 @@ func TestRestoreStartsOnlyWhatItStopped(t *testing.T) {
 			if tc.backup == "start fails" {
 				h.failNext("POST /containers/"+ctr+"/start", 1)
 			}
+			if tc.backup == "inspect fails" {
+				h.failNext("GET /containers/"+ctr+"/json", 1)
+			}
 
 			code, body = h.control(t, http.MethodPost, snaps+"/"+snap.ID+"/restore", testControlKey, "alice", "")
 			if code != tc.code {
@@ -763,12 +767,12 @@ func TestRestoreStartsOnlyWhatItStopped(t *testing.T) {
 	}
 }
 
-// The MCP server keeps the books for user/archive and user/restore and may be
-// cancelled on its own: those stop with the client, other changes finish.
-func TestFinishPostSkipsUserPaths(t *testing.T) {
+// The MCP server retries user/archive, so it stops with the client. Other
+// changes finish, also user/restore, which is not retried.
+func TestFinishPostSkipsUserArchive(t *testing.T) {
 	for path, detached := range map[string]bool{
 		"user/archive":                      false,
-		"user/restore":                      false,
+		"user/restore":                      true,
 		"sessions/x/wipe-home":              true,
 		"sessions/x/reset":                  true,
 		"workspaces/default/home/snapshots": true,

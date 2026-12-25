@@ -361,7 +361,12 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		stopped, err := g.restoreBackup(r.Context(), userID, home, kindSnapshot, parts[1])
 		// Start again what this restore stopped, also after a failure, and
 		// nothing else: the user may not be allowed to start a workspace.
-		restarted := g.mgr.restartPolicies(r.Context(), userID, stopped)
+		restarted := true
+		for _, p := range stopped {
+			if !g.mgr.gone(r.Context(), userID, p) && !g.mgr.restartPolicies(r.Context(), userID, []string{p}) {
+				restarted = false
+			}
+		}
 		switch {
 		case errors.Is(err, errNoBackup):
 			httpError(w, http.StatusNotFound, "no such snapshot")

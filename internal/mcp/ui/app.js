@@ -455,8 +455,8 @@ async function loadBackups(workspaces) {
 // afterRestore says what happened to the workspace. restarted is absent when
 // none was running: then start it the normal way, which checks the role.
 async function afterRestore(ws, restored, restarted) {
-  if (restarted === true) return done(restored + " The workspace runs again.");
-  if (restarted === false) return status(restored + " The workspace could not start. Use it in Open WebUI or reload this page.", true);
+  if (restarted === true) return done(restored + " What ran before runs again.");
+  if (restarted === false) return status(restored + " A workspace could not start again. Use it in Open WebUI or reload this page.", true);
   status(restored + " Starting the workspace …");
   try {
     await api("sessions", { method: "POST", body: JSON.stringify({ workspace: ws.name, persistent: true }) });

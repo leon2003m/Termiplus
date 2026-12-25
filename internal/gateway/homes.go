@@ -364,7 +364,12 @@ func (m *manager) lockHomeTracked(ctx context.Context, userID, home string) (fun
 		m.mu.Lock()
 		delete(m.instances, name)
 		m.mu.Unlock()
-		if ct, err := m.docker.Inspect(ctx, name); err == nil && ct.State.Running {
+		ct, err := m.docker.Inspect(ctx, name)
+		if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+			unlock()
+			return nil, stopped, fmt.Errorf("inspect %s: %w", name, err)
+		}
+		if err == nil && ct.State.Running {
 			stopped = append(stopped, p)
 		}
 		if err := m.docker.Stop(ctx, name, 10); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
@@ -394,6 +399,13 @@ func (m *manager) restartPolicies(ctx context.Context, userID string, policies [
 		}
 	}
 	return ok
+}
+
+// gone reports that the policy's container no longer exists: a workspace that
+// the user removed during a restore must not come back.
+func (m *manager) gone(ctx context.Context, userID, policy string) bool {
+	_, err := m.docker.Inspect(ctx, naming.Container(userID, policy))
+	return errors.Is(err, dockerapi.ErrNotFound)
 }
 
 // importHome extracts a tar written by exportHome into the user's home,

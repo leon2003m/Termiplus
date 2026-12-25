@@ -91,10 +91,10 @@ var (
 
 // finishPost lets a started change (wipe, restore, reset, backup) finish when
 // the client goes away. Stopping a workspace removes a network interface, and a
-// browser on the same host then drops its open requests. user/archive and
-// user/restore stay cancellable: the MCP server keeps the books for them.
+// browser on the same host then drops its open requests. user/archive
+// stays cancellable: the MCP server retries it. It does not retry user/restore.
 func finishPost(r *http.Request) (*http.Request, context.CancelFunc) {
-	if r.Method != http.MethodPost || strings.HasPrefix(r.URL.Path, controlPrefix+"user/") {
+	if r.Method != http.MethodPost || r.URL.Path == controlPrefix+"user/archive" {
 		return r, func() {}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Hour)
