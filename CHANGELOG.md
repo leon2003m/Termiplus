@@ -100,6 +100,8 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- A busy workspace that needs long to stop no longer makes a restart, a reset or
+  a size change fail. The gateway tries again.
 - "Back up now" in the console no longer deletes the oldest backup without a
   question.
 - With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as

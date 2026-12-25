@@ -625,3 +625,50 @@ func TestArchiveUsesClientTransport(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRemoveWaitsForSlowKill(t *testing.T) {
+	old := removePause
+	removePause = time.Millisecond
+	t.Cleanup(func() { removePause = old })
+	const slow = `{"message":"could not kill container: tried to kill container, but did not receive an exit event"}`
+	for _, tc := range []struct {
+		name      string
+		slow      int // answers with the slow-kill error before the last one
+		status    int
+		body      string
+		wantCalls int
+		wantErr   bool
+	}{
+		{"second try works", 1, 204, "", 2, false},
+		{"gone after the kill", 2, 404, "", 3, false},
+		{"gives up", 99, 204, "", removeTries, true},
+		{"other error", 0, 500, `{"message":"disk full"}`, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				if calls <= tc.slow {
+					w.WriteHeader(500)
+					io.WriteString(w, slow)
+					return
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			err := New(srv.URL, "").Remove(bg(), "x")
+			if (err != nil) != tc.wantErr || calls != tc.wantCalls {
+				t.Fatalf("err %v after %d calls", err, calls)
+			}
+		})
+	}
+	// A cancelled caller does not wait for the next try.
+	removePause = time.Hour
+	c, _ := fake(t, 500, slow)
+	ctx, cancel := context.WithTimeout(bg(), 50*time.Millisecond)
+	defer cancel()
+	if err := c.Remove(ctx, "x"); err == nil {
+		t.Fatal("no error")
+	}
+}

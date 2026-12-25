@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strings"
 	"time"
 )
 
@@ -187,12 +188,33 @@ func (c *Client) Stop(ctx context.Context, name string, timeoutSec int) error {
 	return c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/stop", url.Values{"t": {fmt.Sprint(timeoutSec)}}, nil, nil)
 }
 
+// A busy workspace can need longer to end than Docker waits: Docker then answers
+// "did not receive an exit event" although the kill goes on.
+const (
+	removeTries = 4
+	slowKill    = "did not receive an exit event"
+)
+
+var removePause = time.Second // shorter in tests
+
+// Remove force-removes a container; a missing one is no error. It tries again
+// while Docker still waits for the container's processes to end.
 func (c *Client) Remove(ctx context.Context, name string) error {
-	err := c.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(name), url.Values{"force": {"1"}}, nil, nil)
-	if errors.Is(err, ErrNotFound) {
-		return nil
+	for try := 1; ; try++ {
+		err := c.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(name), url.Values{"force": {"1"}}, nil, nil)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		var se *statusError
+		if try == removeTries || !errors.As(err, &se) || se.status != http.StatusInternalServerError || !strings.Contains(se.body, slowKill) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(removePause):
+		}
 	}
-	return err
 }
 
 // archiveHTTP is used for tar streams, which may take long; ctx bounds them.
