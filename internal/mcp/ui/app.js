@@ -233,7 +233,10 @@ function desktopSizeControl(s) {
     const monitor = el("button", { type: "button", text: "Use this monitor's size" });
     const apply = el("button", { type: "button", text: "Apply" });
     const note = el("span", { class: "help", role: "status" });
-    const sync = () => { apply.disabled = select.value === info.size; };
+    // A stored choice that equals the current default can be cleared: applying
+    // it changes nothing but follows the default from now on.
+    const redundant = info.chosen !== "" && info.chosen === info.default;
+    const sync = () => { apply.disabled = select.value === info.size && !(redundant && select.value === info.default); };
     select.addEventListener("change", () => { note.textContent = ""; sync(); });
     monitor.addEventListener("click", () => {
       const size = monitorSize();
@@ -246,7 +249,8 @@ function desktopSizeControl(s) {
       note.textContent = "This monitor: " + size.replace("x", " × ") + ". Press Apply to use it.";
       sync();
     });
-    apply.addEventListener("click", () => setDesktopSize(s, path, select.value, apply));
+    if (redundant) note.textContent = "Your choice is the same as the default. Press Apply to follow the default from now on.";
+    apply.addEventListener("click", () => setDesktopSize(s, path, select.value, info.size, apply));
     sync();
     box.append(el("label", { for: id, text: "Desktop size" }), select, el("div", { class: "size-buttons" }, [monitor, apply]), note);
     box.hidden = false;
@@ -254,9 +258,10 @@ function desktopSizeControl(s) {
   return box;
 }
 
-async function setDesktopSize(s, path, size, button) {
+async function setDesktopSize(s, path, size, current, button) {
   const what = "Change the desktop size of " + sessionName(s) + " to " + size.replace("x", " × ") + "? The workspace restarts: open programs close, and programs installed outside the home folder are lost. Files in your home folder stay. Larger sizes need a faster connection.";
-  if (!await confirmAction(what, { title: "Change desktop size?", accept: "Apply" })) return;
+  // The current size again only clears a stored choice: nothing restarts.
+  if (size !== current && !await confirmAction(what, { title: "Change desktop size?", accept: "Apply" })) return;
   button.disabled = true;
   status("Changing the desktop size of " + sessionName(s) + " …");
   try {

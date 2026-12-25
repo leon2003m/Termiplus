@@ -28,10 +28,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
-- Each user can choose the size of a persistent desktop in the console. The
-  workspace restarts when it runs. The system prompt names the size of the
-  user's desktop. With `BACKUP_DIR` set, the shared tool schema of a persistent
-  desktop no longer names a fixed size.
+- Each user can choose the size of a persistent desktop in the console, if its
+  policy has `desktop_size_choice: true` (new, default off; the shipped
+  `default` policy has it). Set it only for an image that supports
+  `desktop_size`. The workspace restarts when it runs. The system prompt names
+  the size of the user's desktop. With `BACKUP_DIR` set, the shared tool schema
+  of such a policy no longer names a fixed size. `user/archive` also removes the
+  user's stored sizes and reports an error, to be retried, when it cannot.
 - Policy field `desktop_size` sets the screen size of a desktop, width 1024 to
   2560 and height 720 to 1600, both even numbers.
 

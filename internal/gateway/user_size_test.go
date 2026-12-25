@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,19 +12,21 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"termiplus/internal/naming"
+	"termiplus/internal/sockproxy"
 )
 
-// sizeHarness has a persistent and a temporary desktop, both 1280x800, the
-// control API and backups.
+// sizeHarness has a persistent desktop with desktop_size_choice and a temporary
+// one, both 1280x800, the control API and backups.
 func sizeHarness(t *testing.T) *harness {
 	t.Helper()
 	return newHarness(t, func(o *harnessOpts) {
 		dir := t.TempDir()
 		o.gateway = func(c *Config) {
 			c.ControlKey, c.BackupDir, c.MaxRunning = testControlKey, dir, 0
-			c.Policies["default"] = Policy{Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256, Desktop: true}
+			c.Policies["default"] = Policy{Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256, Desktop: true, DesktopSizeChoice: true}
 			c.Policies["tmp"] = Policy{Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256, Desktop: true, Storage: "ephemeral"}
 		}
 	})
@@ -176,6 +179,7 @@ func TestUserSizeNeverForTemporaryOrSpec(t *testing.T) {
 	for _, c := range []struct{ user, policy string }{{"alice", "tmp"}, {specUser, "default"}} {
 		h.g.mgr.sizes.users[c.user] = map[string]string{c.policy: "1920x1080"}
 		pol := h.g.cfg.Policies[c.policy]
+		pol.DesktopSizeChoice = true
 		if got := h.g.mgr.userPolicy(c.user, c.policy, pol); got != pol {
 			t.Errorf("%+v: %+v", c, got)
 		}
@@ -186,7 +190,7 @@ func TestUserSizeWithoutBackupDir(t *testing.T) {
 	h := newHarness(t, func(o *harnessOpts) {
 		o.gateway = func(c *Config) {
 			c.ControlKey = testControlKey
-			c.Policies["default"] = Policy{Runtime: "runsc", MemoryMB: 1, CPUs: 1, Pids: 1, Desktop: true}
+			c.Policies["default"] = Policy{Runtime: "runsc", MemoryMB: 1, CPUs: 1, Pids: 1, Desktop: true, DesktopSizeChoice: true}
 		}
 	})
 	if code, _, raw := h.size(t, http.MethodGet, "default", "alice", ""); code != 404 {
@@ -381,7 +385,7 @@ func TestDesktopSizeBrokenFileKeepsGatewayRunning(t *testing.T) {
 	h := newHarness(t, func(o *harnessOpts) {
 		o.gateway = func(c *Config) {
 			c.ControlKey, c.BackupDir = testControlKey, dir
-			c.Policies["default"] = Policy{Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256, Desktop: true}
+			c.Policies["default"] = Policy{Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256, Desktop: true, DesktopSizeChoice: true}
 		}
 	})
 	h.startDesktop(t, "alice")
@@ -391,5 +395,178 @@ func TestDesktopSizeBrokenFileKeepsGatewayRunning(t *testing.T) {
 	}
 	if _, err := h.g.backups.list(settingsDirName, naming.Volume("alice", "default")); err == nil {
 		t.Fatal("settings listed as a backup kind")
+	}
+}
+
+func TestDesktopSizeChoiceNeedsPersistentDesktop(t *testing.T) {
+	for name, pol := range map[string]Policy{
+		"no desktop": {DesktopSizeChoice: true},
+		"temporary":  {Desktop: true, DesktopSizeChoice: true, Storage: "ephemeral"},
+	} {
+		pol.Runtime, pol.MemoryMB, pol.CPUs, pol.Pids = "runsc", 1, 1, 1
+		_, err := New(Config{APIKey: testAPIKey, KeySecret: testKeySecret, Policies: map[string]Policy{"default": pol}})
+		if err == nil || !strings.Contains(err.Error(), "desktop_size_choice needs a persistent desktop") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Switching the field off ignores the stored choice and keeps the config hash
+// of a workspace without one; switching it on applies the choice again.
+func TestUserSizeChoiceSwitchedOff(t *testing.T) {
+	h := sizeHarness(t)
+	h.startDesktop(t, "bob")
+	if code, _, raw := h.size(t, http.MethodPost, "default", "alice", `{"size":"1920x1080"}`); code != 200 {
+		t.Fatal(raw)
+	}
+	on := h.g.cfg.Policies["default"]
+	off := on
+	off.DesktopSizeChoice = false
+	if h.g.mgr.configHash(on, "default") != h.g.mgr.configHash(off, "default") {
+		t.Fatal("the field is part of the config hash")
+	}
+	set := func(pol Policy) { h.g.cfg.Policies["default"] = pol } // same map as the manager's
+
+	set(off)
+	h.startDesktop(t, "alice")
+	h.assertSize(t, "alice", "1280x800")
+	code, _, raw := h.size(t, http.MethodGet, "default", "alice", "")
+	if code != http.StatusBadRequest || !strings.Contains(raw, "desktop_size_choice") {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if _, body := h.get(t, "/openapi.json", "alice", testAPIKey); !strings.Contains(body, "returns 1280x800 screenshots") {
+		t.Fatalf("schema: %s", body)
+	}
+
+	set(on)
+	h.g.mgr.invalidate(naming.Container("alice", "default"))
+	h.startDesktop(t, "alice")
+	h.assertSize(t, "alice", "1920x1080")
+}
+
+// A removal or archive that arrives between the decision to restart and the
+// restart waits for it, so the restart cannot bring anything back.
+func TestUserSizeRestartDoesNotUndoRemoval(t *testing.T) {
+	for _, c := range []struct {
+		name, method, path string
+		status             int
+		homeGone           bool
+	}{
+		{"remove", http.MethodDelete, "sessions/" + naming.Container("alice", "default"), http.StatusNoContent, false},
+		{"archive", http.MethodPost, "user/archive", http.StatusOK, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := archiveSizeHarness(t)
+			h.startDesktop(t, "alice")
+			done := make(chan int, 1)
+			early := false
+			sizeRestartHook = func() {
+				go func() {
+					code, _ := h.control(t, c.method, c.path, testControlKey, "alice", "")
+					done <- code
+				}()
+				select {
+				case code := <-done:
+					early = true
+					done <- code
+				case <-time.After(300 * time.Millisecond):
+				}
+			}
+			defer func() { sizeRestartHook = nil }()
+			if code, _, raw := h.size(t, http.MethodPost, "default", "alice", `{"size":"1920x1080"}`); code != 200 {
+				t.Fatal(raw)
+			}
+			if code := <-done; code != c.status || early {
+				t.Fatalf("status %d, ran before the restart: %t", code, early)
+			}
+			if h.ctr(naming.Container("alice", "default")) != nil {
+				t.Fatal("the workspace came back")
+			}
+			h.docker.mu.Lock()
+			defer h.docker.mu.Unlock()
+			if _, ok := h.docker.volumes[naming.Volume("alice", "default")]; ok == c.homeGone {
+				t.Fatalf("home volume exists: %t", ok)
+			}
+		})
+	}
+}
+
+// While a container is recreated it does not exist for a moment. A removal then
+// waits for the lock and removes the new one.
+func TestRemoveDuringRecreate(t *testing.T) {
+	h := sizeHarness(t)
+	h.startDesktop(t, "alice")
+	name := naming.Container("alice", "default")
+	l := h.g.mgr.lockFor(name)
+	l.Lock()
+	h.docker.mu.Lock()
+	ct := h.docker.ctrs[name]
+	delete(h.docker.ctrs, name)
+	h.docker.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- h.g.mgr.remove(context.Background(), "alice", name) }()
+	select {
+	case err := <-done:
+		l.Unlock()
+		t.Fatalf("did not wait: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	h.docker.mu.Lock()
+	h.docker.ctrs[name] = ct
+	h.docker.mu.Unlock()
+	l.Unlock()
+	if err := <-done; err != nil || h.ctr(name) != nil {
+		t.Fatalf("not removed: %v", err)
+	}
+}
+
+func archiveSizeHarness(t *testing.T) *harness {
+	t.Helper()
+	return newHarness(t, func(o *harnessOpts) {
+		dir := t.TempDir()
+		o.rules = func(r *sockproxy.Rules) { r.AllowHomeRemove = true }
+		o.gateway = func(c *Config) {
+			c.ControlKey, c.BackupDir, c.AllowHomeRemove, c.MaxRunning = testControlKey, dir, true, 0
+			c.Policies = map[string]Policy{"default": {Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256, Desktop: true, DesktopSizeChoice: true}}
+		}
+	})
+}
+
+// An archive whose sizes cannot be removed is incomplete; the retry succeeds,
+// although the homes are gone by then.
+func TestUserSizeArchiveFailsUntilSizesAreRemoved(t *testing.T) {
+	h := archiveSizeHarness(t)
+	h.startDesktop(t, "alice")
+	if code, _, raw := h.size(t, http.MethodPost, "default", "alice", `{"size":"1920x1080"}`); code != 200 {
+		t.Fatal(raw)
+	}
+	// A file where the directory was: nothing can be written there.
+	dir := filepath.Dir(h.g.mgr.sizes.path)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, raw := h.control(t, http.MethodPost, "user/archive", testControlKey, "alice", "")
+	var out struct {
+		Detail string
+		Homes  []ArchivedHome
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || code != http.StatusBadGateway ||
+		!strings.Contains(out.Detail, "desktop sizes") || len(out.Homes) != 1 || !out.Homes[0].Removed || strings.Contains(raw, dir) {
+		t.Fatalf("%d %s", code, raw)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, raw := h.control(t, http.MethodPost, "user/archive", testControlKey, "alice", ""); code != http.StatusOK {
+		t.Fatalf("retry: %d %s", code, raw)
+	}
+	if got := h.g.mgr.sizes.get("alice", "default"); got != "" {
+		t.Fatalf("kept %q", got)
 	}
 }

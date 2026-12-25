@@ -207,6 +207,9 @@ func New(cfg Config) (*Gateway, error) {
 		if p.DesktopSize != "" && !p.Desktop {
 			return nil, fmt.Errorf("policy %s: desktop_size needs desktop", name)
 		}
+		if p.DesktopSizeChoice && (!p.Desktop || p.Storage == storageEphemeral) {
+			return nil, fmt.Errorf("policy %s: desktop_size_choice needs a persistent desktop", name)
+		}
 		if p.Desktop {
 			if _, _, err := parseDesktopSize(p.DesktopSize); err != nil {
 				return nil, fmt.Errorf("policy %s: %w", name, err)

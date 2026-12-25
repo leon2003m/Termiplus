@@ -165,7 +165,7 @@ Browser check:
 
 - Both connections appear in the picker.
 - When you select Desktop, Browser and Desktop appear in the native tab menu.
-- When you open Desktop, it renders the live canvas at the size of the desktop (the choice of the user in the console, else `desktop_size` of the policy; the shipped policies use 1920 × 1080, without the field it is 1280 × 800).
+- When you open Desktop, it renders the live canvas at the size of the desktop (the choice of the user in the console where the policy has `desktop_size_choice`, else `desktop_size` of the policy; the shipped policies use 1920 × 1080, without the field it is 1280 × 800).
 - These items also pass through the actual Open WebUI proxy and the gateway:
   - creation of a native Browser
   - sandboxed Chromium
@@ -260,7 +260,7 @@ Other fixes:
 
 - The pointer synchronization has a bound. Repeated clicks at the current position no longer hang. They no longer time out with HTTP 502.
 - Unknown X11 key names fail with HTTP 502. They report the progress of a partial batch.
-- Linux screenshots use raw pixel coordinates at the size of the policy (`desktop_size`; the shipped policies use 1920×1080, without the field the size is 1280×800). The schema of a temporary desktop names the size. Where users choose the size (a persistent desktop and `BACKUP_DIR` set), Open WebUI shows one schema to all users, so the schema names no size. It gives the conversion with width and height and one example. The gateway adds the size of the user's desktop to the answer of `GET /system`, which Open WebUI loads for each chat. No text assumes a normalized vision coordinate scale. A larger screen needs more CPU and sends larger screenshots to the model. For the earlier size, remove `desktop_size` from the policy (or set `"1280x800"`) and restart the gateway. An older or custom image stays at 1280×800: rebuild it before a policy sets `desktop_size`.
+- Linux screenshots use raw pixel coordinates at the size of the policy (`desktop_size`; the shipped policies use 1920×1080, without the field the size is 1280×800). The schema of a temporary desktop names the size. Where users choose the size (a persistent desktop with `desktop_size_choice` and `BACKUP_DIR` set), Open WebUI shows one schema to all users, so the schema names no size. It gives the conversion with width and height and one example. The gateway adds the size of the user's desktop to the answer of `GET /system`, which Open WebUI loads for each chat. No text assumes a normalized vision coordinate scale. A larger screen needs more CPU and sends larger screenshots to the model. For the earlier size, remove `desktop_size` from the policy (or set `"1280x800"`) and restart the gateway. An older or custom image stays at 1280×800: rebuild it before a policy sets `desktop_size` or `desktop_size_choice`.
 
 Validated on 2026-11-05:
 

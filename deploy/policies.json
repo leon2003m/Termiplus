@@ -7,7 +7,8 @@
     "cpus": 4,
     "pids": 2048,
     "desktop": true,
-    "desktop_size": "1920x1080"
+    "desktop_size": "1920x1080",
+    "desktop_size_choice": true
   },
   "scratch": {
     "label": "Temporary desktop",

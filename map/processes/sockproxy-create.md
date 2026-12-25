@@ -20,7 +20,7 @@ The gateway is internet-facing (through Open WebUI) and parses user traffic. If 
 
 ## Steps
 
-1. Gateway builds the spec. For persistent policies it first checks the volume's owner label, then creates the volume: `internal/gateway/lifecycle.go:528-606` (create).
+1. Gateway builds the spec. For persistent policies it first checks the volume's owner label, then creates the volume: `internal/gateway/lifecycle.go:546-624` (create).
 2. Sockproxy: token check (`X-Proxy-Token`), path normalization, then the route switch: `internal/sockproxy/proxy.go:97-120` (handle), `:517` (normalizePath).
 3. `/volumes/create` → `ValidateVolume` (no driver options; size from `HOME_VOLUME_SIZE`): `proxy.go:164-168` (ValidateVolume), `validate.go:268` (ValidateVolume).
 4. `/containers/create` → `ValidateCreate`: `proxy.go:148-153` (ValidateCreate), `internal/sockproxy/validate.go:139` (ValidateCreate).

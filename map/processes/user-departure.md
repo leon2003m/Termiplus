@@ -26,6 +26,7 @@ Deletion is irreversible and Keycloak can be briefly wrong, so departure only st
 4. Due: `archiveDeparted` → `userHomes(…, "archive")` for each id from `gatewayUserIDs` (Open WebUI id and subject): `departed.go:120`, `:234`.
 5. Gateway control API `POST user/archive` / `user/restore`: `internal/gateway/control.go:129`, `:143`; error text redacted by `homesErrorText`.
 6. `archiveUser`: for each persistent home, back it up as `archived`, then `removeHome`; then remove every container of the user: `internal/gateway/userhomes.go:215-259`.
+   `user/archive` also removes the user's stored desktop sizes. If that fails it answers 502 with `homes`, so the entry stays without `ArchivedAt` and the next run retries (homes already gone are skipped). While it stays so, a user who is enabled again is not restored automatically; `manage_departed` restore does it.
 7. `restoreUser` restores the newest archived backup per home: `userhomes.go:261`.
 8. Admins can force, list or restore with `manage_departed`: `departed.go:261`, `:310`.
 

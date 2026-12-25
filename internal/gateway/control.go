@@ -154,8 +154,11 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		}
 		log.Printf("archived user %q: %d home(s)", userID, len(res))
 		if g.mgr.sizes != nil {
+			// Not done until the sizes are gone too: the caller retries.
 			if err := g.mgr.sizes.removeUser(userID); err != nil {
 				log.Printf("archive user %q: desktop sizes kept: %q", userID, err)
+				writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "the homes are archived, but the stored desktop sizes could not be removed: " + sizesErrorText(err), "homes": res})
+				return true
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"homes": res})
@@ -268,6 +271,14 @@ func homesErrorText(err error) string {
 	return errInternalText
 }
 
+// sizesErrorText is the user-safe text for an error of the size store.
+func sizesErrorText(err error) string {
+	if errors.Is(err, errSizesBroken) {
+		return errSizesBroken.Error()
+	}
+	return errInternalText
+}
+
 func (g *Gateway) workspaces() []workspaceInfo {
 	out := make([]workspaceInfo, 0, len(g.cfg.Policies))
 	for name, p := range g.cfg.Policies {
@@ -373,23 +384,42 @@ func (m *manager) remove(ctx context.Context, userID, name string) error {
 	if !naming.IsManagedContainer(name) {
 		return errNoSession
 	}
+	// A container that this gateway has locked before may be missing just now,
+	// because it is being recreated (a desktop size change): look again once
+	// the lock is free, instead of reporting that there is none.
+	m.mu.Lock()
+	_, locked := m.locks[name]
+	m.mu.Unlock()
+	if !locked {
+		if err := m.checkSession(ctx, userID, name); err != nil {
+			return err
+		}
+	}
+	l := m.lockFor(name)
+	l.Lock()
+	defer l.Unlock()
+	if err := m.checkSession(ctx, userID, name); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	delete(m.instances, name)
+	m.mu.Unlock()
+	return m.docker.Remove(ctx, name)
+}
+
+// checkSession reports errNoSession unless the container exists and is the
+// user's.
+func (m *manager) checkSession(ctx context.Context, userID, name string) error {
 	ct, err := m.docker.Inspect(ctx, name)
 	switch {
 	case errors.Is(err, dockerapi.ErrNotFound):
 		return errNoSession
 	case err != nil:
 		return err
-	}
-	if ct.Config.Labels[naming.LabelUser] != userID {
+	case ct.Config.Labels[naming.LabelUser] != userID:
 		return errNoSession
 	}
-	l := m.lockFor(name)
-	l.Lock()
-	defer l.Unlock()
-	m.mu.Lock()
-	delete(m.instances, name)
-	m.mu.Unlock()
-	return m.docker.Remove(ctx, name)
+	return nil
 }
 
 // keyMatches requires exactly one header value equal to want (constant time).

@@ -15,10 +15,11 @@ import (
 )
 
 // sizeChoosable reports whether users may choose the desktop size of a policy.
-// Temporary desktops keep the policy's size: a changed config hash recreates
-// the container and would delete the files of a running chat.
+// The policy must allow it (an image may ignore the size). Temporary desktops
+// keep the policy's size: a changed config hash recreates the container and
+// would delete the files of a running chat.
 func (m *manager) sizeChoosable(pol Policy) bool {
-	return m.sizes != nil && pol.Desktop && !pol.ephemeral()
+	return m.sizes != nil && pol.DesktopSizeChoice && pol.Desktop && !pol.ephemeral()
 }
 
 // userPolicy is the policy as it applies to one user: with the desktop size the
@@ -52,7 +53,13 @@ func (m *manager) sizeInfo(userID, ws string, pol Policy) desktopSizeInfo {
 	}
 }
 
+const errNoSizeChoice = "the size of this workspace cannot be chosen: only a persistent desktop with desktop_size_choice in its policy has that setting"
+
 var errRestartAfterSize = errors.New("the new size is saved, but the workspace could not be restarted; its next use starts it with this size")
+
+// sizeRestartHook, when set by tests, runs between the decision to restart and
+// the restart.
+var sizeRestartHook func()
 
 // setDesktopSize stores the choice ("" or the policy's size removes it) and
 // restarts the workspace if it runs. An unchanged effective size restarts
@@ -63,48 +70,60 @@ func (m *manager) setDesktopSize(ctx context.Context, userID, ws, size string) (
 		size = ""
 	}
 	name := naming.Container(userID, ws)
-	// The name lock waits for a start in progress and keeps two changes in
-	// order. It is released before ensure, which takes it itself.
-	restart, err := func() (bool, error) {
-		l := m.lockFor(name)
-		l.Lock()
-		defer l.Unlock()
-		before := m.userPolicy(userID, ws, pol).DesktopSize
-		if err := m.sizes.set(userID, ws, size); err != nil {
-			return false, err
+	// The name lock waits for a start in progress and is held until the
+	// restart is done: a remove, wipe or archive in between would be undone by
+	// it. It may be released after this request (see detached).
+	l := m.lockFor(name)
+	l.Lock()
+	restart, err := m.storeSize(ctx, name, userID, ws, size, pol)
+	if err != nil || !restart {
+		l.Unlock()
+		if err != nil {
+			return desktopSizeInfo{}, err
 		}
-		if m.userPolicy(userID, ws, pol).DesktopSize == before {
-			return false, nil
-		}
-		// Forget the cached instance, so the next ensure compares the config
-		// hash instead of routing to a container with the old size.
-		m.mu.Lock()
-		if inst := m.instances[name]; inst != nil && inst.userID == userID {
-			delete(m.instances, name)
-		}
-		m.mu.Unlock()
-		ct, err := m.docker.Inspect(ctx, name)
-		switch {
-		case errors.Is(err, dockerapi.ErrNotFound):
-			return false, nil
-		case err != nil:
-			log.Printf("desktop size %q/%q: %q", userID, ws, err)
-			return false, errRestartAfterSize
-		}
-		return ct.State.Running && ct.Config.Labels[naming.LabelUser] == userID, nil
-	}()
-	if err != nil {
-		return desktopSizeInfo{}, err
+		return m.sizeInfo(userID, ws, pol), nil
 	}
-	if restart {
-		if _, err := m.ensure(ctx, userID, "", ws, pol); err != nil {
-			log.Printf("desktop size %q/%q: restart: %q", userID, ws, err)
-			return desktopSizeInfo{}, errRestartAfterSize
-		}
+	if sizeRestartHook != nil {
+		sizeRestartHook()
+	}
+	if _, err := m.detached(ctx, func(dctx context.Context) (*instance, error) {
+		defer l.Unlock()
+		return m.ensureLocked(dctx, name, userID, "", ws, pol)
+	}); err != nil {
+		log.Printf("desktop size %q/%q: restart: %q", userID, ws, err)
+		return desktopSizeInfo{}, errRestartAfterSize
 	}
 	info := m.sizeInfo(userID, ws, pol)
-	info.Restarted = restart
+	info.Restarted = true
 	return info, nil
+}
+
+// storeSize saves the choice and reports whether the running workspace must
+// restart. The caller holds the lock of name.
+func (m *manager) storeSize(ctx context.Context, name, userID, ws, size string, pol Policy) (bool, error) {
+	before := m.userPolicy(userID, ws, pol).DesktopSize
+	if err := m.sizes.set(userID, ws, size); err != nil {
+		return false, err
+	}
+	if m.userPolicy(userID, ws, pol).DesktopSize == before {
+		return false, nil
+	}
+	// Forget the cached instance, so the next ensure compares the config hash
+	// instead of routing to a container with the old size.
+	m.mu.Lock()
+	if inst := m.instances[name]; inst != nil && inst.userID == userID {
+		delete(m.instances, name)
+	}
+	m.mu.Unlock()
+	ct, err := m.docker.Inspect(ctx, name)
+	switch {
+	case errors.Is(err, dockerapi.ErrNotFound):
+		return false, nil
+	case err != nil:
+		log.Printf("desktop size %q/%q: %q", userID, ws, err)
+		return false, errRestartAfterSize
+	}
+	return ct.State.Running && ct.Config.Labels[naming.LabelUser] == userID, nil
 }
 
 // serveDesktopSize handles workspaces/<ws>/desktop-size on the control API:
@@ -122,7 +141,7 @@ func (g *Gateway) serveDesktopSize(w http.ResponseWriter, r *http.Request, userI
 		httpError(w, http.StatusNotFound, "desktop sizes cannot be chosen on this gateway (no BACKUP_DIR)")
 		return
 	case !g.mgr.sizeChoosable(pol):
-		httpError(w, http.StatusBadRequest, "only a persistent desktop has a size to choose")
+		httpError(w, http.StatusBadRequest, errNoSizeChoice)
 		return
 	}
 	size := ""

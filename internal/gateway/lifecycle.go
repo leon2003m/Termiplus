@@ -51,6 +51,10 @@ type Policy struct {
 	// DesktopSize is the desktop's screen in pixels, e.g. "1920x1080"; without
 	// it 1280x800. Needs Desktop.
 	DesktopSize string `json:"desktop_size,omitempty"`
+	// DesktopSizeChoice lets users choose the desktop size in the console;
+	// DesktopSize is then the default. Only for an image that supports
+	// desktop_size. Needs a persistent Desktop.
+	DesktopSizeChoice bool `json:"desktop_size_choice,omitempty"`
 	// Image runs this policy on another image than TERMINAL_IMAGE (e.g. a
 	// data-science or Node image). The socket proxy must list it in
 	// EXTRA_IMAGES. It must be built on the termiplus terminal image (Open
@@ -206,6 +210,8 @@ func (m *manager) configHash(pol Policy, policyName string) string {
 	// Display texts do not affect the container: changing them must not
 	// recreate anyone's workspace.
 	pol.Label, pol.Description = "", ""
+	// Nor does allowing a choice: a user's size is hashed as DesktopSize.
+	pol.DesktopSizeChoice = false
 	// Policies without their own image hash exactly as before, so existing
 	// containers are not recreated by this field's introduction.
 	b, _ := json.Marshal([]any{m.imageFor(pol), m.networkFor(pol), m.port, pol, policyName, hex.EncodeToString(secretFP[:4]), m.forwarderDNS})
@@ -226,6 +232,13 @@ const startHeadroom = 60 * time.Second
 // ready. The per-name lock makes a second request wait for the same start.
 // Callers reach this only after authentication.
 func (m *manager) ensure(ctx context.Context, userID, sessionID, policyName string, pol Policy) (*instance, error) {
+	return m.detached(ctx, func(dctx context.Context) (*instance, error) {
+		return m.doEnsure(dctx, userID, sessionID, policyName, pol)
+	})
+}
+
+// detached runs a start with the context and timeout described at ensure.
+func (m *manager) detached(ctx context.Context, start func(context.Context) (*instance, error)) (*instance, error) {
 	type result struct {
 		inst *instance
 		err  error
@@ -234,7 +247,7 @@ func (m *manager) ensure(ctx context.Context, userID, sessionID, policyName stri
 	ch := make(chan result, 1)
 	go func() {
 		defer cancel()
-		inst, err := m.doEnsure(dctx, userID, sessionID, policyName, pol)
+		inst, err := start(dctx)
 		ch <- result{inst, err}
 	}()
 	select {
@@ -253,6 +266,11 @@ func (m *manager) doEnsure(ctx context.Context, userID, sessionID, policyName st
 	l := m.lockFor(name)
 	l.Lock()
 	defer l.Unlock()
+	return m.ensureLocked(ctx, name, userID, sessionID, policyName, pol)
+}
+
+// ensureLocked is doEnsure for a caller that holds the lock of name.
+func (m *manager) ensureLocked(ctx context.Context, name, userID, sessionID, policyName string, pol Policy) (*instance, error) {
 	// Read the user's choice under the lock (see setDesktopSize).
 	pol = m.userPolicy(userID, policyName, pol)
 

@@ -65,7 +65,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         posted.append((self.path,body))
         # A wipe makes its backup first, also when it fails afterwards.
         if self.path.endswith('/wipe-home') and state['after_wipe'] is not None: state['snapshots']=state['after_wipe']
-        answer = dict(size=body['size'],restarted=True) if self.path.startswith('/ui/api/desktop-size/') else dict()
+        answer = dict(size=body['size'],restarted=body['size']!=SIZE['size']) if self.path.startswith('/ui/api/desktop-size/') else dict()
         self.send_response(409 if state['conflict'] else 403 if state['forbid'] else 200);self.send_header('Content-Type','application/json');self.end_headers()
         self.wfile.write(json.dumps(dict(error='forbidden') if state['forbid'] else dict(error='limit') if state['conflict'] else answer).encode())
 
@@ -191,6 +191,17 @@ for dark in (False,True):
         assert posted==[('/ui/api/desktop-size/desktop',dict(size='2560x1600'))], posted
         wait('return document.querySelector("#status").textContent.startsWith("Desktop size set to 2560 × 1600")')
         posted.clear()
+
+        # A stored choice equal to the default can be cleared, without a
+        # confirmation because nothing restarts.
+        SIZE.update(chosen='1280x800');load()
+        wait('return !!'+size+' && !'+size+'.hidden')
+        assert not js('return '+apply+'.disabled')
+        js(apply+'.click(); return true')
+        wait('return document.querySelector("#status").textContent === "Desktop size set to 1280 × 800."')
+        assert posted==[('/ui/api/desktop-size/desktop',dict(size='1280x800'))], posted
+        assert not js('return !!document.querySelector("dialog[open]")')
+        SIZE.update(chosen='');posted.clear()
 
         # Without one, the first persistent workspace starts exactly once.
         state['sessions']=sessions[:1];load()

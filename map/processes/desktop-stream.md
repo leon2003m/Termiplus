@@ -82,7 +82,7 @@ The screen size is the policy's `desktop_size` (the shipped policies use
 Terminal at image build to read it (fallback 1280x800). Native schema
 descriptions name that size and explain raw pixels and conversion from
 normalized vision coordinates; `specPolicies` does not share a schema across
-sizes. A user's choice for a persistent desktop replaces the policy's size
+sizes. Where the policy has `desktop_size_choice`, a user's choice replaces its size
 (see [Policy](../objects/workspaces/policy.md)). The schema then names no size
 (`proxyHTTP`, `anySize`), and `describeDesktopScreen` adds the user's size to
 `GET /system`. The size is part of the config hash, so a changed one recreates the

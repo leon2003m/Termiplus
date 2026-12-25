@@ -108,7 +108,7 @@ so repeated clicks at the current position do not hang, and turns libxdo's
 unknown-key warnings into failed native actions with partial-batch progress.
 Native schema guidance
 uses the pixel size of the desktop: the policy's `desktop_size`, or the user's
-choice for a persistent desktop; smoke tests verify that contract.
+choice where the policy has `desktop_size_choice`; smoke tests verify that contract.
 
 `.github/scripts/native-tool-contract.py` resolves Open WebUI's actual machine
 callables (`get_machine_tools`; terminal servers are called Machines since 0.13.5) and deterministically tests every published model tool, parameter and
