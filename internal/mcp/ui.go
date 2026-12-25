@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"termiplus/internal/denylog"
 )
 
 // The management UI is a small web console on its own listener (UI_LISTEN_ADDR)
@@ -71,6 +73,7 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 	// Identity comes from the sign-in proxy only (it overwrites client copies).
 	p, err := u.srv.identity().Authenticate(r)
 	if err != nil {
+		denylog.Log(r, "console: no valid identity")
 		uiError(w, http.StatusUnauthorized, "not signed in")
 		return
 	}

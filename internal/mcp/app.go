@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+
+	"termiplus/internal/denylog"
 )
 
 // MCP Apps (io.modelcontextprotocol/ui): one model-visible entry tool,
@@ -78,6 +80,7 @@ func toolMeta(name string) map[string]any {
 // endpoint reveals nothing to anonymous clients.
 func (s *Server) handleResources(r *http.Request, method string, raw json.RawMessage) (any, *rpcError) {
 	if _, err := s.auth.Authenticate(r); err != nil {
+		denylog.Log(r, "MCP: no valid identity")
 		return nil, &rpcError{Code: codeUnauthenticated, Message: "unauthenticated"}
 	}
 	switch method {

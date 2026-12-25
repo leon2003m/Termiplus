@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- The gateway and the MCP server write one `DENY` log line for each refused
+  key, peer or identity. The line has the method, path, client address and
+  reason. It has no keys, headers or query, and tokens in the path are
+  replaced. The limit is 60 lines for each one-minute window. After that, only
+  the number of dropped lines is logged.
+
 ### Fixed
 
 - With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as

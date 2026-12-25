@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"termiplus/internal/denylog"
 	"termiplus/internal/naming"
 	"termiplus/internal/netpolicy"
 )
@@ -38,6 +39,7 @@ func (g *Gateway) serveAdmin(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if !g.checkAdminKey(r) {
+		denylog.Log(r, "missing or wrong admin key")
 		httpError(w, http.StatusUnauthorized, "unauthorized")
 		return true
 	}
@@ -108,6 +110,7 @@ func (g *Gateway) checkAdminKey(r *http.Request) bool {
 func (g *Gateway) serveHomes(w http.ResponseWriter, r *http.Request, rest string) {
 	userID, ok := oneHeader(r.Header, "X-User-Id")
 	if !ok || !naming.UserID.MatchString(userID) || userID == specUser {
+		denylog.Log(r, "admin: no valid X-User-Id")
 		httpError(w, http.StatusBadRequest, "valid X-User-Id required")
 		return
 	}

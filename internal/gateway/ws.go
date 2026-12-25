@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"termiplus/internal/denylog"
 	"termiplus/internal/naming"
 )
 
@@ -67,6 +68,7 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 	}
 	headerAuth := nativeBrowserSocket.MatchString(rest)
 	if headerAuth && !g.checkBearer(r) {
+		denylog.Log(r, "websocket: missing or wrong bearer key")
 		httpError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -133,6 +135,7 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 		}
 		tok, _ := auth["token"].(string)
 		if !g.tokenOK(tok) {
+			denylog.Log(r, "websocket: wrong key in the first message")
 			writeClose(conn, 4001, "Invalid API key")
 			return
 		}
