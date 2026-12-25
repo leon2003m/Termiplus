@@ -51,6 +51,9 @@ async def main():
     tool = await Tools.get_tool_by_id(found[0].id)
     if req["action"] == "read":
         return out(id=tool.id, content=tool.content, owui=VERSION)
+    # Loading runs the new source, so stop at a known conflict first.
+    if tool.content != req["old"]:
+        return out(error="changed")
     from open_webui.internal.db import get_async_db_context
     from open_webui.utils.plugin import load_tool_module_by_id
     from open_webui.utils.tools import get_tool_specs
@@ -118,7 +121,7 @@ def remote(container, request):
             f"no result from container {container!r} (docker exit {p.returncode}); "
             "does it run, and may you use Docker?")
     if res.get("error") == "failed":
-        raise UpdateError(f"Open WebUI refused the update ({res['type']}); the tool is unchanged")
+        raise UpdateError(f"the update failed in Open WebUI ({res['type']}); run --check to see the installed version")
     if res.get("error") == "none":
         raise UpdateError("the tool is not installed; do the first install by hand (README.md)")
     if res.get("error") == "ambiguous":
