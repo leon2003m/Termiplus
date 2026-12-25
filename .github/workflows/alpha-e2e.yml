@@ -1,0 +1,57 @@
+name: Full stack (release gate)
+
+# Starts the complete production stack (all images, with the shipped compose
+# files) under gVisor. release.yml calls this before the maintainer approval.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alpha-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  alpha-e2e:
+    name: full stack (gvisor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install gVisor from its signed apt repository
+        run: |
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" \
+            | sudo tee /etc/apt/sources.list.d/gvisor.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq runsc
+          # --allow-suid: sudo inside the sandbox, as deploy/daemon.json configures it
+          sudo runsc install -- --allow-suid
+          sudo systemctl restart docker
+          runsc --version | head -1
+          docker info --format '{{json .Runtimes}}' | jq -r 'keys[]'
+      - name: End-to-end test of the full stack
+        # "shell: bash" sets pipefail: without it, tee hides a failed test.
+        shell: bash
+        run: sudo RUNTIME=runsc test/integration/alpha-e2e.sh 2>&1 | tee alpha-e2e.log
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Full stack (gVisor)"
+            echo '```'
+            grep -E '^(PASS|FAIL|==>)|passed|failed|FAILED' alpha-e2e.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: report-alpha-e2e
+          path: alpha-e2e.log
+          retention-days: 30

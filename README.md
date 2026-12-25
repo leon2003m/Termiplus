@@ -148,12 +148,37 @@ TERMINAL_IMAGE=ghcr.io/leon2003m/termiplus-desktop:1.3.1
 
 Follow these rules for published images:
 
-- Pin the images to the digest references that are attached to the release. This gives reproducible rollouts.
+- Pin the images to the digest references that are attached to the release. This gives reproducible rollouts. See below.
 - The complete desktop needs amd64 and Sysbox.
 - The service images and the base terminal images also support arm64.
 - Use Compose with `--no-build` to deploy published images.
 - To change the Python packages of the released desktop image, see [Workspace packages](docs/workspace-packages.md).
 - Before a production deploy, read the [admin guide](docs/admin-hardening.md) for confidential workspaces and the Open WebUI items that termiplus depends on.
+
+### Images pinned by digest
+
+A tag can move. A digest names exactly one image build. Releases after 1.3.1 attach Compose overlays that set each image by digest. There is one overlay for each Compose file that uses termiplus images:
+
+| Release file | Add it if you use | Pins |
+|---|---|---|
+| `docker-compose.images.yml` | `docker-compose.yml` (always) | gateway, sockproxy |
+| `docker-compose.images.mcp.yml` | `docker-compose.mcp.yml` | mcp, mcp-auth |
+| `docker-compose.images.netpolicy.yml` | `docker-compose.netpolicy.yml` | dns-forwarder |
+
+Do not add an overlay for a Compose file that you do not use. It would create a broken service.
+
+1. Download the files from the release of your version into `deploy/`.
+2. Copy the `TERMINAL_IMAGE` line from the comment in `docker-compose.images.yml` to `deploy/.env`. Remove the `#`.
+3. Keep `TERMIPLUS_VERSION` in `deploy/.env`. Compose still needs it.
+4. Add the overlays after your other files:
+
+```bash
+cd deploy
+docker compose -f docker-compose.yml -f docker-compose.mcp.yml \
+  -f docker-compose.images.yml -f docker-compose.images.mcp.yml up -d --no-build
+```
+
+When you upgrade, download the files of the new release again.
 
 The local builds below are an alternative for development.
 
