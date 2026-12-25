@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"termiplus/internal/denylog"
 )
@@ -71,6 +72,41 @@ func TestRefusedKeysAreLogged(t *testing.T) {
 		}
 		if strings.Contains(got, wrong) || strings.Contains(got, testAPIKey) || strings.Contains(got, capability) {
 			t.Errorf("%s: a credential is in the log: %q", c.path, got)
+		}
+	}
+}
+
+// Each refused first message of a WebSocket is logged, without its content.
+func TestRefusedWebSocketMessagesAreLogged(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct{ msg, reason string }{
+		{"", "no valid first message"},
+		{`{"type":"other","token":"secret-value"}`, "invalid auth message"},
+		{`{"type":"auth","token":"secret-value"}`, "wrong key"},
+		{`{"type":"auth","token":"` + testAPIKey + `","chat_id":"secret-value/.."}`, "invalid chat id"},
+		{`{"type":"auth","token":"` + testAPIKey + `","chat_id":"chat2"}`, "conflicting chat id"},
+	} {
+		denylog.Reset()
+		var out lockedBuffer
+		old := log.Writer()
+		log.SetOutput(&out)
+		conn, br := wsDial(t, h.gw.URL, "/api/terminals/sess1", "alice")
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if c.msg == "" {
+			// An unmasked frame is refused at once.
+			_, _ = conn.Write([]byte{0x81, 0x01, 'x'})
+		} else if err := writeMaskedText(conn, []byte(c.msg)); err != nil {
+			t.Fatal(err)
+		}
+		op, _ := readServerFrame(t, br)
+		conn.Close()
+		log.SetOutput(old)
+		got := out.String()
+		if op != 0x8 || !strings.Contains(got, "DENY") || !strings.Contains(got, c.reason) {
+			t.Errorf("%s: op=%d log=%q", c.reason, op, got)
+		}
+		if strings.Contains(got, "secret-value") || strings.Contains(got, testAPIKey) {
+			t.Errorf("%s: message content is in the log: %q", c.reason, got)
 		}
 	}
 }

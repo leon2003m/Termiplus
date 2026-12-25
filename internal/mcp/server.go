@@ -377,7 +377,7 @@ func (s *Server) callTool(r *http.Request, raw json.RawMessage) (*toolResult, *r
 		// home to another identity.
 		if err := s.ids.Record(p.Subject, p.UserID); err != nil {
 			if errors.Is(err, ErrIdentityConflict) {
-				log.Printf("identity: rejected subject %q as Open WebUI user %q: %q", p.Subject, p.UserID, err)
+				denylog.Log(r, "MCP: identity is linked to a different account")
 				return nil, &rpcError{Code: codeForbidden, Message: "identity is linked to a different account; contact an administrator"}
 			}
 			log.Printf("identity: cannot record subject %q: %q", p.Subject, err)
