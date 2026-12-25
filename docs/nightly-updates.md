@@ -165,6 +165,8 @@ The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR
 
 ## Deploy and rollback
 
+Before the first step, `deploy/live-update.sh` compares CPU numbers. The script stops with exit code 64 if a policy asks for more `cpus` than the Docker host has. It also stops if it cannot read one of the two numbers. Then it changes nothing in the stack. The script needs `python3` for this check.
+
 `deploy/live-update.sh` does these steps:
 
 1. Back up the files in `BACKUP_FILES` to `BACKUP_DIR/<stamp>`. The script creates the directory and copies the files.
@@ -194,6 +196,6 @@ Rollback restores only the images, the checkout and the files in `BACKUP_FILES`.
 
 After the images are tagged, the signals SIGTERM, SIGINT and SIGHUP start the rollback. Then the script exits with 3 if the rollback made the stack healthy, or with 2 if the stack is not healthy.
 
-Exit 1 means the failed update was rolled back. Exit 2 means the stack is unhealthy after the rollback and needs manual action. Exit 3 means a signal interrupted the update and the rollback made the stack healthy again. `nightly.sh` reports exit 2 as "UNHEALTHY".
+Exit 1 means the failed update was rolled back. Exit 2 means the stack is unhealthy after the rollback and needs manual action. Exit 3 means a signal interrupted the update and the rollback made the stack healthy again. Exit 64 means the script refused to start. It changed nothing in the stack. `nightly.sh` reports exit 2 as "UNHEALTHY" and exit 64 as "REFUSED".
 
 The script does not update the Open WebUI chat service. It prints `OWUI_TARGET_VERSION=<ver>` for the caller.

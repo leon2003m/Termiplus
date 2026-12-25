@@ -54,8 +54,8 @@ check(request("/desktop/manage", {"method": "screenshot"}, authenticated=False)[
       "desktop needs authentication")
 code, data = desktop("screenshot")
 check(code == 200 and data.startswith(b"\x89PNG\r\n\x1a\n"), "native desktop screenshot starts the display")
-check(int.from_bytes(data[16:20], "big") == 1280 and int.from_bytes(data[20:24], "big") == 800,
-      "native Linux screenshot matches the 1280x800 coordinate guidance")
+check(int.from_bytes(data[16:20], "big") == 1920 and int.from_bytes(data[20:24], "big") == 1080,
+      "native Linux screenshot has the size set by OPEN_TERMINAL_DESKTOP_SIZE")
 check(all(shutil.which(app) for app in ("dolphin", "kate", "chromium", "xfce4-terminal", "btop")),
       "desktop applications installed")
 check(not any(shutil.which(app) for app in ("firefox", "firefox-esr", "ristretto", "magick", "convert", "htop")),

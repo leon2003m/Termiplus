@@ -30,14 +30,14 @@ func TestValidate(t *testing.T) {
 }
 
 func TestNativeScreenAndThumbnail(t *testing.T) {
-	for _, size := range []image.Point{{1280, 800}, {800, 1280}, {1, 2048}, {2049, 1}} {
+	for _, size := range []image.Point{{1280, 800}, {1920, 1080}, {2560, 1600}, {800, 1280}, {1, 2560}, {2561, 1}, {2560, 1601}} {
 		var encoded bytes.Buffer
 		if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, size.X, size.Y))); err != nil {
 			t.Fatal(err)
 		}
 		raw := append(encoded.Bytes(), []byte("<script>bad</script>")...)
 		thumb, err := Thumbnail(raw)
-		if size.X > 2048 {
+		if size.X > 2560 || size.X*size.Y > 2560*1600 {
 			if err == nil {
 				t.Fatal("oversized dimensions accepted")
 			}

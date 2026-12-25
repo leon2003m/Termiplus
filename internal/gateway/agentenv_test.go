@@ -39,13 +39,15 @@ func TestPolicyLocaleKeyboardRecordEnv(t *testing.T) {
 		t.Errorf("locale missing: %v", env)
 	}
 	for _, e := range env {
-		if strings.HasPrefix(e, "OPEN_TERMINAL_KEYBOARD=") || strings.HasPrefix(e, "OPEN_TERMINAL_RECORD=") {
+		if strings.HasPrefix(e, "OPEN_TERMINAL_KEYBOARD=") || strings.HasPrefix(e, "OPEN_TERMINAL_RECORD=") ||
+			strings.HasPrefix(e, "OPEN_TERMINAL_DESKTOP_SIZE=") {
 			t.Errorf("terminal policy got %s", e)
 		}
 	}
 	h.get(t, "/p/desk/files/cwd", "alice", testAPIKey)
 	env = h.env(t, naming.Container("alice", "desk"))
-	for _, want := range []string{"OPEN_TERMINAL_LOCALE=de_DE.UTF-8", "OPEN_TERMINAL_KEYBOARD=de", "OPEN_TERMINAL_RECORD=1"} {
+	for _, want := range []string{"OPEN_TERMINAL_LOCALE=de_DE.UTF-8", "OPEN_TERMINAL_KEYBOARD=de", "OPEN_TERMINAL_RECORD=1",
+		"OPEN_TERMINAL_DESKTOP_SIZE=1280x800"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("desk: %s missing: %v", want, env)
 		}

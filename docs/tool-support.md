@@ -103,7 +103,7 @@ Open Terminal publishes `manage_browser` and `manage_desktop` only when the imag
 
 `manage_terminal` supports the methods `view`, `create`, `update` and `delete`.
 
-Desktop coordinates are raw **1280×800 pixels** for this Linux baseline. These rules apply to the parameters:
+Desktop coordinates are raw pixels of the screen that the policy sets (`desktop_size`; the shipped policies use **1920×1080**, without the field the size is **1280×800**). A larger screen needs more CPU and sends larger screenshots to the model. These rules apply to the parameters:
 
 - `click`, `double_click` and `move` require `x` and `y`.
 - `drag` also requires `to_x` and `to_y`.

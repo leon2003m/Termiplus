@@ -104,7 +104,7 @@ chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
 cat >"$WORK/deploy/policies.json" <<JSON
 {
   "default": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512 },
-  "desk":    { "runtime": "$RUNTIME", "memory_mb": 2048, "cpus": 2, "pids": 1024,
+  "desk":    { "runtime": "$RUNTIME", "memory_mb": 2048, "cpus": 2, "pids": 2048,
                "home": "default", "desktop": true }
 }
 JSON

@@ -19,9 +19,11 @@ fresh() {
 }
 STUB="$W/stub"
 mkdir -p "$STUB"
-# stub_docker VERSION: fake "docker version"; empty VERSION makes it fail.
+# stub_docker VERSION [NCPU]: fake "docker version" and "docker info"; an empty
+# VERSION makes "version" fail.
+# shellcheck disable=SC2016 # the stub expands $1, not this script
 stub_docker() {
-  printf '#!/bin/sh\n[ -n "%s" ] || exit 1\nprintf "%%s\\n" "%s"\n' "$1" "$1" >"$STUB/docker"
+  printf '#!/bin/sh\nif [ "$1" = info ]; then echo "%s"; exit; fi\n[ -n "%s" ] || exit 1\nprintf "%%s\\n" "%s"\n' "${2-4}" "$1" "$1" >"$STUB/docker"
   chmod +x "$STUB/docker"
 }
 stub_docker 27.0.1
@@ -86,6 +88,20 @@ done
 for v in 26.0.0 26.1.3 27.3.1 28.0.0-rc.1; do
   stub_docker "$v"
   if run TERMIPLUS_VERSION=1.3.0 >/dev/null; then pass "accepts docker $v"; else fail "accepts docker $v"; fi
+done
+
+# A policy with more CPUs than the Docker host has: stop before any change.
+for n in 2 ""; do
+  fresh
+  stub_docker 27.0.1 "$n"
+  want='"cpus" of policy.*policies.json'
+  [ -n "$n" ] || want="cannot read the CPU count"
+  if out="$(run TERMIPLUS_VERSION=1.3.0)"; then fail "refuses NCPU '$n' (succeeded)"; else
+    if grep -q "$want" <<<"$out"; then pass "refuses NCPU '$n'"; else fail "refuses NCPU '$n' ($out)"; fi
+  fi
+  if [ ! -e "$W/deploy/.env" ] && [ ! -e "$W/deploy/secrets" ] && [ ! -e "$W/deploy/mcp-data" ]; then
+    pass "NCPU '$n' changes nothing"
+  else fail "NCPU '$n' changes nothing"; fi
 done
 
 exit "$FAILED"

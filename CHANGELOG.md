@@ -26,8 +26,26 @@ All notable changes to this project are documented here. The format is based on 
 - The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified
   live.
 
+### Added
+
+- Policy field `desktop_size` sets the screen size of a desktop, width 1024 to
+  2560 and height 720 to 1600.
+
 ### Changed
 
+- The shipped desktop policies use a 1920x1080 screen (was 1280x800) and 4 CPUs
+  (was 2); without `desktop_size` the size stays 1280x800. A larger screen needs
+  more CPU and sends larger screenshots to the model. The upgrade recreates all
+  desktop workspaces on their next use: homes stay, temporary desktops lose
+  their files.
+- Upgrade note: upgrade the desktop image together with the gateway. Rebuild
+  your own desktop images (`TERMINAL_IMAGE`, `EXTRA_IMAGES`) before a policy
+  sets `desktop_size`; an older image stays at 1280x800 and clicks then land in
+  the wrong place. If clicks still land in the wrong place after a size change,
+  save the machine settings in Open WebUI again or restart Open WebUI.
+- `setup-alpha.sh` and `live-update.sh` stop before they change anything when a
+  policy asks for more `cpus` than the Docker host has. On such a host, lower
+  `cpus`.
 - Upgrade to Open Terminal 0.19.4 (`image/Dockerfile`). The shipped Python
   lock files are regenerated.
 - Upgrade to Open WebUI 0.14.3. The browser E2E pins this image.
@@ -36,6 +54,13 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Fixed
 
+- The shipped desktop policies allow 2048 processes and threads (was 512). The
+  built-in browser and a browser on the desktop together reached the old limit,
+  and programs then failed to start. The cap of the socket proxy (`MAX_PIDS`)
+  is unchanged. If you have your own `policies.json`, raise `pids` there. The
+  gateway recreates the workspaces on their next use; the homes stay.
+- The desktop no longer shows a panel launcher without a program (a rocket
+  icon that did nothing). Older homes could have one.
 - The console desktop preview uses `POST /desktop/manage`. Open Terminal
   0.19.4 removed `GET /desktop/screenshot`.
 - The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without

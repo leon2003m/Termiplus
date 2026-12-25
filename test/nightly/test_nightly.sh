@@ -462,7 +462,7 @@ echo "\$*" >>"$T/docker.calls"
 case "\$1" in
   image) exit 0 ;;
   build) : >"$T/build-started"; sleep 2; exit 0 ;;
-  compose) case " \$* " in *" ps "*) echo c1 ;; esac; exit 0 ;;
+  compose) case " \$* " in *" config "*) echo '{}' ;; *" ps "*) echo c1 ;; esac; exit 0 ;;
   inspect) echo "/c1 running 0 healthy"; exit 0 ;;
 esac
 exit 0

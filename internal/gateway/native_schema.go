@@ -27,10 +27,10 @@ var schemaDecodeHook func()
 // describeDesktopActions fills upstream's missing conditional field descriptions.
 // The endpoint, payload and validation stay native; models otherwise confuse
 // click/move coordinates with the optional drag destination and repeatedly get 422.
-// Open Terminal 0.19's Linux Desktop fixes its screenshot to 1280x800; the image
-// smoke test checks that size. Make the pixel scale explicit for vision models
+// The Linux Desktop's screenshot has the size of the workspace's policy
+// (desktop_size; the image smoke test checks it). Make the pixel scale explicit for vision models
 // that otherwise supply normalized 0..1000 points and repeatedly get HTTP 400.
-func describeDesktopActions(response *http.Response) error {
+func describeDesktopActions(response *http.Response, size string) error {
 	if response.StatusCode != http.StatusOK || (response.Header.Get("Content-Encoding") != "" && response.Header.Get("Content-Encoding") != "identity") {
 		return nil
 	}
@@ -50,6 +50,10 @@ func describeDesktopActions(response *http.Response) error {
 		if response.Request.URL != nil {
 			host = response.Request.URL.Host
 		}
+	}
+	width, height, err := parseDesktopSize(size)
+	if err != nil {
+		return fmt.Errorf("native schema annotation: %w", err)
 	}
 	release, err := acquireInstanceSlot(ctx, host)
 	if err != nil {
@@ -99,8 +103,8 @@ func describeDesktopActions(response *http.Response) error {
 	fields := object(desktopActionSchema(schemas, object(desktop["post"]))["properties"])
 	for field, description := range map[string]string{
 		"action": "click, double_click, move and drag REQUIRE both x and y. Drag ALSO requires to_x and to_y. Type requires text; key requires key.",
-		"x":      "REQUIRED for click, double_click, move and drag: raw horizontal PIXEL coordinate, 0..1279 on this 1280x800 Linux desktop. Convert a normalized 0..1000 point u to round(u*1280/1000). For move this is the destination; for drag this is the start.",
-		"y":      "REQUIRED for click, double_click, move and drag: raw vertical PIXEL coordinate, 0..799 on this 1280x800 Linux desktop. Convert a normalized 0..1000 point v to round(v*800/1000). The bottom panel is near y=775, NOT y=960. For move this is the destination; for drag this is the start.",
+		"x":      fmt.Sprintf("REQUIRED for click, double_click, move and drag: raw horizontal PIXEL coordinate, 0..%d on this %dx%d Linux desktop. Convert a normalized 0..1000 point u to round(u*%d/1000). For move this is the destination; for drag this is the start.", width-1, width, height, width),
+		"y":      fmt.Sprintf("REQUIRED for click, double_click, move and drag: raw vertical PIXEL coordinate, 0..%d on this %dx%d Linux desktop. Convert a normalized 0..1000 point v to round(v*%d/1000). The bottom panel is near y=%d. For move this is the destination; for drag this is the start.", height-1, width, height, height, height-25),
 		"to_x":   "Drag destination X ONLY. For click, double_click or move use x instead; to_x does not provide their required coordinate.",
 		"to_y":   "Drag destination Y ONLY. For click, double_click or move use y instead; to_y does not provide their required coordinate.",
 		"text":   "Required when action is type: literal text to paste.",
@@ -109,10 +113,12 @@ func describeDesktopActions(response *http.Response) error {
 			property["description"] = description
 		}
 	}
-	coordinates := "This Linux desktop returns 1280x800 screenshots. Use RAW PIXELS: x=0..1279, y=0..799, NOT normalized 0..1000 points. Convert normalized (u,v) to (round(u*1280/1000),round(v*800/1000)); for example (500,960) becomes pixel (640,768). Recalculate after an out-of-bounds error; do not repeat the failed coordinates."
+	// The example converts the normalized point (500,960), rounding half up.
+	coordinates := fmt.Sprintf("This Linux desktop returns %dx%d screenshots. Use RAW PIXELS: x=0..%d, y=0..%d, NOT normalized 0..1000 points. Convert normalized (u,v) to (round(u*%d/1000),round(v*%d/1000)); for example (500,960) becomes pixel (%d,%d). Recalculate after an out-of-bounds error; do not repeat the failed coordinates.",
+		width, height, width-1, height-1, width, height, (500*width+500)/1000, (960*height+500)/1000)
 	if operation := object(desktop["post"]); operation != nil {
 		original, _ := operation["description"].(string)
-		operation["description"] = coordinates + "\nCoordinate fields: click, double_click and move require x AND y (not to_x/to_y). Example move: {\"method\":\"update\",\"actions\":[{\"action\":\"move\",\"x\":20,\"y\":20}]}. Example click: {\"method\":\"update\",\"actions\":[{\"action\":\"click\",\"x\":500,\"y\":400}]}. Drag requires x/y for the start AND to_x/to_y for the destination. Coordinates refer to the latest screenshot.\n\n" + original
+		operation["description"] = coordinates + "\nCoordinate fields: click, double_click and move require x AND y (not to_x/to_y). Example move: {\"method\":\"update\",\"actions\":[{\"action\":\"move\",\"x\":20,\"y\":20}]}. Example click: {\"method\":\"update\",\"actions\":[{\"action\":\"click\",\"x\":500,\"y\":400}]}. Drag requires x/y for the start AND to_x/to_y for the destination. Coordinates refer to the latest screenshot. If the latest screenshot has another size than stated here, use the size of the screenshot.\n\n" + original
 	}
 	updated, err := json.Marshal(document)
 	if err != nil {

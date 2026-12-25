@@ -72,7 +72,11 @@ def defaults(config):
     removed = set()
     for plugins in root.findall("./property[@name='plugins']"):
         for plugin in list(plugins):
-            if plugin.get("value") == "actions":
+            # An empty launcher is a rocket icon that starts nothing.
+            if plugin.get("value") == "actions" or (
+                plugin.get("value") == "launcher"
+                and plugin.find("./property[@name='items']/value") is None
+            ):
                 removed.add(plugin.get("name").removeprefix("plugin-"))
                 plugins.remove(plugin)
             if plugin.get("value") == "whiskermenu":

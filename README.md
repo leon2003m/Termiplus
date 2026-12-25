@@ -296,18 +296,20 @@ The base `image/` is a build dependency. Deploy the complete `image/desktop` ima
 
 ```json
 {
-  "default": { "runtime": "sysbox-runc", "memory_mb": 2048, "cpus": 2, "pids": 512,
-               "desktop": true },
-  "scratch": { "runtime": "sysbox-runc", "memory_mb": 2048, "cpus": 2, "pids": 512,
-               "desktop": true, "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3 }
+  "default": { "runtime": "sysbox-runc", "memory_mb": 2048, "cpus": 4, "pids": 2048,
+               "desktop": true, "desktop_size": "1920x1080" },
+  "scratch": { "runtime": "sysbox-runc", "memory_mb": 2048, "cpus": 4, "pids": 2048,
+               "desktop": true, "desktop_size": "1920x1080",
+               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3 }
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `runtime`, `memory_mb`, `cpus`, `pids` | Required. The values must stay within the caps of the proxy |
+| `runtime`, `memory_mb`, `cpus`, `pids` | Required. The values must stay within the caps of the proxy. `pids` counts processes and threads. A desktop with two browsers needs more than 512 |
 | `label`, `description` | Optional. The name and the short help text. The console and `list_workspaces` show them. Each is at most 60 and 300 bytes, on one line. A change does not recreate containers |
 | `desktop` | Turns on native Desktop and Browser. It is true in both shipped policies |
+| `desktop_size` | Desktop only. The screen size in pixels. The shipped policies use `1920x1080`; without the field the size is `1280x800`. The width is 1024 to 2560 and the height is 720 to 1600. A larger screen needs more CPU, and the model gets larger screenshots. A change recreates the workspaces on their next use; the homes stay |
 | `storage` | `persistent` (default) or `ephemeral` |
 | `home` | Persistent only. Policies with the same `home` share the volume of the user |
 | `idle_timeout` | Replaces `IDLE_TIMEOUT` for this policy. The minimum is `1m` |
@@ -317,6 +319,8 @@ The base `image/` is a build dependency. Deploy the complete `image/desktop` ima
 | `record` | Desktop only. `true` records the desktop at 2 fps into `~/recordings`. The recordings stay for 2 days. The user can review what a model did |
 | `image` | Optional. Runs this policy on another image than `TERMINAL_IMAGE`, for example a Python or Node image. The socket proxy must list the image in `EXTRA_IMAGES` |
 | `egress` | `internet` (default) or `offline`. Offline means no internet, no LAN and no DNS. It needs the offline overlay. See *Offline workspaces* |
+
+The shipped desktop policies use 4 CPUs. Docker refuses a container with more CPUs than the host has. On a smaller host, lower `cpus`. `setup-alpha.sh` and `live-update.sh` check this and stop before they change anything.
 
 **Persistent.** A persistent policy uses one container for each user and policy (`ot-u-<user>-<policy>`). The container has a volume (`ot-home-<user>-<home>`) at `/home/user`.
 

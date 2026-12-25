@@ -86,7 +86,7 @@ An HTTP success is not sufficient. The assertions check these items:
 | `send_process_input` | Real stdin round trip; exited and missing process |
 | `kill_process` | SIGTERM and SIGKILL followed by observed killed status; missing process |
 | `manage_terminal` | Create, view, update and delete; output of a shell with an attached UI PTY; the shell stays after a UI disconnect; missing shell and missing parameters |
-| `manage_desktop` | Screenshot as a decodable nonuniform 1280×800 PNG. Every action; left/middle/right click, all scroll directions, Unicode paste, keys, repeated unchanged-position clicks and batches; invalid method and fields, bounds, whole-batch preflight, unknown X11 keys and partial-batch progress |
+| `manage_desktop` | Screenshot as a decodable nonuniform PNG at the policy's `desktop_size` (`--desktop-size`; the script default 1920×1080 is what the shipped policies use, without the policy field the size is 1280×800). Every action; left/middle/right click, all scroll directions, Unicode paste, keys, repeated unchanged-position clicks and batches; invalid method and fields, bounds, whole-batch preflight, unknown X11 keys and partial-batch progress |
 | `manage_browser` | Empty initial state, create, view, screenshot, delete, selected tab and two-tab state. Every action, navigation history/reload, coordinates, refs and ref-based replacement, explicit tab, Unicode, buttons, scroll directions and repeated clicks; invalid URLs/keys/refs/bounds/fields, unknown session, preflight and partial-batch progress |
 
 For `run_command` in a saved chat, Open WebUI watches a command that still runs. The script replaces this watcher with a test-only fixture. The real watcher starts a model reply.

@@ -118,7 +118,7 @@ It also checks authentication failures. It also checks that a policy that explic
 
 `OPEN_TERMINAL_INFO` is an upstream setting. It adds Desktop action examples to the native `/system` prompt. Click and move use `x/y`. Only the destinations of drag use `to_x/to_y`.
 
-The gateway also adds these requirements to the native OpenAPI field descriptions. It adds the fixed Linux 1280×800 raw pixel scale too. The gateway does not change the API or the validation.
+The gateway also adds these requirements to the native OpenAPI field descriptions. It adds the raw pixel scale of the policy's `desktop_size` too. The gateway does not change the API or the validation.
 
 A narrow xdotool wrapper replaces the unbounded pointer synchronization with a bounded check of the actual pointer position. Without this change, repeated clicks at the current position hang under TigerVNC and return HTTP 502.
 

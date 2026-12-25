@@ -48,6 +48,9 @@ type Policy struct {
 	// Desktop enables Open Terminal's native desktop and browser for the
 	// policy. The selected image must supply the graphical dependencies.
 	Desktop bool `json:"desktop,omitempty"`
+	// DesktopSize is the desktop's screen in pixels, e.g. "1920x1080"; without
+	// it 1280x800. Needs Desktop.
+	DesktopSize string `json:"desktop_size,omitempty"`
 	// Image runs this policy on another image than TERMINAL_IMAGE (e.g. a
 	// data-science or Node image). The socket proxy must list it in
 	// EXTRA_IMAGES. It must be built on the termiplus terminal image (Open
@@ -103,6 +106,7 @@ type instance struct {
 	startedAt   time.Time
 	conns       int // open WebSocket sessions (terminal and desktop stream)
 	desktop     bool
+	desktopSize string // of the policy the container was checked against
 	// controlSession is the session id of an ephemeral sandbox created through
 	// the control API, so it can be listed with a usable handle. In memory only
 	// (ephemerals are throwaway); never set for Open WebUI chat sandboxes.
@@ -338,6 +342,8 @@ func (m *manager) doEnsure(ctx context.Context, userID, sessionID, policyName st
 		addr:      m.addrFor(name, m.port),
 		key:       m.containerKey(name),
 		desktop:   pol.Desktop,
+
+		desktopSize: pol.DesktopSize,
 	}
 	if pol.ephemeral() && strings.HasPrefix(sessionID, controlSessionPrefix) {
 		inst.controlSession = sessionID
@@ -565,6 +571,7 @@ func (m *manager) create(ctx context.Context, name, userID, policyName string, p
 	}
 	env = append(env, fmt.Sprintf("OPEN_TERMINAL_ENABLE_DESKTOP=%t", pol.Desktop), fmt.Sprintf("OPEN_TERMINAL_ENABLE_BROWSER=%t", pol.Desktop))
 	if pol.Desktop {
+		env = append(env, "OPEN_TERMINAL_DESKTOP_SIZE="+pol.DesktopSize)
 		if pol.Keyboard != "" {
 			env = append(env, "OPEN_TERMINAL_KEYBOARD="+pol.Keyboard)
 		}

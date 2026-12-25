@@ -107,7 +107,7 @@ seeding usable defaults.
 so repeated clicks at the current position do not hang, and turns libxdo's
 unknown-key warnings into failed native actions with partial-batch progress.
 Native schema guidance
-uses the Linux display's 1280×800 pixel size; smoke tests verify that contract.
+uses the pixel size of the policy's `desktop_size`; smoke tests verify that contract.
 
 `.github/scripts/native-tool-contract.py` resolves Open WebUI's actual machine
 callables (`get_machine_tools`; terminal servers are called Machines since 0.13.5) and deterministically tests every published model tool, parameter and

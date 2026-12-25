@@ -77,10 +77,13 @@ lock-python-tools: ## Maintainers: refresh image/pip-tools.lock, the pinned lock
 
 test-image: ## Workspace package scripts (no docker needed)
 	test/image/test_workspace_packages.sh
+	python3 -I -B test/image/test_desktop_defaults.py
+	python3 -I -B test/image/test_desktop_size_patch.py
 
 test-deploy: ## setup-alpha.sh, live-update.sh backup and Docker version checks (stub docker)
 	test/deploy/test_setup_alpha.sh
 	test/deploy/test_live_update_backup.sh
+	test/deploy/test_live_update_cpus.sh
 
 lint: fmt-check vet staticcheck ## Go linters
 	shellcheck deploy/firewall.sh deploy/live-update.sh deploy/setup-alpha.sh scripts/*.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4

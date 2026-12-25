@@ -66,7 +66,7 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 			http.Error(w, "bad key", http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"openapi":"3.1.0"}`)
+		_, _ = io.WriteString(w, `{"openapi":"3.1.0","paths":{"/desktop/manage":{"post":{}}}}`)
 	})
 	wsHandler := func(w http.ResponseWriter, r *http.Request) {
 		conn, brw, err := w.(http.Hijacker).Hijack()

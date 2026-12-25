@@ -708,6 +708,9 @@ do_deploy() {
     rm -f "$PENDING_FILE"
     notify "termiplus nightly: $SUMMARY, deploy FAILED and the stack is UNHEALTHY after the rollback, manual action needed, log: $ART/deploy.log"
     exit 1
+  elif [ "$drc" = 64 ]; then
+    notify "termiplus nightly: $SUMMARY, deploy REFUSED before any change (exit 64), the next night retries, log: $ART/deploy.log"
+    exit 1
   elif [ "$drc" != 0 ]; then
     notify "termiplus nightly: $SUMMARY, deploy FAILED (exit $drc), rolled back by live-update, the next night retries, log: $ART/deploy.log"
     exit 1

@@ -115,11 +115,11 @@ do_up() {
 {
   "default": { "label": "Desktop",
                "description": "Your Linux workspace with desktop, browser, files and terminal. Files in your home folder are kept between sessions.",
-               "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true },
+               "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024, "desktop": true, "desktop_size": "1920x1080" },
   "scratch": { "label": "Temporary desktop",
                "description": "A fresh desktop workspace for one chat. Everything is deleted after 15 minutes without use.",
                "runtime": "$RUNTIME", "memory_mb": 1536, "cpus": 1, "pids": 1024,
-               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true }
+               "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true, "desktop_size": "1920x1080" }
 }
 JSON
   cat >>"$WORK/deploy/.env" <<ENV

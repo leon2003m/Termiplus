@@ -70,13 +70,21 @@ test checks the running XFCE wallpaper selection and Dolphin folder association.
 `image/desktop/prepare.py` acquires native Chromium profile leases before
 removing abandoned singleton symlinks after container recreation. Managed homes
 survive but PIDs are reused; active leases and unmanaged profiles stay intact.
-The desktop Dockerfile's `OPEN_TERMINAL_INFO` adds coordinate examples through
+The desktop Dockerfile's `OPEN_TERMINAL_INFO` adds coordinate rules through
 the upstream `/system` prompt. Click/move require `x/y`; `to_x/to_y` are drag
 destinations. Open WebUI model vision capability must be enabled for image tools.
 `internal/gateway/native_schema.go` adds these requirements to native OpenAPI
 operation and field descriptions as well; runtime action validation is unchanged.
-The Linux screenshot is 1280×800; native schema descriptions explain raw pixels
-and conversion from normalized vision coordinates. The smoke test checks its size.
+The screen size is the policy's `desktop_size` (the shipped policies use
+1920x1080; without the field it is 1280x800, the image's fallback,
+`internal/gateway/desktop_size.go`). The gateway passes it as
+`OPEN_TERMINAL_DESKTOP_SIZE`; `image/desktop/patch_desktop_size.py` patches Open
+Terminal at image build to read it (fallback 1280x800). Native schema
+descriptions name that size and explain raw pixels and conversion from
+normalized vision coordinates; `specPolicies` does not share a schema across
+sizes. The size is part of the config hash, so a changed one recreates the
+container on its next use. `internal/preview/image.go` accepts screens up to
+2560x1600. The smoke test checks the size.
 `image/desktop/files/usr/local/bin/xdotool` intercepts only the two native
 synchronous pointer-move command shapes, then checks actual pointer position
 with a deadline. This avoids TigerVNC waits on repeated clicks at the current

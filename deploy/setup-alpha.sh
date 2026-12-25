@@ -85,6 +85,26 @@ if [ -z "$docker_major" ] || [ "$docker_major" -lt 26 ]; then
   exit 1
 fi
 
+# Docker refuses a container with more CPUs than the host has. Check the
+# policies file that docker-compose.yml mounts, before anything changes.
+ncpu="$(docker info --format '{{.NCPU}}' 2>/dev/null || true)"
+case "$ncpu" in
+  ''|0|*[!0-9]*) echo "$(basename "$0"): cannot read the CPU count of the Docker host (docker info)" >&2; exit 1 ;;
+esac
+python3 -I - "$ncpu" "$DEPLOY/policies.json" <<'PY'
+import json, sys
+ncpu, path = int(sys.argv[1]), sys.argv[2]
+try:
+    with open(path) as f:
+        name, cpus = max(((n, p.get("cpus", 0)) for n, p in json.load(f).items()), key=lambda x: x[1])
+    over = cpus > ncpu
+except (OSError, ValueError, TypeError, AttributeError) as e:
+    sys.exit(f"setup-alpha.sh: cannot read {path}: {e}")
+if over:
+    sys.exit(f'setup-alpha.sh: "cpus" of policy "{name}" in {path} is {cpus:g}, but the Docker host has {ncpu} CPUs. '
+             'Lower "cpus" in that file and run again. Nothing was changed.')
+PY
+
 umask 077
 mkdir -p "$SECRETS"
 # The files below are readable for the containers' non-root users (bind

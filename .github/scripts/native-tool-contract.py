@@ -102,6 +102,7 @@ class Suite:
         self.negatives = Counter()
         self.parameters = {}
         self.actions = {"browser": set(), "desktop": set()}
+        self.desktop_size = tuple(int(n) for n in options.desktop_size.split("x"))
         self.root = "/tmp/tp-native-contract-" + uuid.uuid4().hex[:12]
         self.processes = set()
         self.browser_sessions = []
@@ -581,7 +582,7 @@ class Suite:
         await self.observe(lambda events: events == [])
 
     async def desktop_start(self):
-        png(await self.desktop("screenshot", open=False), (1280, 800))
+        png(await self.desktop("screenshot", open=False), self.desktop_size)
         # The fixture uses its own Chromium profile, never the user's browser.
         script = """import os,subprocess
 from pathlib import Path
@@ -611,7 +612,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             "manage_" + kind, method="update", actions=[{"action": action, **kwargs}]
         )
         if kind == "desktop":
-            png(data, (1280, 800))
+            png(data, self.desktop_size)
         self.actions[kind].add(action)
         return data
 
@@ -744,7 +745,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             method="update",
             actions=[
                 {"action": "click", "x": 150, "y": 130},
-                {"action": "click", "x": 1280 if kind == "desktop" else 16384, "y": 20},
+                {"action": "click", "x": self.desktop_size[0] if kind == "desktop" else 16384, "y": 20},
             ],
             expected_error=400,
         )
@@ -758,7 +759,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
         actions = [{"action": "click", "x": 150, "y": 130}] * 3
         data = await self.tool("manage_" + kind, method="update", actions=actions)
         if kind == "desktop":
-            png(data, (1280, 800))
+            png(data, self.desktop_size)
         await self.observe(
             lambda e: sum(
                 x.get("type") == "mouseup" and x.get("target") == "probe" for x in e
@@ -1083,7 +1084,7 @@ subprocess.run(['chromium','--no-first-run','--disable-dev-shm-usage','--kiosk',
             try:
                 async def guidance():
                     description = inventory["manage_desktop"].get("description", "")
-                    require("1280x800" in description and "RAW PIXELS" in description,
+                    require("%dx%d" % self.desktop_size in description and "RAW PIXELS" in description,
                             "manage_desktop live native coordinate guidance")
                     fields = inventory["manage_desktop"]["parameters"]["properties"]["actions"]["items"]["properties"]
                     for axis in ("x", "y"):
@@ -1216,6 +1217,9 @@ def main():
         "--terminal-id", required=True, help="Dedicated disposable per-chat connection"
     )
     parser.add_argument("--model-id", default="termiplus-test")
+    parser.add_argument(
+        "--desktop-size", default="1920x1080", help="The workspace policy's desktop_size"
+    )
     parser.add_argument("--output", default="/tmp/native-tool-contract-report.json")
     parser.add_argument(
         "--token-stdin",

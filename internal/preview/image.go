@@ -26,7 +26,14 @@ func Validate(data []byte) error {
 	return nil
 }
 
-// MaxScreenBytes bounds encoded native desktop images before any decode.
+// The screen bounds cover the largest desktop_size a policy may set.
+const (
+	maxScreenSide   = 2560
+	maxScreenPixels = 2560 * 1600
+)
+
+// MaxScreenBytes bounds encoded native desktop images before any decode. A busy
+// 2560x1600 screen can exceed it: then only the console preview is missing.
 const MaxScreenBytes = 8 << 20
 
 // screenBuffer stops the encoder before its output can grow past the limit.
@@ -44,7 +51,8 @@ func decodeScreen(data []byte) (image.Image, error) {
 		return nil, fmt.Errorf("screen too large")
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width < 1 || cfg.Width > 2048 || cfg.Height < 1 || cfg.Height > 2048 {
+	if err != nil || cfg.Width < 1 || cfg.Width > maxScreenSide || cfg.Height < 1 || cfg.Height > maxScreenSide ||
+		cfg.Width*cfg.Height > maxScreenPixels {
 		return nil, fmt.Errorf("invalid screen dimensions")
 	}
 	return png.Decode(bytes.NewReader(data))

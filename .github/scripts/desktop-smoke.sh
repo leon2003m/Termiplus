@@ -14,9 +14,9 @@ cleanup
 for mode in desktop plain; do
   name="$P"; enabled=true
   if [ "$mode" = plain ]; then name="$P-plain"; enabled=false; fi
-  docker run -d --name "$name" "${runtime[@]}" --memory=2g --cpus=2 --pids-limit=512 \
+  docker run -d --name "$name" "${runtime[@]}" --memory=2g --cpus=2 --pids-limit=2048 \
     -e OPEN_TERMINAL_API_KEY="$KEY" -e OPEN_TERMINAL_ENABLE_DESKTOP="$enabled" \
-    -e OPEN_TERMINAL_ENABLE_BROWSER="$enabled" "$IMAGE" >/dev/null
+    -e OPEN_TERMINAL_ENABLE_BROWSER="$enabled" -e OPEN_TERMINAL_DESKTOP_SIZE=1920x1080 "$IMAGE" >/dev/null
   for _ in $(seq 1 90); do
     state="$(docker inspect -f '{{.State.Health.Status}}' "$name")"
     [ "$state" = healthy ] && break

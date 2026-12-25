@@ -4,20 +4,22 @@
     "description": "Your Linux workspace with desktop, browser, files and terminal. Files in your home folder are kept between sessions.",
     "runtime": "sysbox-runc",
     "memory_mb": 2048,
-    "cpus": 2,
-    "pids": 512,
-    "desktop": true
+    "cpus": 4,
+    "pids": 2048,
+    "desktop": true,
+    "desktop_size": "1920x1080"
   },
   "scratch": {
     "label": "Temporary desktop",
     "description": "A fresh desktop workspace for one chat. Everything is deleted after 15 minutes without use.",
     "runtime": "sysbox-runc",
     "memory_mb": 2048,
-    "cpus": 2,
-    "pids": 512,
+    "cpus": 4,
+    "pids": 2048,
     "storage": "ephemeral",
     "idle_timeout": "15m",
     "max_per_user": 3,
-    "desktop": true
+    "desktop": true,
+    "desktop_size": "1920x1080"
   }
 }

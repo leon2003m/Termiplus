@@ -21,7 +21,7 @@ Nothing reaches `dev` or the live stack unless every check is green. Guards keep
 
 1. Pin detection and rewrite: `scripts/upstream-check.sh`.
 2. Guards, VM run, PR, CI wait, merge, deploy order: `scripts/nightly.sh`.
-3. Deploy and rollback: `deploy/live-update.sh`.
+3. Deploy and rollback: `deploy/live-update.sh`. Before any step, `check_cpus` exits 64 when a policy asks for more `cpus` than `docker info` reports; `nightly.sh:do_deploy` reports that as refused.
 
 ## If you change this
 

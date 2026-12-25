@@ -9,6 +9,10 @@
 #               first health check fails, so the rollback path is printed too.
 #   --config    shell KEY=value file (default: $LIVE_UPDATE_CONF)
 #
+# Before the steps: stop when a policy asks for more "cpus" than the Docker host
+# has (needs python3). Checked is the file that the compose files mount as
+# POLICIES_FILE; an unchanged tracked file of LIVE_DIR is read at <commit>.
+#
 # Steps: tag the current images :pre-<stamp> (a missing image stops the run before
 # anything changes), back up config files, check out
 # <commit> in LIVE_DIR (detached), build images, compose up, firewall
@@ -100,6 +104,57 @@ compose() {
 }
 
 image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
+
+# Docker refuses a container with more CPUs than the host has. Check the policies
+# file that the gateway will read after this update, before anything changes.
+check_cpus() {
+  local args=() f config src root rel content label ncpu
+  if [ "$DRY" = 1 ]; then log "dry run: CPU check of the policies file not run"; return 0; fi
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  # The rendered configuration can hold secrets: never print it.
+  config="$(docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" config --format json)" ||
+    { log "ERROR: cannot read the compose configuration for the CPU check. Nothing was changed."; return 1; }
+  src="$(printf '%s' "$config" | python3 -I -c '
+import json, sys
+for s in json.load(sys.stdin).get("services", {}).values():
+    target = (s.get("environment") or {}).get("POLICIES_FILE")
+    for v in s.get("volumes") or []:
+        if target and v.get("type") == "bind" and v.get("target") == target:
+            print(v["source"])
+')" || { log "ERROR: cannot parse the compose configuration. Nothing was changed."; return 1; }
+  if [ -z "$src" ]; then log "no mounted POLICIES_FILE, CPU check skipped"; return 0; fi
+  src="$(realpath -m -- "$src")"
+  label="$src"
+  root="$(git -C "$LIVE_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+  rel=""
+  if [ -n "$root" ]; then case "$src" in "$root"/*) rel="${src#"$root"/}" ;; esac; fi
+  if [ -n "$rel" ] && git -C "$root" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 &&
+    git -C "$root" diff --quiet HEAD -- "$rel"; then
+    # The checkout will replace this file.
+    label="$src (at commit $COMMIT)"
+    git -C "$root" cat-file -e "$COMMIT^{commit}" 2>/dev/null || git -C "$root" fetch --quiet origin ||
+      { log "ERROR: cannot fetch $COMMIT for the CPU check. Nothing was changed."; return 1; }
+    content="$(git -C "$root" show "$COMMIT:$rel")" || { log "ERROR: cannot read $label. Nothing was changed."; return 1; }
+  else
+    content="$(cat -- "$src")" || { log "ERROR: cannot read $label. Nothing was changed."; return 1; }
+  fi
+  ncpu="$(docker info --format '{{.NCPU}}' 2>/dev/null || true)"
+  case "$ncpu" in
+    ''|0|*[!0-9]*) log "ERROR: cannot read the CPU count of the Docker host (docker info). Nothing was changed."; return 1 ;;
+  esac
+  printf '%s' "$content" | python3 -I -c '
+import json, sys
+ncpu, path = int(sys.argv[1]), sys.argv[2]
+try:
+    name, cpus = max(((n, p.get("cpus", 0)) for n, p in json.load(sys.stdin).items()), key=lambda x: x[1])
+    over = cpus > ncpu
+except (ValueError, TypeError, AttributeError) as e:
+    sys.exit(f"live-update: ERROR: cannot read {path}: {e}. Nothing was changed.")
+if over:
+    sys.exit(f"live-update: ERROR: \"cpus\" of policy \"{name}\" in {path} is {cpus:g}, but the Docker host has {ncpu} CPUs. "
+             "Lower \"cpus\" in that file. Nothing was changed.")
+' "$ncpu" "$label"
+}
 
 # ------------------------------------------------------------------- steps
 
@@ -296,6 +351,7 @@ rollback() {
 if [ "$DRY" = 1 ]; then log "DRY RUN, nothing is executed"; fi
 PREV_COMMIT="$(git -C "$LIVE_DIR" rev-parse HEAD 2>/dev/null || true)"
 log "target $COMMIT, previous ${PREV_COMMIT:-unknown}, stamp $STAMP"
+check_cpus || exit 64
 
 if deploy; then
   trap - TERM INT HUP

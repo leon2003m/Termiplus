@@ -31,6 +31,8 @@ BASE = CTX["base_url"].rstrip("/") + CTX["workspace_http_prefix"]
 RUN = "proof-%s-%d" % (datetime.now(timezone.utc).strftime("%H%M%S"), os.getpid())
 RUN_DIR = "/home/user/" + RUN
 PORT = 18000 + (os.getpid() % 1000)
+# The workspace policy's desktop_size; the fallback is the shipped policies' value.
+SIZE = tuple(int(n) for n in CTX.get("desktop_size", "1920x1080").split("x"))
 
 EXPECTED = {
     "send_user_terminal_input", "read_user_terminal",
@@ -121,7 +123,7 @@ def main():
             assert len(ops) == 23, "inventory is %d, expected 23" % len(ops)
             assert set(ops) == EXPECTED, "inventory differs: %s" % (set(ops) ^ EXPECTED)
             text = b.decode()
-            assert "1280x800" in text and "REQUIRED" in text, "desktop schema rewrite missing"
+            assert "%dx%d" % SIZE in text and "REQUIRED" in text, "desktop schema rewrite missing"
             return "PASS", "23 operations; desktop conditional descriptions present", \
                 {"operations": {k: "%s %s" % v for k, v in sorted(ops.items())}}
         ecase("inventory", "openapi discovery", discovery)
@@ -578,9 +580,9 @@ document.addEventListener('drop',e=>{out.textContent='DROP-'+e.clientX+','+e.cli
             s, h, b = call("GET", "/desktop/screenshot")
             assert s == 200, "HTTP %s" % s
             info = png_info(b)
-            assert info and (info["width"], info["height"]) == (1280, 800), info
+            assert info and (info["width"], info["height"]) == SIZE, info
             desktop["info"] = info
-            return "PASS", "1280x800 PNG screenshot", info
+            return "PASS", "%dx%d PNG screenshot" % SIZE, info
         ecase("desktop_screenshot", "PNG dimensions", desktop_shot)
 
         def desktop_actions():

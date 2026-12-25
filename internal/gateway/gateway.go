@@ -204,6 +204,17 @@ func New(cfg Config) (*Gateway, error) {
 		if (p.Keyboard != "" || p.Record) && !p.Desktop {
 			return nil, fmt.Errorf("policy %s: keyboard and record need desktop", name)
 		}
+		if p.DesktopSize != "" && !p.Desktop {
+			return nil, fmt.Errorf("policy %s: desktop_size needs desktop", name)
+		}
+		if p.Desktop {
+			if _, _, err := parseDesktopSize(p.DesktopSize); err != nil {
+				return nil, fmt.Errorf("policy %s: %w", name, err)
+			}
+			if p.DesktopSize == "" {
+				p.DesktopSize = defaultDesktopSize
+			}
+		}
 		cfg.Policies[name] = p
 	}
 	if cfg.ExportTimeout <= 0 {
@@ -254,9 +265,9 @@ func New(cfg Config) (*Gateway, error) {
 	return g, nil
 }
 
-// specPolicies shares discovery only across equal runtime, image, egress and
-// desktop/browser feature flags. Otherwise discovery could advertise another
-// policy's capabilities. Prefer default, then persistent policies, then name.
+// specPolicies shares discovery only across equal runtime, image, egress,
+// desktop/browser feature flags and desktop size. Otherwise discovery could
+// advertise another policy's capabilities or screen. Prefer default, then persistent policies, then name.
 func specPolicies(policies map[string]Policy) map[string]string {
 	rank := func(name string) string {
 		switch {
@@ -270,8 +281,9 @@ func specPolicies(policies map[string]Policy) map[string]string {
 	type specKey struct {
 		runtime, image, network string
 		desktop                 bool
+		desktopSize             string
 	}
-	key := func(p Policy) specKey { return specKey{p.Runtime, p.Image, p.Egress, p.Desktop} }
+	key := func(p Policy) specKey { return specKey{p.Runtime, p.Image, p.Egress, p.Desktop, p.DesktopSize} }
 	best := map[specKey]string{}
 	for name, p := range policies {
 		if cur, ok := best[key(p)]; !ok || rank(name) < rank(cur) {
@@ -476,7 +488,7 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 		ModifyResponse: func(response *http.Response) error {
 			confineLocation(response.Header, inst.addr, policyPrefix(r.URL.Path))
 			if r.Method == http.MethodGet && rest == "/openapi.json" {
-				return describeDesktopActions(response)
+				return describeDesktopActions(response, inst.desktopSize)
 			}
 			return nil
 		},
