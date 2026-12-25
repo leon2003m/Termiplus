@@ -759,6 +759,7 @@ chk "item 8 python3 does not inherit the lock fd" closed \
 fr_setup sig
 sed -i "s|^CHECK_CMD=.*|CHECK_CMD='touch $FR/check-started; sleep 61 \& echo \$! >$FR/check.pid; wait'|" "$FR/conf"
 rm -f "$T/notified" "$FR/check-started"
+: >"$T/api.out" # else the loop may read the port of the server before
 python3 -I "$T/api.py" >"$T/api.out" & apipid=$!
 for _ in $(seq 1 50); do port="$(head -n1 "$T/api.out")"; [ -n "$port" ] && break; sleep 0.1; done
 ( export UPSTREAM_API_BASE="http://127.0.0.1:$port" NIGHTLY_CONF="$FR/conf" FR_ORIGIN="$FR/origin.git" \
