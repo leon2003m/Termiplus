@@ -79,6 +79,8 @@ func TestRefusedKeysAreLogged(t *testing.T) {
 // Each refused first message of a WebSocket is logged, without its content.
 func TestRefusedWebSocketMessagesAreLogged(t *testing.T) {
 	h := newHarness(t)
+	old := log.Writer()
+	t.Cleanup(func() { log.SetOutput(old) })
 	for _, c := range []struct{ msg, reason string }{
 		{"", "no valid first message"},
 		{`{"type":"other","token":"secret-value"}`, "invalid auth message"},
@@ -88,7 +90,6 @@ func TestRefusedWebSocketMessagesAreLogged(t *testing.T) {
 	} {
 		denylog.Reset()
 		var out lockedBuffer
-		old := log.Writer()
 		log.SetOutput(&out)
 		conn, br := wsDial(t, h.gw.URL, "/api/terminals/sess1", "alice")
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
