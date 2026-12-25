@@ -81,8 +81,10 @@ If the container has a name other than `open-webui`, add `--container <name>`.
 The script runs functions of Open WebUI in the container. It stops in these cases:
 
 - The tool is not installed. Do the first install by hand.
-- The installed tool is newer, or somebody changed it. To replace it anyway, add `--force`.
+- The installed tool is newer, or it has the same version but a different source. To replace it anyway, add `--force`.
 - Open WebUI is too old for the tool.
+
+The script replaces an older version also if somebody changed its source. The backup file and the version history of Open WebUI keep the old source.
 
 You do not have to restart Open WebUI. It uses the new source at the next tool call.
 

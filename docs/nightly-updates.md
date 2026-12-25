@@ -178,7 +178,7 @@ The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR
    - A container that has a healthcheck is healthy.
    - If `HEALTH_PROBE` is set, it prints `HEALTH_EXPECT` (default 401). Without `HEALTH_PROBE`, no probe runs. Set it in production.
    - The firewall watch timer is active.
-8. If `OWUI_CONTAINER` is set, update the termiplus tool in that Open WebUI container. If this fails, the script only prints a warning. The deploy stays.
+8. If `OWUI_CONTAINER` is set, update the termiplus tool in that Open WebUI container. If this fails, the script only prints a warning. The deploy stays. If `OWUI_HOOK` upgrades Open WebUI later, let the hook run `integrations/openwebui/update_tool.py` after the upgrade, because a new tool can need the new Open WebUI.
 
 If a step fails, the script rolls back. It does these steps in order:
 

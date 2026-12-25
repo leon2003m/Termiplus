@@ -24,8 +24,14 @@ MARK = "TERMIPLUS_RESULT "
 # Runs in the container. It gets one JSON request on standard input and prints
 # one marked JSON line. It never prints valves.
 REMOTE = r'''
-import asyncio, json, sys
+import asyncio, json, os, sys, tempfile
 MARK = "TERMIPLUS_RESULT "
+
+# Open WebUI migrates its database and rewrites its static files on import.
+# The running server did that already; this second process must not touch them.
+static = tempfile.TemporaryDirectory()
+os.environ["ENABLE_DB_MIGRATIONS"] = "False"
+os.environ["STATIC_DIR"] = static.name
 
 def out(**kw):
     print("\n" + MARK + json.dumps(kw), flush=True)
@@ -45,23 +51,34 @@ async def main():
     tool = await Tools.get_tool_by_id(found[0].id)
     if req["action"] == "read":
         return out(id=tool.id, content=tool.content, owui=VERSION)
-    if tool.content != req["old"]:
-        return out(error="changed")
+    from open_webui.internal.db import get_async_db_context
     from open_webui.utils.plugin import load_tool_module_by_id
     from open_webui.utils.tools import get_tool_specs
     module, manifest, _ = await load_tool_module_by_id(tool.id, content=req["new"])
     meta = tool.meta.model_dump()
     meta["manifest"] = manifest
     meta["has_user_valves"] = hasattr(module, "UserValves")
-    await Tools.update_tool_by_id(
-        tool.id,
-        {"content": req["new"], "specs": get_tool_specs(module), "meta": meta,
-         "commit_message": "termiplus update_tool.py"},
-        user_id=tool.user_id, module=module)
+    specs = get_tool_specs(module)
+    async with get_async_db_context() as session:
+        # Compare under the row lock of the same transaction, so a change made
+        # in the web interface meanwhile is not overwritten.
+        row = await Tools._lock_tool(session, tool.id)
+        if row is None or row.content != req["old"]:
+            await session.rollback()
+            return out(error="changed")
+        await Tools.update_tool_by_id(
+            tool.id,
+            {"content": req["new"], "specs": specs, "meta": meta,
+             "commit_message": "termiplus update_tool.py"},
+            db=session, user_id=tool.user_id, module=module)
     saved = await Tools.get_tool_by_id(tool.id)
     out(id=saved.id, ok=saved.content == req["new"])
 
-asyncio.run(main())
+try:
+    asyncio.run(main())
+except Exception as e:
+    # Only the type: the text of an exception can hold a setting or a secret.
+    out(error="failed", type=type(e).__name__)
 '''
 
 # The secret key is read in the container, as Open WebUI's start script does.
@@ -97,8 +114,11 @@ def remote(container, request):
             res = json.loads(line[len(MARK):])
             break
     else:
-        tail = "\n".join(p.stderr.strip().splitlines()[-5:])
-        raise UpdateError(f"Open WebUI gave no result (exit {p.returncode}):\n{tail}")
+        raise UpdateError(
+            f"no result from container {container!r} (docker exit {p.returncode}); "
+            "does it run, and may you use Docker?")
+    if res.get("error") == "failed":
+        raise UpdateError(f"Open WebUI refused the update ({res['type']}); the tool is unchanged")
     if res.get("error") == "none":
         raise UpdateError("the tool is not installed; do the first install by hand (README.md)")
     if res.get("error") == "ambiguous":
@@ -124,11 +144,11 @@ def main(argv=None):
     old, new_v, old_v = cur["content"], field(new, "version"), field(cur["content"], "version")
     need = field(new, "required_open_webui_version")
     print(f"tool {cur['id']}: installed {old_v or 'unknown'}, this release {new_v}, Open WebUI {cur['owui']}")
+    if need and version(cur["owui"]) < version(need):
+        raise UpdateError(f"this tool needs Open WebUI {need} or newer")
     if old == new:
         print("already up to date")
         return 0
-    if need and version(cur["owui"]) < version(need):
-        raise UpdateError(f"this tool needs Open WebUI {need} or newer")
     if not a.force:
         if not old_v or version(old_v) > version(new_v):
             raise UpdateError("the installed tool is newer or has no version; use --force to replace it")

@@ -31,7 +31,12 @@ def load(): return json.load(open(DB))
 class T:
     async def get_tools(self): return [Tool(d) for d in load()]
     async def get_tool_by_id(self, i): return next((Tool(d) for d in load() if d["id"] == i), None)
-    async def update_tool_by_id(self, i, updated, user_id=None, module=None):
+    async def _lock_tool(self, session, i):
+        if os.path.exists(os.path.join(os.environ["STUB"], "race")):
+            rows = load(); rows[0]["content"] = "edited meanwhile"; json.dump(rows, open(DB, "w"))
+        return await self.get_tool_by_id(i)
+    async def update_tool_by_id(self, i, updated, db=None, user_id=None, module=None):
+        assert db is not None
         rows = load()
         for d in rows:
             if d["id"] == i:
@@ -53,7 +58,20 @@ class UpdateTool(unittest.TestCase):
         self.write("docker", DOCKER)
         os.chmod(self.path("docker"), stat.S_IRWXU)
         self.write("open_webui/__init__.py", "")
-        self.write("open_webui/env.py", 'VERSION = "0.14.3"')
+        self.write("open_webui/env.py", textwrap.dedent('''
+            import os
+            VERSION = "0.14.3"
+            assert os.environ["ENABLE_DB_MIGRATIONS"] == "False"
+            assert os.listdir(os.environ["STATIC_DIR"]) == []
+        '''))
+        self.write("open_webui/internal/__init__.py", "")
+        self.write("open_webui/internal/db.py", textwrap.dedent('''
+            from contextlib import asynccontextmanager
+            class S:
+                async def rollback(self): pass
+            @asynccontextmanager
+            async def get_async_db_context(db=None): yield S()
+        '''))
         self.write("open_webui/models/__init__.py", "")
         self.write("open_webui/models/tools.py", STUB_TOOLS)
         self.write("open_webui/utils/__init__.py", "")
@@ -119,7 +137,7 @@ class UpdateTool(unittest.TestCase):
             ("double digits", [("termiplus_workspaces", "x", source("0.10.0"))], source("0.9.0"), "newer"),
             ("local change", [ours], source("0.6.0", body="y = 2"), "--force"),
             ("old Open WebUI", [ours], source("0.7.0", need="0.15.0"), "0.15.0"),
-            ("broken source", [ours], source("0.7.0", body="1/0"), "ZeroDivisionError"),
+            ("broken source", [ours], source("0.7.0", body="raise ValueError('secret')"), "(ValueError)"),
         ):
             with self.subTest(name):
                 self.tools(*rows)
@@ -132,7 +150,19 @@ class UpdateTool(unittest.TestCase):
     def test_force_and_missing_container(self):
         self.tools(("termiplus_workspaces", "x", source("0.6.0")))
         self.assertEqual(self.run_it(source("0.6.0", body="y = 2"), "--force").returncode, 0)
-        self.assertIn("no such container", self.run_it(source("0.7.0"), container="nope").stderr)
+        self.assertIn("no result from container 'nope'", self.run_it(source("0.7.0"), container="nope").stderr)
+
+    def test_change_during_the_update_is_kept(self):
+        self.tools(("termiplus_workspaces", "x", source("0.6.0")))
+        self.write("race", "")
+        p = self.run_it(source("0.7.0"))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("changed during the update", p.stderr)
+        self.assertEqual(self.db()[0]["content"], "edited meanwhile")
+
+    def test_current_tool_on_an_old_open_webui_is_reported(self):
+        self.tools(("termiplus_workspaces", "x", source("0.7.0", need="0.15.0")))
+        self.assertEqual(self.run_it(source("0.7.0", need="0.15.0"), "--check").returncode, 1)
 
     def test_shipped_tool_has_the_needed_header(self):
         sys.path.insert(0, HERE)

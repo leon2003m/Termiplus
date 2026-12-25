@@ -21,7 +21,7 @@ Nothing reaches `dev` or the live stack unless every check is green. Guards keep
 
 1. Pin detection and rewrite: `scripts/upstream-check.sh`.
 2. Guards, VM run, PR, CI wait, merge, deploy order: `scripts/nightly.sh`.
-3. Deploy and rollback: `deploy/live-update.sh`.
+3. Deploy and rollback: `deploy/live-update.sh`. With `OWUI_CONTAINER` set, it then updates the tool in the Open WebUI database (`integrations/openwebui/update_tool.py`). It saves the old source in the backup directory first. A failure or a later rollback does not undo or fail the deploy.
 
 ## If you change this
 
