@@ -187,6 +187,21 @@ We keep the existing home volumes, the backup data and the deployed credentials.
 
 Stable release `1.0.0` packages this native integration. See [the changelog](../CHANGELOG.md#100---2026-11-05) for upgrade notes.
 
+## Context size of the model
+
+The workspace tools need a model with a large context window.
+
+- In a test with Open WebUI 0.14.3, all tool definitions together used about 15,700 tokens. About 5,800 of them came from the workspace tools. A model with a window of 16,384 tokens failed with `request exceeds the available context size`.
+- `manage_browser` returns the text of the whole page after each action. Open Terminal 0.19.4 has no limit for this text. One long Wikipedia article gave about 104,000 characters.
+
+Do this:
+
+1. Use a window of at least 32,768 tokens. Use more if the model must read long pages in the browser.
+2. In the model settings of Open WebUI, turn off the built-in tools that you do not need.
+3. Let the model read long pages in the terminal. The `desktop` skill in the image shows how.
+
+The model also needs the capability "Terminal" in Open WebUI. Without it, Open WebUI removes the workspace from the chat when you select this model. Select the workspace again after you change to another model.
+
 ## Testing in Open WebUI
 
 1. Reload Open WebUI.

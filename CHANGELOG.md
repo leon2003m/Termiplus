@@ -92,6 +92,9 @@ All notable changes to this project are documented here. The format is based on 
 - "Wipe home" and "Restore" in the console finish also when the browser loses
   the connection. A browser on the Docker host can lose it when the workspace
   stops. Before, the wipe then stopped without a change ("Failed to fetch").
+- The desktop skill tells the model to read long web pages in the terminal,
+  because a browser action returns the whole page. The context size that the
+  workspace tools need is documented in `docs/native-integration.md`.
 - The console desktop preview uses `POST /desktop/manage`. Open Terminal
   0.19.4 removed `GET /desktop/screenshot`.
 - The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without
