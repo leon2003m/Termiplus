@@ -36,9 +36,10 @@ func NewGatewayBackend(base, publicBase, controlKey, adminKey string) *GatewayBa
 		publicBase: strings.TrimSuffix(publicBase, "/"),
 		controlKey: controlKey,
 		adminKey:   adminKey,
-		// Longer than the gateway lets a start take (START_TIMEOUT 90 s plus 60 s),
-		// so a slow start is not reported as failed while it still runs.
-		client: &http.Client{Timeout: 3 * time.Minute},
+		// Longer than the slowest reset: four removals of 90 s each and a start
+		// (START_TIMEOUT 90 s plus 60 s). Otherwise the console reports a
+		// failure while the gateway still works.
+		client: &http.Client{Timeout: 10 * time.Minute},
 	}
 }
 

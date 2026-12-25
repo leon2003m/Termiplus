@@ -176,6 +176,11 @@ class UpdateTool(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("cannot read the version", p.stderr)
 
+    def test_build_metadata_is_accepted(self):
+        self.tools(("termiplus_workspaces", "x", source("0.6.0")))
+        self.write("open_webui/env.py", 'VERSION = "0.14.3+build.1"\n')
+        self.assertEqual(self.run_it(source("0.7.0"), "--check").returncode, 3)
+
     def test_current_tool_on_an_old_open_webui_is_reported(self):
         self.tools(("termiplus_workspaces", "x", source("0.7.0", need="0.15.0")))
         self.assertEqual(self.run_it(source("0.7.0", need="0.15.0"), "--check").returncode, 1)

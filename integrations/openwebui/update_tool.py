@@ -103,7 +103,7 @@ def field(source, name):
 
 
 def version(text):
-    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", text)
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?", text)
     if not m:
         raise UpdateError(f"cannot read the version {text!r}")
     return tuple(int(x) for x in m.groups())
