@@ -289,6 +289,7 @@ func specPolicies(policies map[string]Policy) map[string]string {
 func (g *Gateway) Run(ctx context.Context) {
 	g.mgr.adopt(ctx)
 	go g.mgr.runReaper(ctx, time.Minute)
+	go g.mgr.watchImages(ctx, time.Minute)
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +422,7 @@ func (g *Gateway) ensureError(w http.ResponseWriter, userID, policy string, err 
 		httpError(w, http.StatusTooManyRequests, err.Error())
 		return
 	}
-	httpError(w, http.StatusBadGateway, "terminal unavailable")
+	httpError(w, http.StatusBadGateway, unavailable(err))
 }
 
 func (g *Gateway) checkBearer(r *http.Request) bool {

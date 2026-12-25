@@ -582,7 +582,7 @@ func (m *manager) create(ctx context.Context, name, userID, policyName string, p
 		"HostConfig": hostConfig,
 	}
 	if err := m.docker.Create(ctx, name, spec); err != nil {
-		return fmt.Errorf("create container: %w", err)
+		return m.createError(ctx, pol, err)
 	}
 	log.Printf("created %q (policy %q, runtime %q, storage %q)", name, policyName, pol.Runtime, labels[naming.LabelStorage])
 	return nil

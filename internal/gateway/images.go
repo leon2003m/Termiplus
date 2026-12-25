@@ -1,0 +1,83 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"termiplus/internal/dockerapi"
+)
+
+// missingImageError means that the host no longer has the image of a policy.
+// Workspaces start on demand, so while none runs the image counts as unused
+// and "docker image prune -a" deletes it.
+type missingImageError struct{ image string }
+
+func (e missingImageError) Error() string {
+	return fmt.Sprintf("workspace image %s is missing on the server; pull or build it again", e.image)
+}
+
+// createError explains a failed container create. Docker answers 404 for a
+// missing image, but not only for that, so the image is looked up.
+func (m *manager) createError(ctx context.Context, pol Policy, err error) error {
+	image := m.imageFor(pol)
+	if errors.Is(err, dockerapi.ErrNotFound) && m.imageMissing(ctx, image) {
+		return missingImageError{image}
+	}
+	return fmt.Errorf("create container: %w", err)
+}
+
+func (m *manager) imageMissing(ctx context.Context, image string) bool {
+	_, err := m.docker.ImageID(ctx, image)
+	return errors.Is(err, dockerapi.ErrNotFound)
+}
+
+// unavailable is the message for a terminal that did not start. Only a missing
+// image is named; other causes stay in the log.
+func unavailable(err error) string {
+	var missing missingImageError
+	if errors.As(err, &missing) {
+		return "terminal unavailable: " + missing.Error()
+	}
+	return "terminal unavailable"
+}
+
+// watchImages looks for missing images at startup and then regularly, so the
+// log shows the problem before a user meets it.
+func (m *manager) watchImages(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	missing := map[string]bool{}
+	for {
+		m.checkImages(ctx, missing)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// checkImages logs each image that went missing or came back since the last
+// call. missing holds the state between calls.
+func (m *manager) checkImages(ctx context.Context, missing map[string]bool) {
+	seen := map[string]bool{}
+	for _, pol := range m.policies {
+		image := m.imageFor(pol)
+		if seen[image] {
+			continue
+		}
+		seen[image] = true
+		_, err := m.docker.ImageID(ctx, image)
+		switch gone := errors.Is(err, dockerapi.ErrNotFound); {
+		case gone && !missing[image]:
+			missing[image] = true
+			log.Printf("WARNING: %s", missingImageError{image})
+		case err == nil && missing[image]:
+			delete(missing, image)
+			log.Printf("workspace image %s is available again", image)
+		}
+	}
+}
