@@ -161,7 +161,7 @@ After the bump commit, the script checks the worktree. The checks and the E2E ru
 
 `FORGE_API` and `NOTIFY` must authenticate by themselves. Never put a token in the config file. The script writes no secret to the log or to messages. It writes no command line from the config file to the log or to messages. The log and the messages can hold paths (for example the artifact directory), thresholds (for example `MIN_MEM_GB`) and the `IDLE_USER` name.
 
-The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR`, `COMPOSE_FILES`, `REGISTRY`, `TAG`, `BACKUP_DIR`, `BACKUP_FILES`, `HEALTH_PROBE`, `HEALTH_EXPECT`, `HEALTH_RETRIES`, `HEALTH_INTERVAL`, `FIREWALL_TIMER`, `SUDO`.
+The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR`, `COMPOSE_FILES`, `REGISTRY`, `TAG`, `BACKUP_DIR`, `BACKUP_FILES`, `HEALTH_PROBE`, `HEALTH_EXPECT`, `HEALTH_RETRIES`, `HEALTH_INTERVAL`, `FIREWALL_TIMER`, `SUDO`, `OWUI_CONTAINER`.
 
 ## Deploy and rollback
 
@@ -180,6 +180,7 @@ Before the first step, `deploy/live-update.sh` compares CPU numbers. The script 
    - A container that has a healthcheck is healthy.
    - If `HEALTH_PROBE` is set, it prints `HEALTH_EXPECT` (default 401). Without `HEALTH_PROBE`, no probe runs. Set it in production.
    - The firewall watch timer is active.
+8. If `OWUI_CONTAINER` is set, update the termiplus tool in that Open WebUI container. If this fails, the script only prints a warning. The deploy stays. If `OWUI_HOOK` upgrades Open WebUI later, let the hook run `integrations/openwebui/update_tool.py` after the upgrade, because a new tool can need the new Open WebUI.
 
 If a step fails, the script rolls back. It does these steps in order:
 

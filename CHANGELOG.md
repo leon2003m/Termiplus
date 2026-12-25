@@ -23,11 +23,13 @@ All notable changes to this project are documented here. The format is based on 
   it.
 - A workspace that still runs an Open Terminal 0.18.9 image keeps its console
   preview. Recreate it to get the new tools.
-- The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified
-  live.
 
 ### Added
 
+- `integrations/openwebui/update_tool.py` updates the termiplus tool in a
+  running Open WebUI container. It needs no admin credential and keeps the
+  valves and access grants. `deploy/live-update.sh` runs it after each deploy
+  when `OWUI_CONTAINER` is set.
 - Each user can choose the size of a persistent desktop in the console, if its
   policy has `desktop_size_choice: true` (new, default off; the shipped
   `default` policy has it). Set it only for an image that supports

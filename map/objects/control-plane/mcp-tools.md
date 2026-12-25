@@ -99,6 +99,7 @@ persistent sessions only. Tests:
 Source: `internal/mcp/server.go:callTool`, `internal/mcp/server.go:invoke`,
 `internal/mcp/homes.go`, `internal/mcp/gateway_backend.go`,
 `integrations/openwebui/termiplus_workspaces.py`,
+`integrations/openwebui/update_tool.py` (updates it in a running Open WebUI),
 `internal/mcp/server_test.go:TestModelCannotInvokeConsoleToolsEvenAsAdmin`,
 `internal/mcp/app_test.go`.
 Destructive home and departed-user tools: `internal/mcp/homes_test.go`, `internal/mcp/departed_test.go`.

@@ -41,6 +41,9 @@
 #   FIREWALL_TIMER  systemd timer that must be active (default termiplus-firewall-watch.timer;
 #                   empty = skip)
 #   SUDO            privilege command for firewall.sh (default sudo)
+#   OWUI_CONTAINER  Open WebUI container on this host. If set, the termiplus tool in it
+#                   is updated after a healthy deploy (default: none). A failure is only
+#                   reported: the stack stays deployed and the exit code stays 0.
 #
 # Signals: after the images are tagged :pre, SIGTERM, SIGINT and SIGHUP start the
 # rollback. The script then exits 3 (rolled back, healthy) or 2 (still unhealthy).
@@ -81,6 +84,7 @@ HEALTH_INTERVAL="${HEALTH_INTERVAL:-5}"
 FIREWALL_TIMER="${FIREWALL_TIMER-termiplus-firewall-watch.timer}"
 SUDO="${SUDO:-sudo}"
 SIMULATE_FAIL="${SIMULATE_FAIL:-0}"
+OWUI_CONTAINER="${OWUI_CONTAINER:-}"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 IMAGES=(gateway sockproxy mcp dns-forwarder terminal desktop)
@@ -376,6 +380,14 @@ rollback() {
   return "$rc"
 }
 
+# update_owui_tool: never fails the deploy, the stack is already healthy here.
+update_owui_tool() {
+  [ -n "$OWUI_CONTAINER" ] || return 0
+  run python3 -I "$LIVE_DIR/integrations/openwebui/update_tool.py" --container "$OWUI_CONTAINER" \
+    --backup "$BACKUP_DIR/$STAMP/termiplus_workspaces.py" ||
+    log "WARNING: the Open WebUI tool was not updated; see integrations/openwebui/README.md"
+}
+
 # -------------------------------------------------------------------- main
 
 if [ "$DRY" = 1 ]; then log "DRY RUN, nothing is executed"; fi
@@ -392,6 +404,7 @@ if deploy; then
     OWUI_TARGET="$(sed -n 's/^OWUI_IMAGE="\${OWUI_IMAGE:-ghcr\.io\/open-webui\/open-webui:\([0-9][0-9.]*\)-slim}"$/\1/p' "$pin" | head -n1)"
   fi
   log "deployed $COMMIT, healthy"
+  update_owui_tool
   echo "OWUI_TARGET_VERSION=$OWUI_TARGET"
   exit 0
 fi

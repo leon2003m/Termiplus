@@ -25,7 +25,8 @@ test: ## Unit and in-process integration tests with the race detector
 
 test-plugin: ## Open WebUI plugin tests against the real mcp binary (needs python3)
 	@bin="$$(mktemp -d)/mcp" && go build -o "$$bin" ./cmd/mcp && \
-	  TERMIPLUS_MCP_BIN="$$bin" python3 -I -B integrations/openwebui/test_termiplus_workspaces.py; \
+	  TERMIPLUS_MCP_BIN="$$bin" python3 -I -B integrations/openwebui/test_termiplus_workspaces.py && \
+	  python3 -I -B integrations/openwebui/test_update_tool.py; \
 	  rc=$$?; rm -rf "$$(dirname "$$bin")"; exit $$rc
 
 test-firewall: ## Unprivileged source identity, firewall and compose hardening regressions
