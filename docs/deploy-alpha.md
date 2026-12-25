@@ -229,9 +229,9 @@ sudo deploy/firewall.sh
 sudo cp deploy/termiplus-portlock.service deploy/termiplus-firewall-reload.service \
   deploy/termiplus-firewall.path deploy/termiplus-firewall-watch.service \
   deploy/termiplus-firewall-watch.timer deploy/termiplus-firewall-boot.service \
-  /etc/systemd/system/
+  deploy/termiplus-firewall.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable termiplus-firewall-boot.service
+sudo systemctl enable termiplus-firewall-boot.service termiplus-firewall.service
 sudo systemctl restart termiplus-portlock.service
 sudo systemctl enable --now termiplus-firewall-watch.timer
 sudo systemctl enable --now termiplus-firewall.path
