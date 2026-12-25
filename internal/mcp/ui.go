@@ -158,9 +158,9 @@ func (u *UI) api(w http.ResponseWriter, r *http.Request, rest string) {
 			uiError(w, http.StatusNotFound, "not found")
 			return
 		}
-		// ?prune=1: the person agreed to replace the oldest backup.
-		if args["action"] == "create" && r.URL.Query().Get("prune") == "1" {
-			args["_prune"] = true
+		// ?prune=<id>: the person agreed to delete this backup and older ones.
+		if id := r.URL.Query().Get("prune"); args["action"] == "create" && snapshotIDPattern.MatchString(id) {
+			args["_prune"] = id
 		}
 		u.run(w, r, p, "manage_snapshots", args)
 	case strings.HasPrefix(rest, "snapshots/") && r.Method == http.MethodDelete:

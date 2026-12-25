@@ -76,15 +76,15 @@ func TestSnapshotsRequests(t *testing.T) {
 	const id = "20261016T221500Z"
 	cases := []struct {
 		name, action, id string
-		prune            bool
+		prune            string
 		method, path     string
 		query            string
 	}{
-		{"list", "list", "", false, http.MethodGet, "/control/v1/workspaces/my%20ws/home/snapshots", ""},
-		{"create", "create", "", false, http.MethodPost, "/control/v1/workspaces/my%20ws/home/snapshots", ""},
-		{"create with prune", "create", "", true, http.MethodPost, "/control/v1/workspaces/my%20ws/home/snapshots", "prune=1"},
-		{"restore", "restore", id, false, http.MethodPost, "/control/v1/workspaces/my%20ws/home/snapshots/" + id + "/restore", ""},
-		{"delete", "delete", id, false, http.MethodDelete, "/control/v1/workspaces/my%20ws/home/snapshots/" + id, ""},
+		{"list", "list", "", "", http.MethodGet, "/control/v1/workspaces/my%20ws/home/snapshots", ""},
+		{"create", "create", "", "", http.MethodPost, "/control/v1/workspaces/my%20ws/home/snapshots", ""},
+		{"create with prune", "create", "", id, http.MethodPost, "/control/v1/workspaces/my%20ws/home/snapshots", "prune=" + id},
+		{"restore", "restore", id, "", http.MethodPost, "/control/v1/workspaces/my%20ws/home/snapshots/" + id + "/restore", ""},
+		{"delete", "delete", id, "", http.MethodDelete, "/control/v1/workspaces/my%20ws/home/snapshots/" + id, ""},
 	}
 	for _, c := range cases {
 		out, err := b.Snapshots(ctx, p, "my ws", c.action, c.id, c.prune)
@@ -104,10 +104,12 @@ func TestSnapshotsRequests(t *testing.T) {
 			t.Fatalf("%s answer %s", c.name, out)
 		}
 	}
-	// Without the prune flag a create never asks for pruning.
-	b.Snapshots(ctx, p, "ws", "create", "", false)
-	if g.last(t).Query != "" {
-		t.Fatal("create without prune must not carry prune")
+	// Without a backup id a create never asks for pruning.
+	for _, prune := range []string{"", "1", "true", id + "&x=1"} {
+		b.Snapshots(ctx, p, "ws", "create", "", prune)
+		if g.last(t).Query != "" {
+			t.Fatalf("create with prune %q must not carry prune", prune)
+		}
 	}
 }
 
@@ -128,7 +130,7 @@ func TestSnapshotsRefuseBadInputBeforeTheGateway(t *testing.T) {
 		{"ws", "explode", "20261016T221500Z"},
 	}
 	for _, c := range bad {
-		if _, err := b.Snapshots(ctx, p, c.ws, c.action, c.id, false); err == nil {
+		if _, err := b.Snapshots(ctx, p, c.ws, c.action, c.id, ""); err == nil {
 			t.Fatalf("%+v must be refused", c)
 		}
 	}
@@ -137,7 +139,7 @@ func TestSnapshotsRefuseBadInputBeforeTheGateway(t *testing.T) {
 	}
 	// A failed delete is an error, not a "deleted" answer.
 	g2 := newRecordingGateway(t, replyJSON(404, `{"detail":"gone"}`))
-	if _, err := NewGatewayBackend(g2.URL, "", "ck", "").Snapshots(ctx, p, "ws", "delete", "20261016T221500Z", false); err == nil {
+	if _, err := NewGatewayBackend(g2.URL, "", "ck", "").Snapshots(ctx, p, "ws", "delete", "20261016T221500Z", ""); err == nil {
 		t.Fatal("failed delete must return an error")
 	}
 }
@@ -243,9 +245,9 @@ func (h *homeStub) ResetSession(context.Context, Principal, string) (json.RawMes
 func (h *homeStub) WipeHome(context.Context, Principal, string) (json.RawMessage, error) {
 	return nil, nil
 }
-func (h *homeStub) Snapshots(_ context.Context, _ Principal, _, action, _ string, prune bool) (json.RawMessage, error) {
+func (h *homeStub) Snapshots(_ context.Context, _ Principal, _, action, _, prune string) (json.RawMessage, error) {
 	h.calls = append(h.calls, action)
-	if prune {
+	if prune != "" {
 		h.calls = append(h.calls, "prune")
 	}
 	return h.answer, h.err

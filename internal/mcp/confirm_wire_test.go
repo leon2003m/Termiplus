@@ -7,14 +7,14 @@ import (
 	"testing"
 )
 
-// pruneRecorder records every prune flag a snapshot call reaches the backend with.
+// pruneRecorder records every prune id a snapshot call reaches the backend with.
 type pruneRecorder struct {
 	*StubDevBackend
 	mu     sync.Mutex
-	prunes []bool
+	prunes []string
 }
 
-func (b *pruneRecorder) Snapshots(ctx context.Context, p Principal, workspace, action, id string, prune bool) (json.RawMessage, error) {
+func (b *pruneRecorder) Snapshots(ctx context.Context, p Principal, workspace, action, id, prune string) (json.RawMessage, error) {
 	if action == "create" {
 		b.mu.Lock()
 		b.prunes = append(b.prunes, prune)
@@ -171,14 +171,14 @@ func TestConfirmationNeverOpensConsolePaths(t *testing.T) {
 		result(t, confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": "create", "workspace": desk.Workspace}), &out)
 	}
 	// A tool call cannot ask for pruning, whatever it puts in its arguments.
-	resp := confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": "create", "workspace": desk.Workspace, "prune": true, "_prune": true, "_confirmed": true})
+	resp := confirmedToolCall(t, s, "admin-tok", "manage_snapshots", map[string]any{"action": "create", "workspace": desk.Workspace, "prune": "20261101T120000Z", "_prune": "20261101T120000Z", "_confirmed": true})
 	if resp.Error != nil && resp.Error.Code != codeConfirmRequired {
 		t.Fatalf("create at limit: %+v", resp.Error)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i, prune := range b.prunes {
-		if prune {
+		if prune != "" {
 			t.Fatalf("model snapshot create %d asked the backend to prune", i)
 		}
 	}

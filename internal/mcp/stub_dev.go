@@ -102,7 +102,7 @@ func (b *StubDevBackend) WipeHome(ctx context.Context, p Principal, id string) (
 	if !s.Persistent {
 		return nil, errors.New("temporary workspaces have no home")
 	}
-	snap, err := b.Snapshots(ctx, p, s.Workspace, "create", "", true)
+	snap, err := b.Snapshots(ctx, p, s.Workspace, "create", "", "")
 	if err != nil {
 		return nil, fmt.Errorf("home not wiped, the mandatory snapshot failed: %w", err)
 	}
@@ -112,9 +112,9 @@ func (b *StubDevBackend) WipeHome(ctx context.Context, p Principal, id string) (
 	return json.Marshal(map[string]any{"session": map[string]any{"id": id, "workspace": s.Workspace, "running": true}, "snapshot": json.RawMessage(snap)})
 }
 
-// Snapshots implements list and create (with prune when at the limit); restore
+// Snapshots implements list and create (at the limit with the id to prune); restore
 // and delete are not offered to the panel or to models.
-func (b *StubDevBackend) Snapshots(_ context.Context, p Principal, workspace, action, id string, prune bool) (json.RawMessage, error) {
+func (b *StubDevBackend) Snapshots(_ context.Context, p Principal, workspace, action, id, prune string) (json.RawMessage, error) {
 	key := p.UserID + "\x00" + workspace
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -127,7 +127,8 @@ func (b *StubDevBackend) Snapshots(_ context.Context, p Principal, workspace, ac
 		return json.Marshal(map[string]any{"snapshots": out, "keep": stubSnapshotKeep})
 	case "create":
 		if len(list) >= stubSnapshotKeep {
-			if !prune {
+			// The list is oldest first and never longer than the limit.
+			if list[0]["id"] != prune {
 				return nil, fmt.Errorf("%d snapshots already exist: free space in the console first", stubSnapshotKeep)
 			}
 			list = list[1:]

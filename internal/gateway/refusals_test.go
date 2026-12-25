@@ -110,7 +110,7 @@ func refusalBackupFiles(t *testing.T, dir string) []string {
 
 func refusalSnapshot(t *testing.T, h *harness, user, content string) Backup {
 	t.Helper()
-	b, err := h.g.backups.create(kindSnapshot, naming.Volume(user, "default"), false, func(w io.Writer) error {
+	b, err := h.g.backups.create(kindSnapshot, naming.Volume(user, "default"), "", func(w io.Writer) error {
 		_, err := io.WriteString(w, content)
 		return err
 	})

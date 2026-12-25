@@ -301,7 +301,7 @@ func TestClientErrorsHideGatewayAddress(t *testing.T) {
 		"getpol":   func() error { _, e := b.GetNetworkPolicy(ctx, p); return e },
 		"reset":    func() error { _, e := b.ResetSession(ctx, p, "s1"); return e },
 		"wipe":     func() error { _, e := b.WipeHome(ctx, p, "s1"); return e },
-		"snaps":    func() error { _, e := b.Snapshots(ctx, p, "dev", "list", "", false); return e },
+		"snaps":    func() error { _, e := b.Snapshots(ctx, p, "dev", "list", "", ""); return e },
 		"download": func() error { _, e := b.HomeDownload(ctx, p, "dev", ""); return e },
 		"homes":    func() error { _, e := b.UserHomes(ctx, "alice", "list"); return e },
 	}

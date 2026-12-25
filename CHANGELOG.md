@@ -58,7 +58,9 @@ All notable changes to this project are documented here. The format is based on 
   `manage_snapshots` tool never starts a workspace that was not running.
 - The console shows how many backups exist, for example "3 of 5 backups".
 - At the backup limit, "Back up now" in the console asks before it deletes the
-  oldest backup.
+  oldest backup. The yes covers only the backups shown: if the list changed
+  meanwhile, nothing is deleted.
+- After "Wipe home" the console reloads the backup list and its count.
 - At the backup limit, "Wipe home" tells you to delete a backup first.
 - The confirmation of "Remove" says what is deleted and what stays.
 - The session cards in the console show the workspace description.

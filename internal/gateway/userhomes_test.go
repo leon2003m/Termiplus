@@ -18,7 +18,7 @@ import (
 func TestSnapshotsRefusedForForeignHome(t *testing.T) {
 	h := newHarness(t, withBackups(t, 3, false))
 	vol := naming.Volume("alice", "default")
-	b, err := h.g.backups.create(kindSnapshot, vol, false, func(w io.Writer) error {
+	b, err := h.g.backups.create(kindSnapshot, vol, "", func(w io.Writer) error {
 		_, err := io.WriteString(w, "not really a tar")
 		return err
 	})

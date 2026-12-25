@@ -105,25 +105,40 @@ func (b *backupStore) list(kind, volume string) ([]Backup, error) {
 	return out, nil
 }
 
-// wouldPrune reports whether a snapshot of volume taken now (without prune)
-// would be refused because the limit is reached. It is an early check only;
-// create decides under its lock.
-func (b *backupStore) wouldPrune(volume string) bool {
+// wouldPrune reports whether a snapshot of volume taken now with prune would
+// be refused because the limit is reached. It is an early check only; create
+// decides under its lock.
+func (b *backupStore) wouldPrune(volume, prune string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	existing, err := b.list(kindSnapshot, volume)
-	return err == nil && len(existing) >= b.keep
+	return err == nil && b.refuses(existing, prune)
+}
+
+// refuses reports whether one more snapshot beside existing (newest first) is
+// not allowed. At the limit, prune must name the newest snapshot that the
+// create deletes, so a confirmation covers only the backups that were shown.
+func (b *backupStore) refuses(existing []Backup, prune string) bool {
+	if len(existing) < b.keep {
+		return false
+	}
+	return b.keep < 1 || !backupID.MatchString(prune) || existing[b.keep-1].ID != prune
 }
 
 // create writes a new backup from write (which produces the plain tar) and,
-// for snapshots, deletes the oldest beyond keep. Without prune, a snapshot
-// that would push out the oldest is refused with errWouldPrune instead; the
-// check runs under b.mu with the commit. Nothing is left behind if write
+// for snapshots, deletes the oldest beyond keep. At the limit, prune must be
+// the id of the newest snapshot to delete; that one and the older ones go.
+// Otherwise the create is refused with errWouldPrune and nothing is deleted;
+// the check runs under b.mu with the commit. Nothing is left behind if write
 // fails.
-func (b *backupStore) create(kind, volume string, prune bool, write func(io.Writer) error) (Backup, error) {
+func (b *backupStore) create(kind, volume, prune string, write func(io.Writer) error) (Backup, error) {
 	dir, err := b.homeDir(kind, volume)
 	if err != nil {
 		return Backup{}, err
+	}
+	// Refuse before the archive is written where this is already certain.
+	if kind == kindSnapshot && b.wouldPrune(volume, prune) {
+		return Backup{}, errWouldPrune
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Backup{}, err
@@ -157,7 +172,7 @@ func (b *backupStore) create(kind, volume string, prune bool, write func(io.Writ
 	if err != nil {
 		return Backup{}, err
 	}
-	if kind == kindSnapshot && !prune && len(existing) >= b.keep {
+	if kind == kindSnapshot && b.refuses(existing, prune) {
 		return Backup{}, errWouldPrune
 	}
 	for _, e := range existing {
@@ -182,11 +197,10 @@ func (b *backupStore) create(kind, volume string, prune bool, write func(io.Writ
 		return Backup{}, err
 	}
 	syncDir(dir)
-	if kind == kindSnapshot {
-		if all, err := b.list(kind, volume); err == nil {
-			for _, old := range all[min(len(all), b.keep):] {
-				_ = os.Remove(filepath.Join(dir, old.ID+".tar.gz"))
-			}
+	// At the limit, refuses has matched prune against existing[keep-1].
+	if kind == kindSnapshot && len(existing) >= b.keep {
+		for _, old := range existing[b.keep-1:] {
+			_ = os.Remove(filepath.Join(dir, old.ID+".tar.gz"))
 		}
 	}
 	info, err := os.Stat(filepath.Join(dir, id+".tar.gz"))

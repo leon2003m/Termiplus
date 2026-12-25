@@ -80,7 +80,7 @@ Human console routes call an internal dispatcher. They do this after OIDC, role 
 
 Only the human path can delete, restore or prune snapshots.
 
-At the backup limit, the console asks before "Back up now" deletes the oldest backup. The console then sends `?prune=1`. A tool argument cannot set this. "Wipe home" never deletes a backup. Delete a backup first.
+At the backup limit, the console asks before "Back up now" deletes the oldest backup. The console then sends `?prune=<id>` with the ID of the newest backup to delete. If that backup is no longer at the limit position, the request fails with HTTP 409 and nothing is deleted. A tool argument cannot set this. "Wipe home" never deletes a backup. Delete a backup first.
 
 You administer the identity provider in its own console. In the shipped setup, this is the Keycloak admin console (see [Users](deploy-alpha.md#6-users)).
 

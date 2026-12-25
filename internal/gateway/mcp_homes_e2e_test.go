@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -204,12 +205,29 @@ func TestMCPSnapshots(t *testing.T) {
 	if code := c.code(t, "bob-tok", "manage_snapshots", map[string]any{"action": "delete", "workspace": "default", "snapshot_id": snap.ID, "_confirmed": true}); code != -32003 {
 		t.Fatalf("model delete: %d", code)
 	}
-	// The console without ?prune=1 is refused with a 409 the page can act on.
+	// The console without ?prune=<id> is refused with a 409 the page can act on.
 	if code, body := c.console(t, "bob", "POST", "snapshots/default", "", false); code != 409 || !strings.Contains(body, "the backup limit is reached") {
 		t.Fatalf("human create at the limit: %d %s", code, body)
 	}
-	if code, body := c.console(t, "bob", "POST", "snapshots/default?prune=1", "", false); code != 200 {
+	oldest := list.Snapshots[len(list.Snapshots)-1].ID
+	if oldest != snap.ID {
+		t.Fatalf("oldest: %+v", list)
+	}
+	if code, body := c.console(t, "bob", "POST", "snapshots/default?prune=1", "", false); code != 409 {
+		t.Fatalf("prune=1: %d %s", code, body)
+	}
+	if code, body := c.console(t, "bob", "POST", "snapshots/default?prune="+oldest, "", false); code != 200 {
 		t.Fatalf("human prune: %d %s", code, body)
+	}
+	// A second yes for the same backup deletes nothing more.
+	c.ok(t, "bob-tok", "manage_snapshots", map[string]any{"action": "list", "workspace": "default"}, &list)
+	before := fmt.Sprint(list.Snapshots)
+	if code, body := c.console(t, "bob", "POST", "snapshots/default?prune="+oldest, "", false); code != 409 {
+		t.Fatalf("second prune: %d %s", code, body)
+	}
+	c.ok(t, "bob-tok", "manage_snapshots", map[string]any{"action": "list", "workspace": "default"}, &list)
+	if after := fmt.Sprint(list.Snapshots); after != before {
+		t.Fatalf("second prune changed the list: %s -> %s", before, after)
 	}
 	c.ok(t, "bob-tok", "manage_snapshots", map[string]any{"action": "list", "workspace": "default"}, &list)
 	for _, x := range list.Snapshots {

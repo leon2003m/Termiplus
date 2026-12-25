@@ -19,8 +19,8 @@ type scriptHomes struct {
 	mu        sync.Mutex
 	wipe      func() (json.RawMessage, error)
 	reset     func() (json.RawMessage, error)
-	snapshots func(action string, prune bool) (json.RawMessage, error)
-	snapCalls []string // "<action> prune=<bool>"
+	snapshots func(action, prune string) (json.RawMessage, error)
+	snapCalls []string // "<action> prune=<id>"
 }
 
 func (b *scriptHomes) WipeHome(ctx context.Context, p Principal, id string) (json.RawMessage, error) {
@@ -37,9 +37,9 @@ func (b *scriptHomes) ResetSession(ctx context.Context, p Principal, id string) 
 	return b.StubDevBackend.ResetSession(ctx, p, id)
 }
 
-func (b *scriptHomes) Snapshots(ctx context.Context, p Principal, ws, action, id string, prune bool) (json.RawMessage, error) {
+func (b *scriptHomes) Snapshots(ctx context.Context, p Principal, ws, action, id, prune string) (json.RawMessage, error) {
 	b.mu.Lock()
-	b.snapCalls = append(b.snapCalls, action+" prune="+map[bool]string{true: "true", false: "false"}[prune])
+	b.snapCalls = append(b.snapCalls, action+" prune="+prune)
 	b.mu.Unlock()
 	if b.snapshots != nil {
 		return b.snapshots(action, prune)
@@ -71,8 +71,8 @@ func newScriptServer() (*Server, *scriptHomes) {
 }
 
 // listOf answers "list" with n snapshots and a keep limit.
-func listOf(n, keep int) func(string, bool) (json.RawMessage, error) {
-	return func(action string, _ bool) (json.RawMessage, error) {
+func listOf(n, keep int) func(string, string) (json.RawMessage, error) {
+	return func(action, _ string) (json.RawMessage, error) {
 		if action != "list" {
 			return json.RawMessage(`{"id":"20261101T120000Z"}`), nil
 		}
@@ -265,7 +265,7 @@ func TestManageSnapshotsRules(t *testing.T) {
 		wantConfirmRequired(t, a, consoleToolCall(t, s, "persist-tok", "manage_snapshots", map[string]any{"action": a, "workspace": "desk", "snapshot_id": "20261101T120000Z"}))
 	}
 	// An answer that is not an object is an error.
-	b.snapshots = func(string, bool) (json.RawMessage, error) { return json.RawMessage(`[]`), nil }
+	b.snapshots = func(string, string) (json.RawMessage, error) { return json.RawMessage(`[]`), nil }
 	if text, isErr := toolText(t, consoleToolCall(t, s, "persist-tok", "manage_snapshots", map[string]any{"action": "list", "workspace": "desk"})); !isErr || !strings.Contains(text, "unexpected answer") {
 		t.Fatalf("got %q", text)
 	}
@@ -285,7 +285,7 @@ func TestManageSnapshotsRestoreNote(t *testing.T) {
 		{`{"restored":"x"}`, "none was started"},
 	} {
 		s, b := newScriptServer()
-		b.snapshots = func(string, bool) (json.RawMessage, error) { return json.RawMessage(c.answer), nil }
+		b.snapshots = func(string, string) (json.RawMessage, error) { return json.RawMessage(c.answer), nil }
 		var out struct {
 			Note string `json:"note"`
 		}
@@ -302,7 +302,7 @@ func TestSnapshotWouldPrune(t *testing.T) {
 	create := map[string]any{"action": "create", "workspace": "desk"}
 	for _, c := range []struct {
 		name string
-		snap func(string, bool) (json.RawMessage, error)
+		snap func(string, string) (json.RawMessage, error)
 		args map[string]any
 		want bool
 	}{
@@ -311,8 +311,8 @@ func TestSnapshotWouldPrune(t *testing.T) {
 		{"at the limit", listOf(5, 5), create, true},
 		{"over the limit", listOf(7, 5), create, true},
 		{"limit unknown", listOf(1, 0), create, true},
-		{"list fails", func(string, bool) (json.RawMessage, error) { return nil, errors.New("down") }, create, true},
-		{"list is not json", func(string, bool) (json.RawMessage, error) { return json.RawMessage(`x`), nil }, create, true},
+		{"list fails", func(string, string) (json.RawMessage, error) { return nil, errors.New("down") }, create, true},
+		{"list is not json", func(string, string) (json.RawMessage, error) { return json.RawMessage(`x`), nil }, create, true},
 		{"list action never prunes", listOf(9, 5), map[string]any{"action": "list", "workspace": "desk"}, false},
 		{"delete is gated elsewhere", listOf(9, 5), map[string]any{"action": "delete", "workspace": "desk"}, false},
 	} {
@@ -328,7 +328,7 @@ func TestSnapshotWouldPrune(t *testing.T) {
 }
 
 // A create that would delete the oldest snapshot needs the human confirmation,
-// and only then reaches the backend with prune set.
+// and only then reaches the backend with the id to prune.
 func TestSnapshotCreateAtLimitNeedsConfirmation(t *testing.T) {
 	s, b := newScriptServer()
 	b.snapshots = listOf(5, 5)
@@ -339,12 +339,12 @@ func TestSnapshotCreateAtLimitNeedsConfirmation(t *testing.T) {
 	}
 	args["_confirmed"] = true
 	consoleToolCall(t, s, "persist-tok", "manage_snapshots", args)
-	if got := b.creates()[len(b.creates())-1]; got != "create prune=false" {
+	if got := b.creates()[len(b.creates())-1]; got != "create prune=" {
 		t.Fatalf("confirmed create without _prune: %v", b.snapCalls)
 	}
-	args["_prune"] = true
+	args["_prune"] = "20261101T120000Z"
 	consoleToolCall(t, s, "persist-tok", "manage_snapshots", args)
-	if got := b.creates()[len(b.creates())-1]; got != "create prune=true" {
+	if got := b.creates()[len(b.creates())-1]; got != "create prune=20261101T120000Z" {
 		t.Fatalf("confirmed create with _prune: %v", b.snapCalls)
 	}
 	delete(args, "_prune")
@@ -352,14 +352,14 @@ func TestSnapshotCreateAtLimitNeedsConfirmation(t *testing.T) {
 	b.snapshots, b.snapCalls = listOf(1, 5), nil
 	delete(args, "_confirmed")
 	consoleToolCall(t, s, "persist-tok", "manage_snapshots", args)
-	if got := b.creates()[len(b.creates())-1]; got != "create prune=false" {
+	if got := b.creates()[len(b.creates())-1]; got != "create prune=" {
 		t.Fatalf("unconfirmed create: %v", b.snapCalls)
 	}
 	// A model call (_model) is never asked by confirmIf: the create runs unpruned.
 	b.snapshots, b.snapCalls = listOf(5, 5), nil
 	args["_model"] = true
 	consoleToolCall(t, s, "persist-tok", "manage_snapshots", args)
-	if got := b.creates()[len(b.creates())-1]; got != "create prune=false" {
+	if got := b.creates()[len(b.creates())-1]; got != "create prune=" {
 		t.Fatalf("model create: %v", b.snapCalls)
 	}
 }
@@ -394,8 +394,8 @@ func TestGatewayHomeCallsPathsAndIdentity(t *testing.T) {
 	}
 	for _, c := range []struct {
 		action, id string
-		prune      bool
-	}{{"list", "", false}, {"create", "", false}, {"create", "", true}, {"restore", "20261101T120000Z", false}, {"delete", "20261101T120000Z-001", false}} {
+		prune      string
+	}{{"list", "", ""}, {"create", "", ""}, {"create", "", "20261101T120000Z"}, {"restore", "20261101T120000Z", ""}, {"delete", "20261101T120000Z-001", ""}} {
 		if _, err := b.Snapshots(ctx, p, "desk", c.action, c.id, c.prune); err != nil {
 			t.Fatalf("%s: %v", c.action, err)
 		}
@@ -410,7 +410,7 @@ func TestGatewayHomeCallsPathsAndIdentity(t *testing.T) {
 		"POST /control/v1/sessions/s1/wipe-home",
 		"GET /control/v1/workspaces/desk/home/snapshots",
 		"POST /control/v1/workspaces/desk/home/snapshots",
-		"POST /control/v1/workspaces/desk/home/snapshots?prune=1",
+		"POST /control/v1/workspaces/desk/home/snapshots?prune=20261101T120000Z",
 		"POST /control/v1/workspaces/desk/home/snapshots/20261101T120000Z/restore",
 		"DELETE /control/v1/workspaces/desk/home/snapshots/20261101T120000Z-001",
 		"POST /control/v1/user/archive",
@@ -445,18 +445,18 @@ func TestGatewayHomeCallsValidateArguments(t *testing.T) {
 		if _, err := b.WipeHome(ctx, p, bad); err == nil {
 			t.Errorf("WipeHome(%q) must fail", bad)
 		}
-		if _, err := b.Snapshots(ctx, p, bad, "list", "", false); err == nil {
+		if _, err := b.Snapshots(ctx, p, bad, "list", "", ""); err == nil {
 			t.Errorf("Snapshots workspace %q must fail", bad)
 		}
 	}
 	for _, id := range []string{"", "x", "../etc", "20261101T120000Z/..", "20261101T120000Z-1", "2026110T120000Z"} {
 		for _, action := range []string{"restore", "delete"} {
-			if _, err := b.Snapshots(ctx, p, "desk", action, id, false); err == nil {
+			if _, err := b.Snapshots(ctx, p, "desk", action, id, ""); err == nil {
 				t.Errorf("%s with id %q must fail", action, id)
 			}
 		}
 	}
-	if _, err := b.Snapshots(ctx, p, "desk", "purge", "", false); err == nil {
+	if _, err := b.Snapshots(ctx, p, "desk", "purge", "", ""); err == nil {
 		t.Error("unknown snapshot action must fail")
 	}
 	if _, err := b.UserHomes(ctx, "u-1", "purge"); err == nil {
@@ -474,7 +474,7 @@ func TestGatewayHomeCallsReportErrors(t *testing.T) {
 	if !errors.As(err, &ge) || ge.status != http.StatusForbidden || ge.detail != "factory reset is disabled" {
 		t.Fatalf("got %v", err)
 	}
-	if _, err := b.Snapshots(context.Background(), Principal{UserID: "bob"}, "desk", "delete", "20261101T120000Z", false); err == nil {
+	if _, err := b.Snapshots(context.Background(), Principal{UserID: "bob"}, "desk", "delete", "20261101T120000Z", ""); err == nil {
 		t.Fatal("a failed delete must be an error")
 	}
 	if _, err := b.UserHomes(context.Background(), "u-1", "archive"); err == nil {
@@ -484,7 +484,7 @@ func TestGatewayHomeCallsReportErrors(t *testing.T) {
 
 func TestGatewayDeleteSnapshotAnswer(t *testing.T) {
 	b, _ := fakeGateway(t, http.StatusNoContent, ``)
-	raw, err := b.Snapshots(context.Background(), Principal{UserID: "bob"}, "desk", "delete", "20261101T120000Z", false)
+	raw, err := b.Snapshots(context.Background(), Principal{UserID: "bob"}, "desk", "delete", "20261101T120000Z", "")
 	if err != nil || string(raw) != `{"deleted":"20261101T120000Z"}` {
 		t.Fatalf("got %s %v", raw, err)
 	}

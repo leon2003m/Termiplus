@@ -237,7 +237,7 @@ func (f uiFixture) seedPersistent(t *testing.T) string {
 	return ""
 }
 
-// At the limit only the console with ?prune=1 may replace the oldest backup.
+// At the limit only the console with ?prune=<id> may replace the oldest backup.
 func TestUIBackupPruneNeedsFlag(t *testing.T) {
 	ids, err := OpenIdentityStore(filepath.Join(t.TempDir(), "ids.json"))
 	if err != nil {
@@ -267,16 +267,27 @@ func TestUIBackupPruneNeedsFlag(t *testing.T) {
 			t.Fatalf("create %d: %d %s", i, code, body)
 		}
 	}
-	for _, query := range []string{"", "?prune=0", "?_prune=1"} {
+	for _, query := range []string{"", "?prune=1", "?_prune=1", "?prune=20000101T000000Z"} {
 		if code, body := post(query, nil); code == http.StatusOK {
 			t.Fatalf("create %q at the limit pruned: %s", query, body)
 		}
 	}
-	if code, _ := post("?prune=1", map[string]string{uiCSRFHeader: ""}); code != http.StatusForbidden {
+	_, body, _ = f.do(t, http.MethodGet, path, "kc-alice", "termiplus-persist", "", nil)
+	var list struct {
+		Snapshots []struct{ ID string } `json:"snapshots"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil || len(list.Snapshots) != stubSnapshotKeep {
+		t.Fatalf("list: %v %s", err, body)
+	}
+	query := "?prune=" + list.Snapshots[stubSnapshotKeep-1].ID
+	if code, _ := post(query, map[string]string{uiCSRFHeader: ""}); code != http.StatusForbidden {
 		t.Fatalf("prune without CSRF header: %d", code)
 	}
-	if code, body := post("?prune=1", nil); code != http.StatusOK {
+	if code, body := post(query, nil); code != http.StatusOK {
 		t.Fatalf("prune: %d %s", code, body)
+	}
+	if code, body := post(query, nil); code == http.StatusOK {
+		t.Fatalf("a second yes for the same backup pruned: %s", body)
 	}
 }
 
