@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func captureLog(t *testing.T) *bytes.Buffer {
@@ -61,4 +62,18 @@ func TestCheckImagesLogsChangesOnce(t *testing.T) {
 	check("", "WARNING: workspace image "+testImage+" is missing", 1)
 	check("", "workspace image", 0)
 	check(imageV1, "is available again", 1)
+}
+
+func TestMissingImageIsNamedOnWebSocket(t *testing.T) {
+	h := newHarness(t)
+	h.setImage("")
+	c, br := wsDial(t, h.gw.URL, "/api/terminals/sess1", "alice")
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := writeMaskedText(c, []byte(`{"type":"auth","token":"`+testAPIKey+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if op, p := readServerFrame(t, br); op != 0x8 || !strings.Contains(string(p), "workspace image is missing") {
+		t.Errorf("op=%d %q, want a close frame that names the cause", op, p)
+	}
 }

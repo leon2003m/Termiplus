@@ -44,6 +44,14 @@ func unavailable(err error) string {
 	return "terminal unavailable"
 }
 
+// wsUnavailable is the short form for a close frame, which holds 123 bytes.
+func wsUnavailable(err error) string {
+	if errors.As(err, new(missingImageError)) {
+		return "Terminal unavailable: the workspace image is missing on the server"
+	}
+	return "Terminal unavailable"
+}
+
 // watchImages looks for missing images at startup and then regularly, so the
 // log shows the problem before a user meets it.
 func (m *manager) watchImages(ctx context.Context, every time.Duration) {
