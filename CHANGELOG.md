@@ -29,7 +29,7 @@ All notable changes to this project are documented here. The format is based on 
 ### Added
 
 - Policy field `desktop_size` sets the screen size of a desktop, width 1024 to
-  2560 and height 720 to 1600.
+  2560 and height 720 to 1600, both even numbers.
 
 ### Changed
 
@@ -44,8 +44,8 @@ All notable changes to this project are documented here. The format is based on 
   the wrong place. If clicks still land in the wrong place after a size change,
   save the machine settings in Open WebUI again or restart Open WebUI.
 - `setup-alpha.sh` and `live-update.sh` stop before they change anything when a
-  policy asks for more `cpus` than the Docker host has. On such a host, lower
-  `cpus`.
+  policy asks for more `cpus` than the Docker host has, or has no positive
+  number as `cpus`. On a smaller host, lower `cpus`.
 - Upgrade to Open Terminal 0.19.4 (`image/Dockerfile`). The shipped Python
   lock files are regenerated.
 - Upgrade to Open WebUI 0.14.3. The browser E2E pins this image.

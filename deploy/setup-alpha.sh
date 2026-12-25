@@ -96,12 +96,17 @@ import json, sys
 ncpu, path = int(sys.argv[1]), sys.argv[2]
 try:
     with open(path) as f:
-        name, cpus = max(((n, p.get("cpus", 0)) for n, p in json.load(f).items()), key=lambda x: x[1])
+        policies = json.load(f).items()
+    for n, p in policies:
+        c = p.get("cpus")
+        if isinstance(c, bool) or not isinstance(c, (int, float)) or not 0 < c < float("inf"):
+            sys.exit(f'setup-alpha.sh: "cpus" of policy "{n}" in {path} must be a positive number. Nothing was changed.')
+    name, cpus = max(((n, p["cpus"]) for n, p in policies), key=lambda x: x[1])
     over = cpus > ncpu
 except (OSError, ValueError, TypeError, AttributeError) as e:
     sys.exit(f"setup-alpha.sh: cannot read {path}: {e}")
 if over:
-    sys.exit(f'setup-alpha.sh: "cpus" of policy "{name}" in {path} is {cpus:g}, but the Docker host has {ncpu} CPUs. '
+    sys.exit(f'setup-alpha.sh: "cpus" of policy "{name}" in {path} is {cpus}, but the Docker host has {ncpu} CPUs. '
              'Lower "cpus" in that file and run again. Nothing was changed.')
 PY
 

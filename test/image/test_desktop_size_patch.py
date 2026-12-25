@@ -41,7 +41,8 @@ class PatchTest(unittest.TestCase):
                             ("2560x1600", (2560, 1600))):
             self.assertEqual(self.size(router, value), want)
         for value in (None, "", "1920", "800x600", "2561x1600", "2560x1601",
-                      "1920x1080\n", "01920x1080", "x", "99999x99999"):
+                      "1920x1080\n", "01920x1080", "x", "99999x99999",
+                      "1025x720", "1024x721", "1919x1081"):
             self.assertEqual(self.size(router, value), (1280, 800), value)
 
     def test_build_fails_without_exactly_one_line(self):

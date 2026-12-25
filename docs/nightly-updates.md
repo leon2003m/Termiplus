@@ -165,7 +165,7 @@ The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR
 
 ## Deploy and rollback
 
-Before the first step, `deploy/live-update.sh` compares CPU numbers. The script stops with exit code 64 if a policy asks for more `cpus` than the Docker host has. It also stops if it cannot read one of the two numbers. Then it changes nothing in the stack. The script needs `python3` for this check.
+Before the first step, `deploy/live-update.sh` compares CPU numbers. The script stops with exit code 64 if a policy asks for more `cpus` than the Docker host has. It also stops if it cannot read one of the two numbers, or if a `cpus` value is not a positive number. Then it changes nothing in the stack. The script needs `python3` for this check. It checks the file that the current Compose files mount. If the update changes one of these Compose files, the log says so. If `POLICIES_FILE` is set and no bind mount holds it, the script logs a warning and continues.
 
 `deploy/live-update.sh` does these steps:
 

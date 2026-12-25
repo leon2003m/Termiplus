@@ -77,7 +77,7 @@ destinations. Open WebUI model vision capability must be enabled for image tools
 operation and field descriptions as well; runtime action validation is unchanged.
 The screen size is the policy's `desktop_size` (the shipped policies use
 1920x1080; without the field it is 1280x800, the image's fallback,
-`internal/gateway/desktop_size.go`). The gateway passes it as
+`internal/gateway/desktop_size.go`; width and height must be even). The gateway passes it as
 `OPEN_TERMINAL_DESKTOP_SIZE`; `image/desktop/patch_desktop_size.py` patches Open
 Terminal at image build to read it (fallback 1280x800). Native schema
 descriptions name that size and explain raw pixels and conversion from

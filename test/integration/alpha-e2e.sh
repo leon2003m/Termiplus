@@ -93,6 +93,13 @@ for s in proxy_token gateway_api_key key_secret; do
   openssl rand -hex 32 | tr -d '\n' >"$WORK/deploy/secrets/$s"
 done
 chmod 0644 "$WORK"/deploy/secrets/*
+cat >"$WORK/deploy/policies.json" <<JSON
+{
+  "default": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512 },
+  "desk":    { "runtime": "$RUNTIME", "memory_mb": 2048, "cpus": 2, "pids": 2048,
+               "home": "default", "desktop": true }
+}
+JSON
 WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test TERMIPLUS_VERSION=$TAG \
   "$WORK/deploy/setup-alpha.sh" >/dev/null
 check "setup-alpha.sh starts closed (entitlements deny all)" \
@@ -101,13 +108,6 @@ check "setup-alpha.sh starts closed (entitlements deny all)" \
 # first; the admin console part narrows it again.
 printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
 chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
-cat >"$WORK/deploy/policies.json" <<JSON
-{
-  "default": { "runtime": "$RUNTIME", "memory_mb": 1024, "cpus": 1, "pids": 512 },
-  "desk":    { "runtime": "$RUNTIME", "memory_mb": 2048, "cpus": 2, "pids": 2048,
-               "home": "default", "desktop": true }
-}
-JSON
 cat >>"$WORK/deploy/.env" <<ENV
 TERMINAL_IMAGE=$REG/termiplus-desktop:$TAG
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)

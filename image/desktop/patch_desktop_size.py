@@ -12,7 +12,8 @@ import sys
 UPSTREAM = "WIDTH, HEIGHT = 1280, 800\n"
 PATCHED = UPSTREAM + '''_size = __import__("re").fullmatch(r"([1-9][0-9]{2,3})x([1-9][0-9]{2,3})",
                                   os.environ.get("OPEN_TERMINAL_DESKTOP_SIZE", ""))
-if _size and 1024 <= int(_size[1]) <= 2560 and 720 <= int(_size[2]) <= 1600:
+if (_size and 1024 <= int(_size[1]) <= 2560 and 720 <= int(_size[2]) <= 1600
+        and int(_size[1]) % 2 == 0 and int(_size[2]) % 2 == 0):
     WIDTH, HEIGHT = int(_size[1]), int(_size[2])
 '''
 

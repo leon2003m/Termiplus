@@ -104,11 +104,6 @@ do_up() {
     openssl rand -hex 32 | tr -d '\n' >"$WORK/deploy/secrets/$s"
   done
   chmod 0644 "$WORK"/deploy/secrets/*
-  WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test TERMIPLUS_VERSION="$TAG" \
-    "$WORK/deploy/setup-alpha.sh" >/dev/null
-  # Test-only: every workspace open; the entitlement scenarios narrow it.
-  printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
-  chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
   # Same workspaces, labels and descriptions as the live deploy/policies.json (only the
   # runtime and the limits differ for the VM): screenshots show only what is live.
   cat >"$WORK/deploy/policies.json" <<JSON
@@ -122,6 +117,11 @@ do_up() {
                "storage": "ephemeral", "idle_timeout": "15m", "max_per_user": 3, "desktop": true, "desktop_size": "1920x1080" }
 }
 JSON
+  WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test TERMIPLUS_VERSION="$TAG" \
+    "$WORK/deploy/setup-alpha.sh" >/dev/null
+  # Test-only: every workspace open; the entitlement scenarios narrow it.
+  printf '{"default":"allow","workspaces":{}}\n' >"$WORK/deploy/mcp-data/entitlements.json"
+  chown -R 65534:65534 "$WORK/deploy/mcp-data" "$WORK/deploy/backups"
   cat >>"$WORK/deploy/.env" <<ENV
 TERMINAL_IMAGE=$REG/termiplus-desktop:$TAG
 TERMIPLUS_VERSION=$TAG

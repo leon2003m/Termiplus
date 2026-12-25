@@ -85,7 +85,7 @@ Keep the old directory until the stack has come up cleanly on the new path.
 
 The script starts nothing.
 
-The script first compares CPU numbers. It stops if a policy in `deploy/policies.json` asks for more `cpus` than the Docker host has. Then it changes nothing. Lower `cpus` in that file and run the script again.
+The script first compares CPU numbers. It stops if a policy in `deploy/policies.json` asks for more `cpus` than the Docker host has, or if `cpus` is not a positive number. Then it changes nothing. Lower `cpus` in that file and run the script again.
 
 ## 2. TLS and names
 

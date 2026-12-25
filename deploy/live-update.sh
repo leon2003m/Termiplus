@@ -10,8 +10,10 @@
 #   --config    shell KEY=value file (default: $LIVE_UPDATE_CONF)
 #
 # Before the steps: stop when a policy asks for more "cpus" than the Docker host
-# has (needs python3). Checked is the file that the compose files mount as
-# POLICIES_FILE; an unchanged tracked file of LIVE_DIR is read at <commit>.
+# has, or has no positive "cpus" (needs python3). Checked is the file that the
+# current compose files mount as POLICIES_FILE, alone or inside a directory; an
+# unchanged tracked file of LIVE_DIR is read at <commit>. The compose files of
+# <commit> are not rendered.
 #
 # Steps: tag the current images :pre-<stamp> (a missing image stops the run before
 # anything changes), back up config files, check out
@@ -108,32 +110,55 @@ image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
 # Docker refuses a container with more CPUs than the host has. Check the policies
 # file that the gateway will read after this update, before anything changes.
 check_cpus() {
-  local args=() f config src root rel content label ncpu
+  local args=() f config src root rel content label ncpu moved=0
   if [ "$DRY" = 1 ]; then log "dry run: CPU check of the policies file not run"; return 0; fi
   for f in $COMPOSE_FILES; do args+=(-f "$f"); done
   # The rendered configuration can hold secrets: never print it.
   config="$(docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" config --format json)" ||
     { log "ERROR: cannot read the compose configuration for the CPU check. Nothing was changed."; return 1; }
   src="$(printf '%s' "$config" | python3 -I -c '
-import json, sys
+import json, posixpath, sys
 for s in json.load(sys.stdin).get("services", {}).values():
-    target = (s.get("environment") or {}).get("POLICIES_FILE")
-    for v in s.get("volumes") or []:
-        if target and v.get("type") == "bind" and v.get("target") == target:
-            print(v["source"])
+    path = (s.get("environment") or {}).get("POLICIES_FILE")
+    if not path:
+        continue
+    path = posixpath.normpath(path)
+    # The deepest mount that holds the path decides what the service reads.
+    mounts = [v for v in s.get("volumes") or []
+              if path == v["target"] or path.startswith(v["target"].rstrip("/") + "/")]
+    v = max(mounts, key=lambda m: len(m["target"].rstrip("/")), default={})
+    if v.get("type") != "bind":
+        print("-")
+    else:
+        rest = posixpath.relpath(path, v["target"])
+        print(v["source"] if rest == "." else posixpath.join(v["source"], rest))
+    break
 ')" || { log "ERROR: cannot parse the compose configuration. Nothing was changed."; return 1; }
-  if [ -z "$src" ]; then log "no mounted POLICIES_FILE, CPU check skipped"; return 0; fi
+  if [ -z "$src" ]; then log "POLICIES_FILE is not set, CPU check skipped"; return 0; fi
+  if [ "$src" = - ]; then log "WARNING: no bind mount found for POLICIES_FILE, CPU check skipped"; return 0; fi
   src="$(realpath -m -- "$src")"
   label="$src"
   root="$(git -C "$LIVE_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
   rel=""
-  if [ -n "$root" ]; then case "$src" in "$root"/*) rel="${src#"$root"/}" ;; esac; fi
-  if [ -n "$rel" ] && git -C "$root" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 &&
-    git -C "$root" diff --quiet HEAD -- "$rel"; then
-    # The checkout will replace this file.
-    label="$src (at commit $COMMIT)"
+  if [ -n "$root" ]; then
     git -C "$root" cat-file -e "$COMMIT^{commit}" 2>/dev/null || git -C "$root" fetch --quiet origin ||
       { log "ERROR: cannot fetch $COMMIT for the CPU check. Nothing was changed."; return 1; }
+    for f in $COMPOSE_FILES; do
+      f="$(realpath -m -- "$f")"
+      case "$f" in "$root"/*) f="${f#"$root"/}" ;; *) continue ;; esac
+      git -C "$root" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || continue
+      git -C "$root" diff --quiet HEAD "$COMMIT" -- "$f" || moved=1
+    done
+    if [ "$moved" = 1 ]; then
+      log "NOTE: the update changes a compose file; the CPU check used the current mount of POLICIES_FILE"
+    fi
+    case "$src" in "$root"/*) rel="${src#"$root"/}" ;; esac
+  fi
+  if [ -n "$rel" ] && git -C "$root" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 &&
+    git -C "$root" diff --quiet HEAD -- "$rel" &&
+    { [ "$moved" = 0 ] || git -C "$root" cat-file -e "$COMMIT:$rel" 2>/dev/null; }; then
+    # The checkout will replace this file.
+    label="$src (at commit $COMMIT)"
     content="$(git -C "$root" show "$COMMIT:$rel")" || { log "ERROR: cannot read $label. Nothing was changed."; return 1; }
   else
     content="$(cat -- "$src")" || { log "ERROR: cannot read $label. Nothing was changed."; return 1; }
@@ -146,12 +171,17 @@ for s in json.load(sys.stdin).get("services", {}).values():
 import json, sys
 ncpu, path = int(sys.argv[1]), sys.argv[2]
 try:
-    name, cpus = max(((n, p.get("cpus", 0)) for n, p in json.load(sys.stdin).items()), key=lambda x: x[1])
+    policies = json.load(sys.stdin).items()
+    for n, p in policies:
+        c = p.get("cpus")
+        if isinstance(c, bool) or not isinstance(c, (int, float)) or not 0 < c < float("inf"):
+            sys.exit(f"live-update: ERROR: \"cpus\" of policy \"{n}\" in {path} must be a positive number. Nothing was changed.")
+    name, cpus = max(((n, p["cpus"]) for n, p in policies), key=lambda x: x[1])
     over = cpus > ncpu
 except (ValueError, TypeError, AttributeError) as e:
     sys.exit(f"live-update: ERROR: cannot read {path}: {e}. Nothing was changed.")
 if over:
-    sys.exit(f"live-update: ERROR: \"cpus\" of policy \"{name}\" in {path} is {cpus:g}, but the Docker host has {ncpu} CPUs. "
+    sys.exit(f"live-update: ERROR: \"cpus\" of policy \"{name}\" in {path} is {cpus}, but the Docker host has {ncpu} CPUs. "
              "Lower \"cpus\" in that file. Nothing was changed.")
 ' "$ncpu" "$label"
 }

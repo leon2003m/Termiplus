@@ -15,6 +15,7 @@ LIVE="$W/live"
 mkdir -p "$LIVE/deploy" "$W/stub"
 policies() { printf '{"default":{"cpus":1},"desk":{"cpus":%s}}\n' "$1" >"$2"; }
 policies 2 "$LIVE/deploy/policies.json" # running version
+: >"$LIVE/deploy/docker-compose.yml"
 policies 4 "$W/at-commit.json"          # the same file at the new commit
 
 # The docker stub answers "compose config" and "info"; the git stub answers the
@@ -23,7 +24,8 @@ cat >"$W/stub/docker" <<'STUB'
 #!/bin/sh
 case " $* " in
   *" config --format json "*)
-    printf '{"services":{"gateway":{"environment":{"POLICIES_FILE":"/p.json"},"volumes":[{"type":"bind","source":"%s","target":"/p.json"}]}}}\n' "$POLICIES_SOURCE" ;;
+    printf '{"services":{"gateway":{"environment":{"POLICIES_FILE":"%s"},"volumes":[{"type":"%s","source":"%s","target":"%s"}]}}}\n' \
+      "${PFILE-/etc/t/p.json}" "${MTYPE:-bind}" "$POLICIES_SOURCE" "${MTARGET:-/etc/t/p.json}" ;;
   " info "*) echo "$NCPU" ;;
   *) echo "docker $*" >>"$CALLS" ;;
 esac
@@ -35,6 +37,7 @@ case "$*" in
   "rev-parse --show-toplevel") echo "$LIVE" ;;
   "rev-parse HEAD") echo 1111111 ;;
   ls-files*|cat-file*) exit 0 ;;
+  "diff --quiet HEAD 2222222 -- "*) exit "${COMPOSE_CHANGED:-0}" ;;
   diff*) exit "$DIRTY" ;;
   show*) cat "$AT_COMMIT" ;;
   *) echo "git $*" >>"$CALLS" ;;
@@ -45,7 +48,7 @@ cat >"$W/conf" <<CONF
 LIVE_DIR=$LIVE
 PROJECT=p
 PROJECT_DIR=$LIVE/deploy
-COMPOSE_FILES=docker-compose.yml
+COMPOSE_FILES=$LIVE/deploy/docker-compose.yml
 REGISTRY=r
 TAG=t
 BACKUP_DIR=$W/backups
@@ -76,5 +79,27 @@ policies 6 "$F"
 refused "locally changed file" '"cpus" of policy "desk" in .*policies.json is 6' 4 "$F" 1
 out="$(run 4 "$F" 0)"
 if grep -q "step: backup" <<<"$out"; then pass "enough CPUs: the update starts"; else fail "enough CPUs: the update starts ($out)"; fi
+
+for bad in '{}' '{"cpus":0}' '{"cpus":true}' '{"cpus":"1"}'; do
+  printf '{"desk":%s}\n' "$bad" >"$W/bad.json"
+  refused "policy $bad" '"cpus" of policy "desk" in .*bad.json must be a positive number' 4 "$W/bad.json" 0
+done
+
+# starts NAME PATTERN SOURCE: the update starts and logs PATTERN.
+starts() {
+  local out
+  out="$(run 4 "$3" 0)"
+  if grep -q "$2" <<<"$out" && grep -q "step: backup" <<<"$out"; then pass "$1"; else fail "$1 ($out)"; fi
+}
+policies 8 "$W/own.json"
+mkdir -p "$W/dir" && cp "$W/own.json" "$W/dir/p.json"
+MTARGET=/etc/t refused "file inside a mounted directory" '"cpus" of policy "desk" in .*dir/p.json is 8' 4 "$W/dir" 0
+MTARGET=/elsewhere starts "no mount for POLICIES_FILE" "WARNING: no bind mount found" "$W/own.json"
+MTYPE=volume starts "POLICIES_FILE in a named volume" "WARNING: no bind mount found" vol
+PFILE='' starts "POLICIES_FILE unset" "POLICIES_FILE is not set" "$W/own.json"
+policies 2 "$F"
+COMPOSE_CHANGED=1 starts "changed compose file" "CPU check used the current mount" "$F"
+out="$(run 4 "$F" 0)"
+if grep -q "current mount" <<<"$out"; then fail "unchanged compose file: no note ($out)"; else pass "unchanged compose file: no note"; fi
 
 exit "$FAILED"

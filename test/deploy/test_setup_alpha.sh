@@ -104,4 +104,17 @@ for n in 2 ""; do
   else fail "NCPU '$n' changes nothing"; fi
 done
 
+# A policy without a positive number as "cpus": stop before any change.
+stub_docker 27.0.1
+for bad in '{}' '{"cpus":0}' '{"cpus":true}' '{"cpus":"1"}'; do
+  fresh
+  printf '{"desk":%s}\n' "$bad" >"$W/deploy/policies.json"
+  if out="$(run TERMIPLUS_VERSION=1.3.0)"; then fail "refuses policy $bad (succeeded)"; else
+    if grep -q '"cpus" of policy "desk" .*must be a positive number' <<<"$out"; then pass "refuses policy $bad"; else fail "refuses policy $bad ($out)"; fi
+  fi
+  if [ ! -e "$W/deploy/.env" ] && [ ! -e "$W/deploy/secrets" ] && [ ! -e "$W/deploy/mcp-data" ]; then
+    pass "policy $bad changes nothing"
+  else fail "policy $bad changes nothing"; fi
+done
+
 exit "$FAILED"

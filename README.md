@@ -309,7 +309,7 @@ The base `image/` is a build dependency. Deploy the complete `image/desktop` ima
 | `runtime`, `memory_mb`, `cpus`, `pids` | Required. The values must stay within the caps of the proxy. `pids` counts processes and threads. A desktop with two browsers needs more than 512 |
 | `label`, `description` | Optional. The name and the short help text. The console and `list_workspaces` show them. Each is at most 60 and 300 bytes, on one line. A change does not recreate containers |
 | `desktop` | Turns on native Desktop and Browser. It is true in both shipped policies |
-| `desktop_size` | Desktop only. The screen size in pixels. The shipped policies use `1920x1080`; without the field the size is `1280x800`. The width is 1024 to 2560 and the height is 720 to 1600. A larger screen needs more CPU, and the model gets larger screenshots. A change recreates the workspaces on their next use; the homes stay |
+| `desktop_size` | Desktop only. The screen size in pixels. The shipped policies use `1920x1080`; without the field the size is `1280x800`. The width is 1024 to 2560 and the height is 720 to 1600. Both must be even numbers. A larger screen needs more CPU, and the model gets larger screenshots. A change recreates the workspaces on their next use; the homes stay |
 | `storage` | `persistent` (default) or `ephemeral` |
 | `home` | Persistent only. Policies with the same `home` share the volume of the user |
 | `idle_timeout` | Replaces `IDLE_TIMEOUT` for this policy. The minimum is `1m` |
