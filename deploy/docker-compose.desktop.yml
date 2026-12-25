@@ -48,6 +48,9 @@ services:
       - --oidc-groups-claim=${MCP_OIDC_GROUPS_CLAIM:-groups}
       # Only the console.
       - --upstream=http://mcp:8091/ui/
+      # Default 30s. A restart, a wipe or a backup of a large home takes longer;
+      # the console itself stops an action after 1 h.
+      - --upstream-timeout=1h
       # No token or credential of ours is handed on.
       - --pass-basic-auth=false
       - --pass-access-token=false

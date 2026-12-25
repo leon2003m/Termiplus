@@ -36,8 +36,9 @@ func NewGatewayBackend(base, publicBase, controlKey, adminKey string) *GatewayBa
 		publicBase: strings.TrimSuffix(publicBase, "/"),
 		controlKey: controlKey,
 		adminKey:   adminKey,
-		// Creating a session waits for the terminal to become ready.
-		client: &http.Client{Timeout: 120 * time.Second},
+		// Longer than the gateway lets a start take (START_TIMEOUT 90 s plus 60 s),
+		// so a slow start is not reported as failed while it still runs.
+		client: &http.Client{Timeout: 3 * time.Minute},
 	}
 }
 

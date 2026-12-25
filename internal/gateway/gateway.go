@@ -406,6 +406,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// chat gets its own fresh container. Persistent policies ignore it.
 	sessionID, ok := oneHeader(r.Header, "X-Session-Id")
 	if !ok {
+		denylog.Log(r, "duplicate X-Session-Id header")
 		httpError(w, http.StatusBadRequest, "duplicate X-Session-Id header")
 		return
 	}
@@ -418,6 +419,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case sessionID == "":
 		sessionID = "nochat"
 	case !naming.UserID.MatchString(sessionID):
+		denylog.Log(r, "invalid X-Session-Id")
 		httpError(w, http.StatusBadRequest, "invalid session id")
 		return
 	}

@@ -58,9 +58,6 @@ async def main():
     from open_webui.utils.plugin import load_tool_module_by_id
     from open_webui.utils.tools import get_tool_specs
     module, manifest, _ = await load_tool_module_by_id(tool.id, content=req["new"])
-    meta = tool.meta.model_dump()
-    meta["manifest"] = manifest
-    meta["has_user_valves"] = hasattr(module, "UserValves")
     specs = get_tool_specs(module)
     async with get_async_db_context() as session:
         # Compare under the row lock of the same transaction, so a change made
@@ -69,6 +66,10 @@ async def main():
         if row is None or row.content != req["old"]:
             await session.rollback()
             return out(error="changed")
+        # From the locked row, so a new description is kept too.
+        meta = dict(row.meta or {})
+        meta["manifest"] = manifest
+        meta["has_user_valves"] = hasattr(module, "UserValves")
         await Tools.update_tool_by_id(
             tool.id,
             {"content": req["new"], "specs": specs, "meta": meta,
@@ -102,7 +103,7 @@ def field(source, name):
 
 
 def version(text):
-    m = re.match(r"(\d+)\.(\d+)\.(\d+)", text)
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", text)
     if not m:
         raise UpdateError(f"cannot read the version {text!r}")
     return tuple(int(x) for x in m.groups())

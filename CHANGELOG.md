@@ -108,7 +108,8 @@ All notable changes to this project are documented here. The format is based on 
   this change, models got no guidance with Open Terminal 0.19.4.
 - The desktop context text and the plugin name the tool `manage_desktop`.
 - A busy workspace that needs long to stop no longer makes a restart, a reset or
-  a size change fail. The gateway tries again.
+  a size change fail. The gateway tries again, and the console waits longer:
+  `desk-auth` gave up after 30 seconds, now after 1 hour.
 - "Back up now" in the console no longer deletes the oldest backup without a
   question.
 - With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as

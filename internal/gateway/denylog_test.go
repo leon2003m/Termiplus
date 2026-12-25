@@ -111,3 +111,35 @@ func TestRefusedWebSocketMessagesAreLogged(t *testing.T) {
 		}
 	}
 }
+
+// A refused chat header is logged, without its value.
+func TestRefusedSessionHeadersAreLogged(t *testing.T) {
+	h := newHarness(t)
+	old := log.Writer()
+	t.Cleanup(func() { log.SetOutput(old) })
+	for _, c := range []struct {
+		values []string
+		reason string
+	}{
+		{[]string{"secret-value", "chat2"}, "duplicate X-Session-Id"},
+		{[]string{"secret-value/.."}, "invalid X-Session-Id"},
+	} {
+		denylog.Reset()
+		var out lockedBuffer
+		log.SetOutput(&out)
+		req, _ := http.NewRequest(http.MethodGet, h.gw.URL+"/files", nil)
+		req.Header.Set("Authorization", "Bearer "+testAPIKey)
+		req.Header.Set("X-User-Id", "alice")
+		req.Header["X-Session-Id"] = c.values
+		resp, err := http.DefaultClient.Do(req)
+		log.SetOutput(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		got := out.String()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(got, "DENY") || !strings.Contains(got, c.reason) || strings.Contains(got, "secret-value") {
+			t.Errorf("%s: status %d, log %q", c.reason, resp.StatusCode, got)
+		}
+	}
+}

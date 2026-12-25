@@ -33,7 +33,8 @@ class T:
     async def get_tool_by_id(self, i): return next((Tool(d) for d in load() if d["id"] == i), None)
     async def _lock_tool(self, session, i):
         if os.path.exists(os.path.join(os.environ["STUB"], "race")):
-            rows = load(); rows[0]["content"] = "edited meanwhile"; json.dump(rows, open(DB, "w"))
+            key, value = json.load(open(os.path.join(os.environ["STUB"], "race")))
+            rows = load(); rows[0][key] = value; json.dump(rows, open(DB, "w"))
         return await self.get_tool_by_id(i)
     async def update_tool_by_id(self, i, updated, db=None, user_id=None, module=None):
         assert db is not None
@@ -154,11 +155,26 @@ class UpdateTool(unittest.TestCase):
 
     def test_change_during_the_update_is_kept(self):
         self.tools(("termiplus_workspaces", "x", source("0.6.0")))
-        self.write("race", "")
+        self.write("race", json.dumps(["content", "edited meanwhile"]))
         p = self.run_it(source("0.7.0"))
         self.assertEqual(p.returncode, 1)
         self.assertIn("changed during the update", p.stderr)
         self.assertEqual(self.db()[0]["content"], "edited meanwhile")
+
+    def test_new_description_during_the_update_is_kept(self):
+        self.tools(("termiplus_workspaces", "x", source("0.6.0")))
+        self.write("race", json.dumps(["meta", {"description": "new text"}]))
+        p = self.run_it(source("0.7.0"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.db()[0]["meta"]["description"], "new text")
+        self.assertEqual(self.db()[0]["meta"]["manifest"], {"version": "loaded"})
+
+    def test_prerelease_is_refused(self):
+        self.tools(("termiplus_workspaces", "x", source("0.6.0")))
+        self.write("open_webui/env.py", 'VERSION = "0.14.0-rc.1"\n')
+        p = self.run_it(source("0.7.0"))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("cannot read the version", p.stderr)
 
     def test_current_tool_on_an_old_open_webui_is_reported(self):
         self.tools(("termiplus_workspaces", "x", source("0.7.0", need="0.15.0")))
