@@ -662,7 +662,7 @@ We verified the native integration locally on 2026-11-05. We used Open WebUI 0.1
 - the complete native image smoke test
 - two consecutive deterministic runs that cover all 23 published native tools
 
-The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 is not yet verified live (see the changelog). Open Terminal 0.19 has 18 native tools.
+The move to Open WebUI 0.14.3 and Open Terminal 0.19.4 was tested by hand on a live installation on 2026-12-25: browser, files, terminal, and desktop clicks at 2560x1440. A full live run of all 18 native tools is still open.
 
 See [validation scope and reproduction](docs/native-tool-validation.md) and [migration status](docs/native-integration.md). These checks do not prove that every model completes arbitrary GUI tasks.
 

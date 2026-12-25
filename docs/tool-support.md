@@ -2,9 +2,9 @@
 
 This document lists the tools and integration changes that Termiplus supports. It is not a promise about every later upstream version.
 
-The tables show the **target**: **Open WebUI 0.14.3**, **Open Terminal 0.19.4** and Termiplus Workspaces plugin **0.7.0**, with 18 native tools. The target is not yet verified live.
+The tables show the **target**: **Open WebUI 0.14.3**, **Open Terminal 0.19.4** and Termiplus Workspaces plugin **0.7.0**, with 18 native tools. The target was tested by hand on a live installation on 2026-12-25: browser, files, terminal, and desktop clicks at 2560x1440. A full live run of all 18 native tools is still open.
 
-The **last live-verified baseline** is older: **Open WebUI 0.13.0**, **Open Terminal 0.16.0** and plugin **0.6.0**, on 2026-11-05. It had 23 native tools. See [verification and upgrade boundary](#verification-and-upgrade-boundary).
+The last baseline with a full live run is older: **Open WebUI 0.13.0**, **Open Terminal 0.16.0** and plugin **0.6.0**, on 2026-11-05. It had 23 native tools. See [verification and upgrade boundary](#verification-and-upgrade-boundary).
 
 ## Terms
 
