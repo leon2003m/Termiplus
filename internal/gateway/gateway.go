@@ -25,6 +25,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"termiplus/internal/denylog"
 	"termiplus/internal/dockerapi"
 	"termiplus/internal/naming"
 	"termiplus/internal/netpolicy"
@@ -356,6 +357,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// WebSocket auth happens in the first message (Open WebUI protocol);
 	// everything else must carry the bearer key.
 	if !ws && !g.checkBearer(r) {
+		denylog.Log(r, "missing or wrong bearer key")
 		httpError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -369,6 +371,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	userID, ok := oneHeader(r.Header, "X-User-Id")
 	if !ok {
+		denylog.Log(r, "duplicate X-User-Id header")
 		httpError(w, http.StatusBadRequest, "duplicate X-User-Id header")
 		return
 	}
@@ -380,11 +383,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case !ws && r.Method == http.MethodGet && specPaths[rest]:
 			userID = specUser
 		default:
+			denylog.Log(r, "no X-User-Id header")
 			httpError(w, http.StatusBadRequest, "X-User-Id header required")
 			return
 		}
 	}
 	if !naming.UserID.MatchString(userID) || (userID == specUser && r.Header.Get("X-User-Id") != "") {
+		denylog.Log(r, "invalid X-User-Id")
 		httpError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}

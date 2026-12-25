@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"termiplus/internal/denylog"
 	"termiplus/internal/dockerapi"
 	"termiplus/internal/naming"
 )
@@ -111,6 +112,7 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if !keyMatches(r.Header.Values(controlKeyHeader), g.cfg.ControlKey) {
+		denylog.Log(r, "missing or wrong control key")
 		httpError(w, http.StatusUnauthorized, "unauthorized")
 		return true
 	}
@@ -128,6 +130,7 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 	// Everything below acts for one user.
 	userID, ok := oneHeader(r.Header, "X-User-Id")
 	if !ok || !naming.UserID.MatchString(userID) || userID == specUser {
+		denylog.Log(r, "control: no valid X-User-Id")
 		httpError(w, http.StatusBadRequest, "valid X-User-Id required")
 		return true
 	}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"termiplus/internal/denylog"
 )
 
 // The console listener trusts the identity headers its sign-in
@@ -40,6 +42,7 @@ func OnlyFrom(host string, next http.Handler) *PeerFilter {
 
 func (f *PeerFilter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !f.allowed(r) {
+		denylog.Log(r, "only connections from "+f.Host+" are answered")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

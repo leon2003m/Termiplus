@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"termiplus/internal/denylog"
 	"termiplus/internal/naming"
 )
 
@@ -67,6 +68,7 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 	}
 	headerAuth := nativeBrowserSocket.MatchString(rest)
 	if headerAuth && !g.checkBearer(r) {
+		denylog.Log(r, "websocket: missing or wrong bearer key")
 		httpError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -118,6 +120,7 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 			// The read deadline has passed; give the close frame its own, so
 			// a client that never reads cannot block it.
 			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			denylog.Log(r, "websocket: no valid first message in time")
 			writeClose(conn, 4001, "Auth timeout or invalid payload")
 			return
 		}
@@ -128,11 +131,13 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 		decoder := json.NewDecoder(bytes.NewReader(payload))
 		decoder.UseNumber()
 		if decoder.Decode(&auth) != nil || auth["type"] != "auth" {
+			denylog.Log(r, "websocket: invalid auth message")
 			writeClose(conn, 4001, "Invalid auth message")
 			return
 		}
 		tok, _ := auth["token"].(string)
 		if !g.tokenOK(tok) {
+			denylog.Log(r, "websocket: wrong key in the first message")
 			writeClose(conn, 4001, "Invalid API key")
 			return
 		}
@@ -140,10 +145,12 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 		if chat, exists := auth["chat_id"]; exists && chat != nil && chat != "" {
 			id, ok := chat.(string)
 			if !ok || !naming.UserID.MatchString(id) {
+				denylog.Log(r, "websocket: invalid chat id")
 				writeClose(conn, 4001, "Invalid chat id")
 				return
 			}
 			if headerID := r.Header.Get("X-Session-Id"); headerID != "" && headerID != id {
+				denylog.Log(r, "websocket: conflicting chat id")
 				writeClose(conn, 4001, "Conflicting chat id")
 				return
 			}

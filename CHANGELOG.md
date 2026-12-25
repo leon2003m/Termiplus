@@ -37,6 +37,11 @@ All notable changes to this project are documented here. The format is based on 
   user's stored sizes and reports an error, to be retried, when it cannot.
 - Policy field `desktop_size` sets the screen size of a desktop, width 1024 to
   2560 and height 720 to 1600, both even numbers.
+- The gateway and the MCP server write one `DENY` log line for each refused
+  key, peer or identity. The line has the method, path, client address and
+  reason. It has no keys, headers or query, and tokens in the path are
+  replaced. The limit is 60 lines for each one-minute window. After that, only
+  the number of dropped lines is logged.
 
 ### Changed
 
@@ -100,9 +105,6 @@ All notable changes to this project are documented here. The format is based on 
 - The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without
   this change, models got no guidance with Open Terminal 0.19.4.
 - The desktop context text and the plugin name the tool `manage_desktop`.
-
-### Fixed
-
 - A busy workspace that needs long to stop no longer makes a restart, a reset or
   a size change fail. The gateway tries again.
 - "Back up now" in the console no longer deletes the oldest backup without a
@@ -112,8 +114,6 @@ All notable changes to this project are documented here. The format is based on 
   back. The healthcheck was refused by the new rule that the MCP listener
   answers only `mcp-oidc`. The check now only connects to the port; the rule
   is unchanged.
-### Fixed
-
 - The install steps now include `termiplus-firewall.service`. This unit
   applies the full firewall rules as soon as Docker starts.
 

@@ -1,13 +1,18 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"termiplus/internal/denylog"
 )
 
 func TestPeerFilterOnlyServesItsProxy(t *testing.T) {
@@ -87,5 +92,23 @@ func TestPeerFilterFailsClosedWhenTheProxyDoesNotResolve(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("a failed lookup must not be cached: %d lookups", calls)
+	}
+}
+
+func TestPeerFilterLogsRefusal(t *testing.T) {
+	denylog.Reset()
+	var out bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(old) })
+	f := OnlyFrom("mcp-oidc", http.NotFoundHandler())
+	f.Lookup = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("10.0.5.2")}}, nil
+	}
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.RemoteAddr = "10.0.6.3:4000"
+	f.ServeHTTP(httptest.NewRecorder(), r)
+	if got := out.String(); !strings.Contains(got, "from 10.0.6.3:4000: only connections from mcp-oidc are answered") {
+		t.Errorf("log = %q", got)
 	}
 }
