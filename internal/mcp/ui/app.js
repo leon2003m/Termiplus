@@ -28,12 +28,21 @@ async function api(path, options) {
     opts.headers["X-Termiplus-UI"] = "1";
     opts.headers["Content-Type"] = "application/json";
   }
-  const resp = await fetch("api/" + path, opts);
+  let resp;
+  try {
+    resp = await fetch("api/" + path, opts);
+  } catch (e) {
+    // The server finishes a started change also without this connection.
+    if (opts.method === "POST") throw new Error("The connection was lost. The server finishes the action. Wait a minute, then reload this page to see the result.");
+    throw e;
+  }
   const text = await resp.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
   if (!resp.ok) {
-    throw new Error((body && body.error) || resp.status + " " + resp.statusText);
+    const err = new Error((body && body.error) || resp.status + " " + resp.statusText);
+    err.status = resp.status;
+    throw err;
   }
   return body;
 }
@@ -108,23 +117,6 @@ function confirmAction(message, opts) {
   return ask(o.title || "Confirm action", [el("p", { text: message })], o.accept || "Continue", () => true, o.danger === true);
 }
 
-async function startWorkspace(ws, button) {
-  const title = ws.label || ws.name;
-  const what = ws.persistent ? "a persistent session (your home is kept)" : "a temporary session";
-  if (!await confirmAction("Start " + what + " of \"" + title + "\"?", { title: "Start workspace?", accept: "Start" })) return;
-  button.disabled = true;
-  status("Starting " + title + " …");
-  try {
-    await api("sessions", { method: "POST", body: JSON.stringify({ workspace: ws.name, persistent: ws.persistent }) });
-    done("Started " + title + ".");
-    await loadSessions();
-  } catch (e) {
-    status(e.message, true);
-  } finally {
-    button.disabled = false;
-  }
-}
-
 // Workspace labels by workspace name, filled by loadWorkspaces. The console shows
 // these names, never the container name (session_id).
 const workspaceLabels = new Map();
@@ -136,6 +128,8 @@ function sessionName(s) {
 
 async function removeSession(s, button) {
   const keep = s.persistent ? " Your home folder is kept." : "";
+  // Someone who removes a session does not want one to be started for them.
+  autoStartAllowed = false;
   if (!await confirmAction("Remove " + sessionName(s) + "?" + keep, { title: "Remove session?", accept: "Remove", danger: true })) return;
   button.disabled = true;
   try {
@@ -148,37 +142,23 @@ async function removeSession(s, button) {
   }
 }
 
+let workspaceList = [];
+
 async function loadWorkspaces() {
   const list = await api("workspaces");
+  workspaceList = list;
   for (const ws of list) {
     workspaceLabels.set(ws.name, ws.label || ws.name);
     workspaceConnections.set(ws.name, ws.connection_name || ws.label || ws.name);
   }
   loadBackups(list).catch((e) => status(e.message, true));
-  const ul = $("workspaces");
-  ul.replaceChildren();
-  for (const ws of list) {
-    const title = ws.label || ws.name;
-    const button = el("button", { class: "primary", type: "button", text: "Start", "aria-label": "Start " + title });
-    button.addEventListener("click", () => startWorkspace(ws, button));
-    const purpose = ws.desktop ? "A Linux desktop for graphical apps." : ws.connection_name === "Terminal with Docker"
-      ? "A Linux shell that keeps your home folder and can also run Docker containers."
-      : ws.persistent
-      ? "A Linux shell that keeps your home folder between sessions."
-      : "A fresh Linux shell with nothing from your home folder. Deleted after " + (ws.idle_seconds ? Math.ceil(ws.idle_seconds / 60) + " minutes" : "the configured idle period") + " without use; useful for trying things or letting an AI run commands without touching your files.";
-    const text = [el("span", { class: "name", text: title })];
-    text.push(el("span", { class: "help", text: ws.description || purpose }));
-    text.push(el("span", { class: "meta", text: "Open WebUI connection: " + (ws.connection_name || ws.label || ws.name) }));
-    ul.append(el("li", { class: "workspace" }, [el("div", { class: "ws-text" }, text), button]));
-  }
-  $("workspaces-section").hidden = false;
 }
 
 async function loadSessions() {
   const list = await api("sessions");
   const ul = $("sessions");
   ul.replaceChildren();
-  if (list.length === 0) ul.append(el("li", { class: "meta", text: "No sessions." }));
+  if (list.length === 0) ul.append(el("li", { class: "meta", text: "No sessions. A workspace starts when you use it in Open WebUI." }));
   for (const s of list) {
     const remove = el("button", { class: "danger", type: "button", text: "Remove" });
     remove.addEventListener("click", () => removeSession(s, remove));
@@ -211,6 +191,35 @@ async function loadSessions() {
   }
   refreshPreviews();
   $("sessions-section").hidden = false;
+  autoStart();
+}
+
+// autoStart starts the first persistent workspace once per page load, when the
+// user has no running persistent session. It waits until the page is visible.
+let autoStartAllowed = true;
+async function autoStart() {
+  if (!autoStartAllowed) return;
+  if (document.visibilityState !== "visible") {
+    document.addEventListener("visibilitychange", autoStart, { once: true });
+    return;
+  }
+  autoStartAllowed = false;
+  const ws = workspaceList.find((w) => w.persistent);
+  if (!ws) return;
+  const title = ws.label || ws.name;
+  try {
+    // The list may be old when the page was in the background.
+    const sessions = await api("sessions");
+    if (sessions.some((s) => s.persistent && s.running)) return;
+    status("Starting " + title + " …");
+    await api("sessions", { method: "POST", body: JSON.stringify({ workspace: ws.name, persistent: true }) });
+    done("Started " + title + ".");
+    await loadSessions();
+  } catch (e) {
+    // 403: this user may not start it. The empty list says what to do.
+    if (e.status === 403) status("");
+    else status(e.message, true);
+  }
 }
 
 function terminalPreview(session) {
@@ -399,13 +408,13 @@ async function loadBackups(workspaces) {
       const when = fmtDate(sn.created);
       const restore = el("button", { type: "button", text: "Restore" });
       restore.addEventListener("click", async () => {
-        if (!await confirmAction("Restore the backup of " + when + "? The workspace stops. Files from the backup replace newer versions. Files created after the backup stay.", { title: "Restore backup?", accept: "Restore backup", danger: true })) return;
+        if (!await confirmAction("Restore the backup of " + when + "? The workspace stops and starts again by itself. Files from the backup replace newer versions. Files created after the backup stay.", { title: "Restore backup?", accept: "Restore backup", danger: true })) return;
         restore.disabled = true;
         status("Restoring …");
         try {
           await api("snapshots/" + encodeURIComponent(ws.name) + "/" + encodeURIComponent(sn.id) + "/restore", { method: "POST" });
+          done("Restored " + title + " from the backup of " + when + ". The workspace starts again by itself.");
           await loadSessions();
-          done("Restored " + title + " from the backup of " + when + ". The workspace starts again on its next use.");
         } catch (e) {
           status(e.message, true);
         } finally {
@@ -437,11 +446,176 @@ async function loadBackups(workspaces) {
   $("backups-section").hidden = !any;
 }
 
-async function loadAdmin() {
+// --- workspace entitlements ---------------------------------------------------
+// The JSON text is what gets saved. The form reads and writes the same object.
+let entState = { default: "allow", workspaces: {} };
+let entEditable = false;
+// Workspaces shown in the form: name to label, from the admin's own list plus
+// every name seen in the entitlements (label null). The admin's list leaves out
+// what the admin may not use.
+const entNames = new Map();
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+function entWrite() {
+  $("entitlements").value = JSON.stringify(entState, null, 2);
+  $("ent-error").textContent = "";
+}
+
+function entRow(name) {
+  const label = entNames.get(name);
+  const title = label && label !== name ? label + " (" + name + ")" : name;
+  const listed = hasOwn(entState.workspaces, name);
+  const select = el("select", { "aria-label": "Access to " + title }, [
+    el("option", { value: "default", text: "Default: " + (entState.default === "deny" ? "nobody" : "everyone who signs in") }),
+    el("option", { value: "groups", text: "Only these groups" }),
+  ]);
+  select.value = listed ? "groups" : "default";
+  select.disabled = !entEditable;
+  const li = el("li", { "data-workspace": name }, [
+    el("span", { class: "name", text: title }),
+    el("span", { class: "np-field" }, [select]),
+  ]);
+  const redraw = (focus) => {
+    const next = entRow(name);
+    li.replaceWith(next);
+    const target = next.querySelector(focus);
+    if (target) target.focus();
+  };
+  select.addEventListener("change", () => {
+    if (select.value === "groups") entState.workspaces[name] = [];
+    else delete entState.workspaces[name];
+    entWrite();
+    redraw("select");
+  });
+  if (label === null) li.append(el("span", { class: "meta", text: "Not in your workspace list: you have no access to it, or it no longer exists. The server does not save a name that no longer exists; choose Default to remove it." }));
+  if (!listed) return li;
+  const groups = entState.workspaces[name];
+  const chips = el("div", { class: "action-row" });
+  groups.forEach((group, i) => {
+    const remove = el("button", { type: "button", text: group + " ×", "aria-label": "Remove group " + group + " from " + title });
+    remove.disabled = !entEditable;
+    remove.addEventListener("click", () => { groups.splice(i, 1); entWrite(); redraw("input"); });
+    chips.append(remove);
+  });
+  if (!groups.length) chips.append(el("span", { class: "np-warn", text: "Add at least one group, or choose Default." }));
+  const input = el("input", { type: "text", spellcheck: "false", autocomplete: "off", placeholder: "Group name", "aria-label": "Group name for " + title });
+  const add = el("button", { type: "button", text: "Add group" });
+  input.disabled = add.disabled = !entEditable;
+  const commit = () => {
+    const group = input.value.trim();
+    if (!group) return;
+    if (!groups.includes(group)) groups.push(group);
+    entWrite();
+    redraw("input");
+  };
+  add.addEventListener("click", commit);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
+  li.append(el("div", { class: "ent-groups" }, [chips, el("div", { class: "action-row" }, [input, add])]));
+  return li;
+}
+
+function entRender() {
+  for (const name of Object.keys(entState.workspaces)) {
+    if (!entNames.has(name)) entNames.set(name, null);
+  }
+  $("ent-default").value = entState.default;
+  $("ent-default").disabled = $("ent-new").disabled = $("ent-add").disabled = !entEditable;
+  $("ent-rows").replaceChildren(...Array.from(entNames.keys(), entRow));
+}
+
+// entParse returns the object in the JSON text, or throws when the form cannot
+// show it. The server does the real validation.
+function entParse() {
+  const value = JSON.parse($("entitlements").value);
+  if (!isObject(value)) throw new Error("expected an object");
+  if (value.workspaces == null) value.workspaces = {};
+  if (!isObject(value.workspaces) || !Object.values(value.workspaces).every((g) => Array.isArray(g) && g.every((x) => typeof x === "string"))) {
+    throw new Error('"workspaces" must map each name to a list of group names');
+  }
+  return value;
+}
+
+async function loadEntitlements() {
   const ent = await api("admin/entitlements");
-  $("entitlements").value = JSON.stringify(ent.entitlements, null, 2);
-  $("entitlements").readOnly = !ent.editable;
-  $("save-entitlements").disabled = !ent.editable;
+  // An admin without a linked account has no workspace list; the stored names
+  // and "Add workspace" still work.
+  const list = await api("workspaces").catch(() => null);
+  entNames.clear();
+  for (const ws of list || []) entNames.set(ws.name, ws.label || ws.name);
+  entEditable = ent.editable !== false;
+  entState = ent.entitlements;
+  if (!entState.workspaces) entState.workspaces = {};
+  $("entitlements").readOnly = !entEditable;
+  $("save-entitlements").disabled = !entEditable;
+  $("ent-note").textContent = !entEditable ? "Read only: this server has no entitlements file." : list ? "" : "Your workspace list is not available. Only stored names are shown.";
+  $("ent-note").hidden = !$("ent-note").textContent;
+  entWrite();
+  entRender();
+}
+
+function initEntitlements() {
+  $("ent-default").addEventListener("change", () => {
+    entState.default = $("ent-default").value;
+    entWrite();
+    entRender();
+  });
+  const addName = () => {
+    const name = $("ent-new").value.trim();
+    if (!name) return;
+    if (!entNames.has(name)) entNames.set(name, name);
+    if (!hasOwn(entState.workspaces, name)) entState.workspaces[name] = [];
+    $("ent-new").value = "";
+    entWrite();
+    entRender();
+    Array.from($("ent-rows").children).find((r) => r.dataset.workspace === name).querySelector("input").focus();
+  };
+  $("ent-add").addEventListener("click", addName);
+  $("ent-new").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addName(); } });
+  $("entitlements").addEventListener("input", () => {
+    try {
+      entState = entParse();
+    } catch (e) {
+      $("ent-error").textContent = "The form does not show this text yet: " + e.message;
+      return;
+    }
+    $("ent-error").textContent = "";
+    entRender();
+  });
+  $("save-entitlements").addEventListener("click", saveEntitlements);
+}
+
+async function saveEntitlements() {
+  const what = "workspace entitlements";
+  // A group name that was typed but not added would be lost without notice.
+  if (Array.from($("ent-rows").querySelectorAll("input")).some((i) => i.value.trim())) {
+    $("ent-error").textContent = "Press Add group for the name you typed, or clear the field.";
+    return;
+  }
+  let body;
+  try {
+    body = JSON.parse($("entitlements").value);
+  } catch (e) {
+    status(what + ": not valid JSON (" + e.message + ")", true);
+    return;
+  }
+  if (!await confirmAction("Replace the " + what + " for everyone?", { title: "Save " + what + "?", accept: "Save" })) return;
+  const button = $("save-entitlements");
+  button.disabled = true;
+  try {
+    await api("admin/entitlements", { method: "PUT", body: JSON.stringify(body) });
+    done("Saved the " + what + ".");
+    // The network policy is not reloaded: it may have unsaved changes.
+    await Promise.all([loadEntitlements(), loadAudit(), loadWorkspaces().catch(() => {})]);
+  } catch (e) {
+    status(what + ": " + e.message, true);
+  } finally {
+    button.disabled = !entEditable;
+  }
+}
+
+async function loadNetpolicy() {
   try {
     setNetpolicy(await api("admin/netpolicy"));
   } catch (e) {
@@ -449,6 +623,11 @@ async function loadAdmin() {
     $("np-error").textContent = e.message;
     netpolicyLocked(true);
   }
+}
+
+async function loadAdmin() {
+  await loadEntitlements();
+  await loadNetpolicy();
   await loadAudit();
   $("admin-section").hidden = false;
 }
@@ -476,29 +655,6 @@ async function loadAudit() {
   }
 }
 
-function saver(button, field, path, what) {
-  $(button).addEventListener("click", async () => {
-    let body;
-    try {
-      body = JSON.parse($(field).value);
-    } catch (e) {
-      status(what + ": not valid JSON (" + e.message + ")", true);
-      return;
-    }
-    if (!await confirmAction("Replace the " + what + " for everyone?", { title: "Save " + what + "?", accept: "Save" })) return;
-    $(button).disabled = true;
-    try {
-      await api(path, { method: "PUT", body: JSON.stringify(body) });
-      done("Saved the " + what + ".");
-      await Promise.all([loadAdmin(), loadWorkspaces().catch(() => {})]);
-    } catch (e) {
-      status(what + ": " + e.message, true);
-    } finally {
-      $(button).disabled = false;
-    }
-  });
-}
-
 // Network policy editor: one row per DNS entry and per internal access rule.
 // The checks mirror internal/netpolicy for convenience only; the server stays
 // the authority and its error is shown as is.
@@ -520,17 +676,93 @@ function npRemove(row, what) {
   return b;
 }
 
+// npSaved is the policy the server has; npSavedForm is the form as it showed it.
+let npSaved = {};
+let npSavedForm = "";
+
+function npForm() {
+  const values = (id) => Array.from($(id).children, (row) => Array.from(row.querySelectorAll("input, select"), (n) => n.value.trim()));
+  return JSON.stringify([values("np-dns"), values("np-egress")]);
+}
+
+// ipv4Number returns an IPv4 address as a number, or null.
+function ipv4Number(s) {
+  return npValidIPv4(s) ? s.split(".").reduce((n, part) => n * 256 + Number(part), 0) : null;
+}
+
+// npCIDR splits an IPv4 network such as 10.0.0.0/24, or returns null.
+function npCIDR(s) {
+  const m = /^([0-9.]+)\/(\d{1,2})$/.exec(s);
+  return m && npValidIPv4(m[1]) && Number(m[2]) <= 32 ? { base: m[1], bits: Number(m[2]) } : null;
+}
+
+function cidrContains(cidr, ip) {
+  const net = npCIDR(cidr), a = ipv4Number(ip);
+  if (!net || a === null) return false;
+  const size = 2 ** (32 - net.bits);
+  return Math.floor(a / size) === Math.floor(ipv4Number(net.base) / size);
+}
+
+// Only private addresses are blocked and can be opened by a rule.
+function isPrivate(ip) {
+  return ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].some((net) => cidrContains(net, ip));
+}
+
+function npDNSNote(row, rules) {
+  const ip = row.np.ip.input.value.trim();
+  const note = row.np.note;
+  if (!isPrivate(ip) || rules.some((r) => cidrContains(r, ip))) {
+    note.replaceChildren();
+    return;
+  }
+  // Keep the button when nothing changed, so that it keeps the focus.
+  if (note.dataset.ip === ip && note.children.length) return;
+  note.dataset.ip = ip;
+  const allow = el("button", { type: "button", text: "Allow access", "aria-label": "Allow access to " + ip });
+  allow.addEventListener("click", () => {
+    addEgressRow({ cidr: ip + "/32", port: "" }).np.port.input.focus();
+  });
+  note.replaceChildren(el("span", { class: "np-warn", text: "No access rule covers " + ip + " yet." }), allow);
+}
+
+function npRuleNote(row, saved) {
+  const cidr = row.np.cidr.input.value.trim();
+  const portText = row.np.port.input.value.trim();
+  const net = npCIDR(cidr);
+  const port = Number(portText);
+  if (!net || !/^\d{1,5}$/.test(portText) || port > 65535) {
+    row.np.note.replaceChildren();
+    return;
+  }
+  const proto = row.np.sel.value;
+  const target = net.bits === 32 ? net.base : "the network " + cidr;
+  const where = port === 0 ? "every " + proto.toUpperCase() + " port" : proto.toUpperCase() + " port " + port;
+  const isSaved = saved.some((r) => r.cidr === cidr && r.port === port && r.proto === proto);
+  const lines = [el("p", { text: (isSaved ? "Workspaces may reach " : "After saving, workspaces may reach ") + target + " on " + where + "." })];
+  if (port === 0) lines.push(el("p", { class: "np-warn", text: "Warning: this opens every port." }));
+  if (net.bits < 24) lines.push(el("p", { class: "np-warn", text: "Warning: this network is larger than /24." }));
+  row.np.note.replaceChildren(...lines);
+}
+
 function npSync() {
   $("np-dns-empty").hidden = $("np-dns").children.length > 0;
   $("np-egress-empty").hidden = $("np-egress").children.length > 0;
+  const rows = Array.from($("np-egress").children);
+  const rules = rows.map((row) => row.np.cidr.input.value.trim());
+  for (const row of $("np-dns").children) npDNSNote(row, rules);
+  for (const row of rows) npRuleNote(row, npSaved.egress_allow || []);
+  const dirty = npForm() !== npSavedForm;
+  $("np-dirty").textContent = dirty ? "Unsaved changes" : "";
+  $("np-discard").disabled = !dirty;
 }
 
 function addDNSRow(entry) {
   const name = npInput("Name", entry.name || "", { placeholder: "files.internal" });
   const ip = npInput("IP address", entry.ip || "", { placeholder: "10.0.0.5" });
   const row = el("div", { class: "np-row", "data-kind": "dns" }, [name.field, ip.field]);
-  row.append(npRemove(row, "DNS entry"));
-  row.np = { name, ip };
+  const note = el("div", { class: "np-note" });
+  row.append(npRemove(row, "DNS entry"), note);
+  row.np = { name, ip, note };
   $("np-dns").append(row);
   npSync();
   return row;
@@ -543,8 +775,9 @@ function addEgressRow(rule) {
   sel.value = NP_PROTOS.includes(rule.proto) ? rule.proto : "tcp";
   const pmsg = el("span", { class: "np-msg", role: "alert" });
   const row = el("div", { class: "np-row", "data-kind": "egress" }, [cidr.field, port.field, npField("Protocol", sel, pmsg)]);
-  row.append(npRemove(row, "access rule"));
-  row.np = { cidr, port, sel };
+  const note = el("div", { class: "np-note" });
+  row.append(npRemove(row, "access rule"), note);
+  row.np = { cidr, port, sel, note };
   $("np-egress").append(row);
   npSync();
   return row;
@@ -554,8 +787,10 @@ function setNetpolicy(p) {
   $("np-dns").replaceChildren();
   $("np-egress").replaceChildren();
   $("np-error").textContent = "";
-  for (const e of (p && p.dns_entries) || []) addDNSRow(e);
-  for (const r of (p && p.egress_allow) || []) addEgressRow(r);
+  npSaved = p || {};
+  for (const e of npSaved.dns_entries || []) addDNSRow(e);
+  for (const r of npSaved.egress_allow || []) addEgressRow(r);
+  npSavedForm = npForm();
   npSync();
   netpolicyLocked(false);
 }
@@ -563,6 +798,7 @@ function setNetpolicy(p) {
 function netpolicyLocked(locked) {
   for (const n of $("netpolicy").querySelectorAll("input, select, button")) n.disabled = locked;
   $("save-netpolicy").disabled = locked;
+  if (locked) $("np-discard").disabled = true;
 }
 
 function npMark(f, text) {
@@ -624,6 +860,9 @@ function collectNetpolicy() {
 function initNetpolicy() {
   $("np-dns-add").addEventListener("click", () => addDNSRow({}).np.name.input.focus());
   $("np-egress-add").addEventListener("click", () => addEgressRow({}).np.cidr.input.focus());
+  $("netpolicy").addEventListener("input", npSync);
+  $("netpolicy").addEventListener("change", npSync);
+  $("np-discard").addEventListener("click", () => setNetpolicy(npSaved));
   $("save-netpolicy").addEventListener("click", async () => {
     $("np-error").textContent = "";
     const body = collectNetpolicy();
@@ -637,7 +876,8 @@ function initNetpolicy() {
     try {
       await api("admin/netpolicy", { method: "PUT", body: JSON.stringify(body) });
       done("Saved the network policy.");
-      await Promise.all([loadAdmin(), loadWorkspaces().catch(() => {})]);
+      // The reload enables the button again, or leaves it locked when it fails.
+      await Promise.all([loadNetpolicy(), loadAudit()]);
     } catch (e) {
       $("np-error").textContent = e.message;
       status("network policy: " + e.message, true);
@@ -647,7 +887,7 @@ function initNetpolicy() {
 }
 
 async function main() {
-  saver("save-entitlements", "entitlements", "admin/entitlements", "workspace entitlements");
+  initEntitlements();
   initNetpolicy();
   try {
     const me = await api("me");
