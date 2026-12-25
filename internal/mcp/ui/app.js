@@ -205,19 +205,6 @@ async function loadSessions() {
 // model's pixel coordinates then always match the screen.
 const DESKTOP_SIZES = ["1280x800", "1920x1080", "2560x1440"];
 
-// monitorSize proposes this monitor's size in device pixels, scaled down in
-// proportion to at most 2560x1600 and made even. It is null when the screen is
-// smaller than the smallest desktop, 1024x720.
-function monitorSize() {
-  const ratio = window.devicePixelRatio || 1;
-  const width = window.screen.width * ratio;
-  const height = window.screen.height * ratio;
-  const scale = Math.min(1, 2560 / width, 1600 / height);
-  const even = (n) => 2 * Math.floor(Math.round(n * scale) / 2);
-  const w = even(width), h = even(height);
-  return w >= 1024 && h >= 720 ? w + "x" + h : null;
-}
-
 // desktopSizeControl stays hidden when the server offers no choice.
 function desktopSizeControl(s) {
   const box = el("div", { class: "desktop-size", role: "group", "aria-label": "Desktop size of " + sessionName(s), hidden: "hidden" });
@@ -230,7 +217,6 @@ function desktopSizeControl(s) {
       select.append(option(size, size === info.default ? "default" : ""));
     }
     select.value = info.size;
-    const monitor = el("button", { type: "button", text: "Use this monitor's size" });
     const apply = el("button", { type: "button", text: "Apply" });
     const note = el("span", { class: "help", role: "status" });
     // A stored choice that equals the current default can be cleared: applying
@@ -238,21 +224,10 @@ function desktopSizeControl(s) {
     const redundant = info.chosen !== "" && info.chosen === info.default;
     const sync = () => { apply.disabled = select.value === info.size && !(redundant && select.value === info.default); };
     select.addEventListener("change", () => { note.textContent = ""; sync(); });
-    monitor.addEventListener("click", () => {
-      const size = monitorSize();
-      if (!size) {
-        note.textContent = "This screen is too small: a desktop needs at least 1024 × 720 pixels.";
-        return;
-      }
-      if (!Array.from(select.options).some((o) => o.value === size)) select.append(option(size, "this monitor"));
-      select.value = size;
-      note.textContent = "This monitor: " + size.replace("x", " × ") + ". Press Apply to use it.";
-      sync();
-    });
     if (redundant) note.textContent = "Your choice is the same as the default. Press Apply to follow the default from now on.";
     apply.addEventListener("click", () => setDesktopSize(s, path, select.value, info.size, apply));
     sync();
-    box.append(el("label", { for: id, text: "Desktop size" }), select, el("div", { class: "size-buttons" }, [monitor, apply]), note);
+    box.append(el("label", { for: id, text: "Desktop size" }), el("div", { class: "action-row" }, [select, apply]), note);
     box.hidden = false;
   }).catch(() => {});
   return box;

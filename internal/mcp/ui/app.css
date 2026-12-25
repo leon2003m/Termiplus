@@ -82,7 +82,6 @@ li.session-card > .session-actions { grid-column: 2; grid-row: 2; }
 .session-actions { display: grid; gap: 10px; }
 .desktop-size { display: grid; gap: 6px; justify-items: start; font-size: 13px; }
 .desktop-size select { font: inherit; max-width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
-.size-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .action-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .danger-zone { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--danger); border-radius: 6px; background: var(--zone-bg); font-size: 13px; }
 .danger-zone .action-row { justify-content: flex-start; }

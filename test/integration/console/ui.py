@@ -169,16 +169,11 @@ for dark in (False,True):
         assert js('return Array.from('+size+'.querySelectorAll("option"), o => o.value)')==['1280x800','1920x1080','2560x1440']
         assert js('return '+size+'.querySelector("option").textContent').endswith('(default)')
         apply='Array.from('+size+'.querySelectorAll("button")).find(b => b.textContent === "Apply")'
-        monitor='Array.from('+size+'.querySelectorAll("button")).find(b => b.textContent.startsWith("Use this"))'
         assert js('return '+apply+'.disabled')
-        # The monitor button only proposes: scaled down in proportion and even.
-        # wrappedJSObject: Firefox hides changes of a WebDriver script from the page.
-        screen='const w=window.wrappedJSObject||window;const set=(o,k,v)=>w.Object.defineProperty(o,k,{value:v,configurable:true});set(w,"devicePixelRatio",%s);set(w.screen,"width",%s);set(w.screen,"height",%s);return true'
-        js(screen % (1, 800, 600)); js(monitor+'.click(); return true')
-        assert 'too small' in js('return '+size+'.querySelector("[role=status]").textContent') and js('return '+apply+'.disabled')
-        js(screen % (2, 1920, 1200)); js(monitor+'.click(); return true')
-        assert js('return '+size+'.querySelector("select").value')=='2560x1600'
+        # Choosing a size alone changes nothing.
+        js('const s='+size+'.querySelector("select");s.value="2560x1440";s.dispatchEvent(new Event("change"));return true')
         assert posted==[] and not js('return '+apply+'.disabled'), posted
+        assert js('return '+size+'.querySelectorAll("button").length')==1
         screenshot('size')
         js(apply+'.click(); return true')
         wait('return !!document.querySelector("dialog[open]")')
@@ -188,8 +183,8 @@ for dark in (False,True):
         for _ in range(100):
             if posted:break
             time.sleep(.05)
-        assert posted==[('/ui/api/desktop-size/desktop',dict(size='2560x1600'))], posted
-        wait('return document.querySelector("#status").textContent.startsWith("Desktop size set to 2560 × 1600")')
+        assert posted==[('/ui/api/desktop-size/desktop',dict(size='2560x1440'))], posted
+        wait('return document.querySelector("#status").textContent.startsWith("Desktop size set to 2560 × 1440")')
         posted.clear()
 
         # A stored choice equal to the default can be cleared. It asks too:
