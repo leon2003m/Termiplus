@@ -55,7 +55,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers();self.wfile.write((ROOT / name).read_bytes())
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))))
+        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length',0))) or b'null')
         posted.append((self.path,body))
         self.send_response(403 if state['forbid'] else 200);self.send_header('Content-Type','application/json');self.end_headers()
         self.wfile.write(json.dumps(dict(error='forbidden') if state['forbid'] else dict()).encode())

@@ -39,7 +39,7 @@ summary { cursor: pointer; margin: 8px 0; font-size: 13px; }
 #ent-rows .np-field { flex: 0 1 22em; }
 .ent-groups { display: grid; gap: 8px; width: 100%; }
 .ent-groups input { font: inherit; color: var(--fg); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-.ent-new { align-items: end; margin-bottom: 4px; }
+.action-row.ent-new { align-items: end; margin-bottom: 4px; }
 textarea { display: block; width: 100%; font: 12px/1.4 ui-monospace, monospace; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); margin-bottom: 8px; }
 input.port { width: 6.5em; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); }
 .audit-wrap { overflow-x: auto; }
