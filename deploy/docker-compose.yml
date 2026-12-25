@@ -69,6 +69,7 @@ services:
       # with a clear message when homes cannot be deleted. Grants nothing.
       ALLOW_HOME_REMOVE: ${ALLOW_HOME_REMOVE:-}
       # Set both in deploy/.env. An idle workspace is stopped, not removed.
+      # MAX_RUNNING=0 means no limit.
       IDLE_TIMEOUT: ${IDLE_TIMEOUT:-30m}
       MAX_RUNNING: ${MAX_RUNNING:-50}
       # Exports (downloads, snapshots, archives) stop at EXPORT_MAX_BYTES, by

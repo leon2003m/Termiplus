@@ -21,8 +21,8 @@ Homes are Docker volumes, so a reset or a departure would otherwise destroy data
 - Id: UTC creation time, `20261016T221500Z`, with a suffix `-001`… inside one second. Ids sort in creation order and are never reused.
 - A create that would prune the oldest snapshot is refused (409) unless it carries `?prune=1`. The MCP server sends that only after the human confirmation, and the gateway checks it under the store lock, so overlapping creates cannot both prune.
 - Tar entries are `user/...`, the `exportHome` format. Restores go back through the [archive helper](../workspaces/archive-helper.md), which filters uploaded tars.
-- A snapshot restore stops the workspaces that use the home. Afterwards `serveHomeControl` starts the named workspace again (`restartPolicies`), also after a failed restore.
-- The gateway finishes a control `POST` (restore, wipe, reset) after the client disconnects (`finishPost` in `internal/gateway/control.go`). The console does the same in `internal/mcp/ui.go`.
+- A snapshot restore stops the workspaces that use the home. Afterwards `serveHomeControl` starts again only those it stopped (`importHome`, `restartPolicies`), also after a failed restore, and answers `restarted` if any ran. A departed user's restore starts nothing.
+- The gateway finishes a control `POST` (restore, wipe, reset) after the client disconnects (`finishPost` in `internal/gateway/control.go`), but not `user/archive` and `user/restore`. The console does the same in `internal/mcp/ui.go`.
 - Snapshots and departed archives share export admission and byte limits: one running or queued export per user, global export slots, a deadline, and (when configured) caps on raw tar bytes and cumulative logical member sizes. Oversized sparse members are refused before reading their body.
 - Snapshot list, download, delete and restore are refused (404) while the home volume exists with another user's owner label; a failed volume check answers 502. An absent volume passes, so snapshots stay reachable after the home is gone.
 - Without `BACKUP_DIR`, snapshots, user archives and departed handling answer "not configured". The MCP overlay sets it to `/data/backups`.

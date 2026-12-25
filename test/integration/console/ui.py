@@ -17,7 +17,7 @@ ROOT = pathlib.Path('/tmp/console-ui')
 NOW = datetime.datetime.now(datetime.timezone.utc).isoformat()
 EXPIRY = (datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(minutes=8)).isoformat()
 workspaces = [dict(name='shell', label='Terminal', persistent=True, idle_seconds=900),
-    dict(name='temp', label='Temporary terminal', persistent=False, idle_seconds=900),
+    dict(name='temp', label='Temporary terminal', description='A sandbox for quick tests.', persistent=False, idle_seconds=900),
     dict(name='docker', label='Terminal with Docker', connection_name='Terminal with Docker', persistent=True, idle_seconds=900),
     dict(name='desktop', label='Desktop', desktop=True, persistent=True)]
 sessions = [dict(session_id='terminal',workspace='temp',persistent=False,running=True,
@@ -25,7 +25,7 @@ sessions = [dict(session_id='terminal',workspace='temp',persistent=False,running
     dict(session_id='desktop',workspace='desktop',persistent=True,running=True,desktop=True)]
 posted = []
 # What the stub answers; the admin and automatic start checks change it.
-state = dict(roles=[], sessions=sessions, forbid=False)
+state = dict(roles=[], sessions=sessions, forbid=False, slow_lookup=False, lookups=0)
 admin = {
     'entitlements': dict(editable=True, entitlements=dict(default='allow', workspaces=dict(docker=['devs'], gone=['ops']))),
     'netpolicy': dict(dns_entries=[dict(name='files.internal', ip='10.0.0.5')], egress_allow=[]),
@@ -41,7 +41,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = None
         if path == '/ui/api/me': data = dict(linked=True,roles=state['roles'])
         elif path == '/ui/api/workspaces': data = workspaces
-        elif path == '/ui/api/sessions': data = state['sessions']
+        elif path == '/ui/api/sessions':
+            data = state['sessions'];state['lookups']+=1
+            # Holds the lookup of the automatic start, which follows the first list.
+            if state['slow_lookup'] and state['lookups']>1: time.sleep(1.5)
         elif path.startswith('/ui/api/admin/'): data = admin[path.removeprefix('/ui/api/admin/')]
         elif path.startswith('/ui/api/'): data = dict(snapshots=[],keep=3)
         if data is not None:
@@ -162,6 +165,20 @@ for dark in (False,True):
         time.sleep(.3)
         assert len(starts())==1, posted
 
+        # Remove also cancels a start that still waits for its session lookup.
+        posted.clear();state.update(slow_lookup=True,lookups=0);load()
+        wait('return !!document.querySelector("[data-session=terminal]")')
+        assert js('return document.querySelector("[data-session=terminal] .workspace-description").textContent')=='A sandbox for quick tests.'
+        for _ in range(100):
+            if state['lookups']>1:break
+            time.sleep(.05)
+        js('document.querySelectorAll("[data-session=terminal] .action-row button")[1].click(); return true')
+        wait('return !!document.querySelector("dialog[open]")')
+        js('document.querySelector("dialog button").click(); return true')
+        time.sleep(2)
+        assert state['lookups']>1 and starts()==[], posted
+        state['slow_lookup']=False
+
         # A refused start stays quiet and keeps the text of the empty list.
         posted.clear();state.update(sessions=[],forbid=True);load()
         for _ in range(100):
@@ -174,6 +191,13 @@ for dark in (False,True):
         posted.clear();state.update(roles=['termiplus-admin'],sessions=sessions,forbid=False);load()
         wait('return !document.querySelector("#admin-section").hidden')
         assert js('return document.querySelectorAll("#ent-rows > li").length')==5
+        # A typed group name survives a redraw of the form.
+        typed='document.querySelector("[data-workspace=docker] input")'
+        js('const i = '+typed+'; i.value = "draft"; i.dispatchEvent(new Event("input", {bubbles: true})); return true')
+        for value in ('deny','allow'):
+            js('const s = document.querySelector("#ent-default"); s.value = "'+value+'"; s.dispatchEvent(new Event("change")); return true')
+            assert js('return '+typed+'.value')=='draft'
+        js('const i = '+typed+'; i.value = ""; i.dispatchEvent(new Event("input", {bubbles: true})); return true')
         js('const s = document.querySelector("[data-workspace=shell] select"); s.value = "groups"; s.dispatchEvent(new Event("change")); return true')
         js('const r = document.querySelector("[data-workspace=shell]"); r.querySelector("input").value = "staff"; Array.from(r.querySelectorAll("button")).find(b => b.textContent === "Add group").click(); return true')
         screenshot('admin')

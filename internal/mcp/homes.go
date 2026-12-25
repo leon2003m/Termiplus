@@ -248,7 +248,16 @@ func (s *Server) manageSnapshots(ctx context.Context, p Principal, args map[stri
 			out["download_url"] = s.downloadURL(ws, id)
 		}
 	case "restore":
-		out["note"] = "the workspace's containers were stopped; files from the snapshot were written back (files created since then stay); the next use starts it again"
+		note := "files from the snapshot were written back (files created since then stay); "
+		switch restarted, ok := out["restarted"].(bool); {
+		case !ok:
+			note += "no workspace was running, so none was started; the next use starts it"
+		case restarted:
+			note += "the workspace's containers were stopped for this and run again"
+		default:
+			note += "the workspace's containers were stopped and at least one could not be started again; the next use tries again"
+		}
+		out["note"] = note
 	}
 	return out, nil
 }
@@ -338,7 +347,7 @@ func (s *Server) homeTools() []tool {
 		},
 		{
 			name:        "manage_snapshots",
-			description: "Snapshots of the home (/home/user) of one of your persistent workspaces: list them (with download links), create one now, restore one (writes its files back; restarts the workspace) or delete one. Restore and delete require explicit human confirmation. A few snapshots per home are kept; the oldest go first.",
+			description: "Snapshots of the home (/home/user) of one of your persistent workspaces: list them (with download links), create one now, restore one (writes its files back; a running workspace is restarted) or delete one. Restore and delete require explicit human confirmation. A few snapshots per home are kept; the oldest go first.",
 			inputSchema: `{"type":"object","properties":{"action":{"type":"string","enum":["list","create","restore","delete"]},"workspace":{"type":"string"},"snapshot_id":{"type":"string"}},"required":["action","workspace"],"additionalProperties":true}`,
 			destructive: true,
 			gate:        s.snapshotsGate,

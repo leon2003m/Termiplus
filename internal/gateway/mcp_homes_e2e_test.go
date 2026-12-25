@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -666,5 +667,119 @@ func TestWipeFinishesAfterTheClientLeft(t *testing.T) {
 	}
 	if _, list := h.control(t, http.MethodGet, "workspaces/default/home/snapshots", testControlKey, "alice", ""); !strings.Contains(list, `"id"`) {
 		t.Errorf("no backup was made: %s", list)
+	}
+}
+
+// A restore starts again what it stopped, and nothing else: a user without the
+// persist role must not get a workspace from it.
+func TestRestoreStartsOnlyWhatItStopped(t *testing.T) {
+	const name = "default"
+	for _, tc := range []struct {
+		state, backup string
+		code          int
+		restarted     string // the JSON field, or "" when it must be absent
+	}{
+		{"running", "good", http.StatusOK, `"restarted":true`},
+		{"stopped", "good", http.StatusOK, ""},
+		{"absent", "good", http.StatusOK, ""},
+		{"running", "not gzip", http.StatusBadGateway, ""},
+		{"running", "broken tar", http.StatusBadGateway, ""},
+		{"stopped", "broken tar", http.StatusBadGateway, ""},
+		{"absent", "broken tar", http.StatusBadGateway, ""},
+		{"running", "start fails", http.StatusOK, `"restarted":false`},
+	} {
+		t.Run(tc.state+"/"+tc.backup, func(t *testing.T) {
+			h := newHarness(t, withBackups(t, 3, false))
+			if code, b := h.get(t, "/files/cwd", "alice", testAPIKey); code != http.StatusOK {
+				t.Fatalf("%d %s", code, b)
+			}
+			ctr, vol := naming.Container("alice", name), naming.Volume("alice", name)
+			snaps := "workspaces/" + name + "/home/snapshots"
+			code, body := h.control(t, http.MethodPost, snaps, testControlKey, "alice", "")
+			var snap Backup
+			if code != http.StatusCreated || json.Unmarshal([]byte(body), &snap) != nil {
+				t.Fatalf("snapshot: %d %s", code, body)
+			}
+			if tc.backup == "not gzip" || tc.backup == "broken tar" {
+				data := []byte("not gzip")
+				if tc.backup == "broken tar" {
+					var buf bytes.Buffer
+					zw := gzip.NewWriter(&buf)
+					_, _ = zw.Write(bytes.Repeat([]byte("x"), 1024))
+					_ = zw.Close()
+					data = buf.Bytes()
+				}
+				dir, err := h.g.backups.homeDir(kindSnapshot, vol)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, snap.ID+".tar.gz"), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.docker.mu.Lock()
+			switch tc.state {
+			case "stopped":
+				h.docker.ctrs[ctr].running = false
+			case "absent":
+				delete(h.docker.ctrs, ctr)
+			}
+			h.docker.files[vol] = map[string]string{"now": "1"}
+			creates, starts := h.docker.creates, h.docker.starts
+			h.docker.mu.Unlock()
+			if tc.backup == "start fails" {
+				h.failNext("POST /containers/"+ctr+"/start", 1)
+			}
+
+			code, body = h.control(t, http.MethodPost, snaps+"/"+snap.ID+"/restore", testControlKey, "alice", "")
+			if code != tc.code {
+				t.Fatalf("restore: %d %s", code, body)
+			}
+			if tc.restarted == "" && strings.Contains(body, "restarted") || !strings.Contains(body, tc.restarted) {
+				t.Errorf("answer %s, want %q", body, tc.restarted)
+			}
+			h.docker.mu.Lock()
+			defer h.docker.mu.Unlock()
+			ct := h.docker.ctrs[ctr]
+			switch tc.state {
+			case "running":
+				if want := tc.backup != "start fails"; ct == nil || ct.running != want {
+					t.Errorf("running after the restore must be %v", want)
+				}
+			case "stopped":
+				if ct == nil || ct.running || h.docker.starts != starts {
+					t.Error("a stopped workspace was started")
+				}
+			case "absent":
+				// The archive helper is created, but never the workspace.
+				if ct != nil || h.docker.starts != starts {
+					t.Errorf("a workspace was created or started (creates %d -> %d)", creates, h.docker.creates)
+				}
+			}
+			if code != http.StatusOK && h.docker.files[vol]["now"] != "1" {
+				t.Errorf("home changed by a failed restore: %v", h.docker.files[vol])
+			}
+		})
+	}
+}
+
+// The MCP server keeps the books for user/archive and user/restore and may be
+// cancelled on its own: those stop with the client, other changes finish.
+func TestFinishPostSkipsUserPaths(t *testing.T) {
+	for path, detached := range map[string]bool{
+		"user/archive":                      false,
+		"user/restore":                      false,
+		"sessions/x/wipe-home":              true,
+		"sessions/x/reset":                  true,
+		"workspaces/default/home/snapshots": true,
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r := httptest.NewRequest(http.MethodPost, controlPrefix+path, nil).WithContext(ctx)
+		out, done := finishPost(r)
+		if got := out.Context().Err() == nil; got != detached {
+			t.Errorf("%s: detached %v, want %v", path, got, detached)
+		}
+		done()
 	}
 }

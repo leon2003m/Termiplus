@@ -120,7 +120,7 @@ func (g *Gateway) serveHomes(w http.ResponseWriter, r *http.Request, rest string
 	case sub == "archive" && r.Method == http.MethodGet:
 		g.exportHome(w, r, userID, home)
 	case sub == "archive" && r.Method == http.MethodPut:
-		if err := g.mgr.importHome(r.Context(), userID, home, r.Body); err != nil {
+		if _, err := g.mgr.importHome(r.Context(), userID, home, r.Body); err != nil {
 			log.Printf("admin: import home %q of %q: %q", home, userID, err)
 			httpError(w, http.StatusBadGateway, "could not restore the home")
 			return

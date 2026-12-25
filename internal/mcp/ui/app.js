@@ -28,15 +28,15 @@ async function api(path, options) {
     opts.headers["X-Termiplus-UI"] = "1";
     opts.headers["Content-Type"] = "application/json";
   }
-  let resp;
+  let resp, text;
   try {
     resp = await fetch("api/" + path, opts);
+    text = await resp.text();
   } catch (e) {
-    // The server finishes a started change also without this connection.
-    if (opts.method === "POST") throw new Error("The connection was lost. The server finishes the action. Wait a minute, then reload this page to see the result.");
+    // The outcome of a change is unknown without the answer.
+    if (opts.method === "POST") throw new Error("The connection was lost. The server may have finished the action. Reload this page and check before you try again.");
     throw e;
   }
-  const text = await resp.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
   if (!resp.ok) {
@@ -130,6 +130,7 @@ async function removeSession(s, button) {
   const keep = s.persistent ? " Your home folder is kept." : "";
   // Someone who removes a session does not want one to be started for them.
   autoStartAllowed = false;
+  autoStartCancelled = true;
   if (!await confirmAction("Remove " + sessionName(s) + "?" + keep, { title: "Remove session?", accept: "Remove", danger: true })) return;
   button.disabled = true;
   try {
@@ -164,8 +165,10 @@ async function loadSessions() {
     remove.addEventListener("click", () => removeSession(s, remove));
     const reset = el("button", { type: "button", text: "Reset" });
     reset.addEventListener("click", () => resetSession(s, reset));
+    const description = (workspaceList.find((w) => w.name === s.workspace) || {}).description;
     const actions = [
       el("div", { class: "action-row" }, [reset, remove]),
+      ...(description ? [el("span", { class: "help workspace-description", text: description })] : []),
       el("span", { class: "help", text: "Use the " + (workspaceConnections.get(s.workspace) || sessionName(s)) + " connection in Open WebUI. Desktop, browser, files and app previews are available there." }),
     ];
     if (s.persistent && homeRemoveEnabled) {
@@ -197,6 +200,8 @@ async function loadSessions() {
 // autoStart starts the first persistent workspace once per page load, when the
 // user has no running persistent session. It waits until the page is visible.
 let autoStartAllowed = true;
+// Set by Remove; also stops a start that still waits for its sessions lookup.
+let autoStartCancelled = false;
 async function autoStart() {
   if (!autoStartAllowed) return;
   if (document.visibilityState !== "visible") {
@@ -211,6 +216,7 @@ async function autoStart() {
     // The list may be old when the page was in the background.
     const sessions = await api("sessions");
     if (sessions.some((s) => s.persistent && s.running)) return;
+    if (autoStartCancelled) return;
     status("Starting " + title + " …");
     await api("sessions", { method: "POST", body: JSON.stringify({ workspace: ws.name, persistent: true }) });
     done("Started " + title + ".");
@@ -408,12 +414,12 @@ async function loadBackups(workspaces) {
       const when = fmtDate(sn.created);
       const restore = el("button", { type: "button", text: "Restore" });
       restore.addEventListener("click", async () => {
-        if (!await confirmAction("Restore the backup of " + when + "? The workspace stops and starts again by itself. Files from the backup replace newer versions. Files created after the backup stay.", { title: "Restore backup?", accept: "Restore backup", danger: true })) return;
+        if (!await confirmAction("Restore the backup of " + when + "? A running workspace stops and starts again. Files from the backup replace newer versions. Files created after the backup stay.", { title: "Restore backup?", accept: "Restore backup", danger: true })) return;
         restore.disabled = true;
         status("Restoring …");
         try {
-          await api("snapshots/" + encodeURIComponent(ws.name) + "/" + encodeURIComponent(sn.id) + "/restore", { method: "POST" });
-          done("Restored " + title + " from the backup of " + when + ". The workspace starts again by itself.");
+          const res = await api("snapshots/" + encodeURIComponent(ws.name) + "/" + encodeURIComponent(sn.id) + "/restore", { method: "POST" });
+          await afterRestore(ws, "Restored " + title + " from the backup of " + when + ".", res && res.restarted);
           await loadSessions();
         } catch (e) {
           status(e.message, true);
@@ -446,6 +452,21 @@ async function loadBackups(workspaces) {
   $("backups-section").hidden = !any;
 }
 
+// afterRestore says what happened to the workspace. restarted is absent when
+// none was running: then start it the normal way, which checks the role.
+async function afterRestore(ws, restored, restarted) {
+  if (restarted === true) return done(restored + " The workspace runs again.");
+  if (restarted === false) return status(restored + " The workspace could not start. Use it in Open WebUI or reload this page.", true);
+  status(restored + " Starting the workspace …");
+  try {
+    await api("sessions", { method: "POST", body: JSON.stringify({ workspace: ws.name, persistent: true }) });
+    done(restored + " The workspace is started.");
+  } catch (e) {
+    if (e.status === 403) done(restored);
+    else status(restored + " The workspace could not start: " + e.message, true);
+  }
+}
+
 // --- workspace entitlements ---------------------------------------------------
 // The JSON text is what gets saved. The form reads and writes the same object.
 let entState = { default: "allow", workspaces: {} };
@@ -454,6 +475,8 @@ let entEditable = false;
 // every name seen in the entitlements (label null). The admin's list leaves out
 // what the admin may not use.
 const entNames = new Map();
+// Group names typed but not yet added, by workspace: a redraw keeps them.
+const entDrafts = new Map();
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -485,7 +508,7 @@ function entRow(name) {
   };
   select.addEventListener("change", () => {
     if (select.value === "groups") entState.workspaces[name] = [];
-    else delete entState.workspaces[name];
+    else { delete entState.workspaces[name]; entDrafts.delete(name); }
     entWrite();
     redraw("select");
   });
@@ -503,10 +526,13 @@ function entRow(name) {
   const input = el("input", { type: "text", spellcheck: "false", autocomplete: "off", placeholder: "Group name", "aria-label": "Group name for " + title });
   const add = el("button", { type: "button", text: "Add group" });
   input.disabled = add.disabled = !entEditable;
+  input.value = entDrafts.get(name) || "";
+  input.addEventListener("input", () => entDrafts.set(name, input.value));
   const commit = () => {
     const group = input.value.trim();
     if (!group) return;
     if (!groups.includes(group)) groups.push(group);
+    entDrafts.delete(name);
     entWrite();
     redraw("input");
   };
@@ -543,6 +569,7 @@ async function loadEntitlements() {
   // and "Add workspace" still work.
   const list = await api("workspaces").catch(() => null);
   entNames.clear();
+  entDrafts.clear();
   for (const ws of list || []) entNames.set(ws.name, ws.label || ws.name);
   entEditable = ent.editable !== false;
   entState = ent.entitlements;
@@ -720,7 +747,9 @@ function npDNSNote(row, rules) {
   note.dataset.ip = ip;
   const allow = el("button", { type: "button", text: "Allow access", "aria-label": "Allow access to " + ip });
   allow.addEventListener("click", () => {
-    addEgressRow({ cidr: ip + "/32", port: "" }).np.port.input.focus();
+    const added = addEgressRow({ cidr: ip + "/32", port: "" });
+    npSync();
+    added.np.port.input.focus();
   });
   note.replaceChildren(el("span", { class: "np-warn", text: "No access rule covers " + ip + " yet." }), allow);
 }
@@ -756,6 +785,7 @@ function npSync() {
   $("np-discard").disabled = !dirty;
 }
 
+// The add*Row callers run npSync once, after all their rows are there.
 function addDNSRow(entry) {
   const name = npInput("Name", entry.name || "", { placeholder: "files.internal" });
   const ip = npInput("IP address", entry.ip || "", { placeholder: "10.0.0.5" });
@@ -764,7 +794,6 @@ function addDNSRow(entry) {
   row.append(npRemove(row, "DNS entry"), note);
   row.np = { name, ip, note };
   $("np-dns").append(row);
-  npSync();
   return row;
 }
 
@@ -779,7 +808,6 @@ function addEgressRow(rule) {
   row.append(npRemove(row, "access rule"), note);
   row.np = { cidr, port, sel, note };
   $("np-egress").append(row);
-  npSync();
   return row;
 }
 
@@ -858,8 +886,8 @@ function collectNetpolicy() {
 }
 
 function initNetpolicy() {
-  $("np-dns-add").addEventListener("click", () => addDNSRow({}).np.name.input.focus());
-  $("np-egress-add").addEventListener("click", () => addEgressRow({}).np.cidr.input.focus());
+  $("np-dns-add").addEventListener("click", () => { const row = addDNSRow({}); npSync(); row.np.name.input.focus(); });
+  $("np-egress-add").addEventListener("click", () => { const row = addEgressRow({}); npSync(); row.np.cidr.input.focus(); });
   $("netpolicy").addEventListener("input", npSync);
   $("netpolicy").addEventListener("change", npSync);
   $("np-discard").addEventListener("click", () => setNetpolicy(npSaved));

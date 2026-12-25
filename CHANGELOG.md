@@ -35,8 +35,10 @@ All notable changes to this project are documented here. The format is based on 
 - The network policy in the console explains what is allowed and what is
   blocked, shows each rule as a sentence, and offers a rule for a DNS entry that
   has none.
-- A workspace starts by itself after a restore. You do not have to use it in
-  Open WebUI first.
+- A workspace that ran before a restore runs again after it, also when the
+  restore fails. If none ran, the console starts one, if you may start it. The
+  `manage_snapshots` tool never starts a workspace that was not running.
+- The session cards in the console show the workspace description.
 - Set `IDLE_TIMEOUT` and `MAX_RUNNING` in `deploy/.env`. Before, the Compose
   file fixed them to 30 minutes and 50 workspaces. These stay the defaults.
 - The console has no "Start a workspace" section any more.
