@@ -227,6 +227,12 @@ sudo systemctl enable --now termiplus-portlock.service
 sudo cp termiplus-firewall-boot.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable termiplus-firewall-boot.service
+#    Full rules at once: this unit runs firewall.sh as soon as Docker is up,
+#    after a reboot and after a Docker restart. Without it, the boot guard
+#    blocks the sandboxes until another unit applies the rules:
+sudo cp termiplus-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable termiplus-firewall.service
 ```
 
 7. In Open WebUI, go to Admin Settings → Integrations → Open Terminal. Add a connection:

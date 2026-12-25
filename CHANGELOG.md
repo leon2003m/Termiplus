@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Fixed
+
+- The install steps now include `termiplus-firewall.service`. This unit
+  applies the full firewall rules as soon as Docker starts.
+
 ## [1.3.1] - 2026-12-22
 
 ### Upgrade notes
