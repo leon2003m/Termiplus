@@ -85,6 +85,8 @@ test-deploy: ## setup-alpha.sh, live-update.sh (stub docker) and release image o
 	test/deploy/test_setup_alpha.sh
 	test/deploy/test_live_update_backup.sh
 	test/deploy/test_live_update_cpus.sh
+	test/deploy/test_live_update_auth.sh
+	test/deploy/test_live_update_firewall.sh
 	test/deploy/test_compose_images.sh
 
 lint: fmt-check vet staticcheck ## Go linters

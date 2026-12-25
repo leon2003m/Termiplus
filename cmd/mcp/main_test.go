@@ -1,11 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
+	"time"
 
 	"termiplus/internal/mcp"
 )
@@ -76,32 +81,101 @@ func TestMainHandlerPeerFilter(t *testing.T) {
 	}
 }
 
-// The container healthcheck runs inside the mcp container, so the peer filter
-// of proxy mode refuses its HTTP requests. The check must pass anyway while the
-// listener accepts connections, and fail when nothing listens.
-func TestHealthcheckPassesBehindPeerFilter(t *testing.T) {
-	t.Setenv("MCP_AUTH", "proxy")
-	t.Setenv("MCP_TRUSTED_PEER", "")
-	h := mainHandler(http.NotFoundHandler())
-	h.(*mcp.PeerFilter).Lookup = func(context.Context, string) ([]net.IPAddr, error) {
-		return []net.IPAddr{{IP: net.ParseIP("10.0.0.2")}}, nil
-	}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	resp, err := http.Get(srv.URL + "/healthz")
+// startMCP runs main() in a child process on a free loopback port and waits
+// until it listens. The child is stopped when the test ends.
+func startMCP(t *testing.T, env map[string]string) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("loopback request: %d, want 401 (the filter must stay strict)", resp.StatusCode)
+	addr := l.Addr().String()
+	l.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStartupChild$")
+	cmd.Env = []string{"TP_TEST_CHILD=1", "PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LISTEN_ADDR=" + addr}
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	env := map[string]string{"TP_TEST_HEALTHCHECK": "1", "LISTEN_ADDR": srv.Listener.Addr().String()}
-	if out, err := runMCPChild(t, env, nil); err != nil {
-		t.Errorf("listening: %v\n%s", err, out)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
-	srv.Close()
-	if out, err := runMCPChild(t, env, nil); err == nil {
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			c.Close()
+			return addr
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("mcp did not listen: %v\n%s", err, out.String())
+		}
+	}
+}
+
+// The container healthcheck asks the running server over loopback: it fails
+// while a peer does not resolve or the gateway is down, and the peer filter
+// still refuses every other loopback request.
+func TestHealthcheck(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer gateway.Close()
+	// mcp needs the gateway to start, so this one stops afterwards.
+	stopping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer stopping.Close()
+
+	proxy := func(peer, gatewayURL string) map[string]string {
+		env := mcpProxyBase(t)
+		delete(env, "LISTEN_ADDR")
+		delete(env, "MCP_STUB_BACKEND")
+		env["MCP_TRUSTED_PEER"] = peer
+		env["GATEWAY_URL"] = gatewayURL
+		return env
+	}
+	dev := map[string]string{
+		"CONTROL_API_KEY": mcpTestKey,
+		"MCP_AUTH":        "dev",
+		"MCP_DEV_TOKEN":   mcpTestKey,
+		"GATEWAY_URL":     gateway.URL,
+	}
+	uiPeerMissing := proxy("localhost", gateway.URL)
+	uiPeerMissing["UI_LISTEN_ADDR"] = "127.0.0.1:0"
+	uiPeerMissing["UI_TRUSTED_PEER"] = "desk.invalid"
+
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		want string // empty: healthy
+	}{
+		{"proxy mode", proxy("localhost", gateway.URL), ""},
+		{"dev mode needs no peer", dev, ""},
+		{"MCP peer does not resolve", proxy("oidc.invalid", gateway.URL), `"oidc.invalid" does not resolve`},
+		{"console peer does not resolve", uiPeerMissing, `"desk.invalid" does not resolve`},
+		{"gateway stopped", proxy("localhost", stopping.URL), "gateway health path is not reachable"},
+	} {
+		addr := startMCP(t, c.env)
+		if c.env["GATEWAY_URL"] == stopping.URL {
+			stopping.Close()
+		}
+		check := map[string]string{"TP_TEST_HEALTHCHECK": "1", "LISTEN_ADDR": addr}
+		out, err := runMCPChild(t, check, nil)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v\n%s", c.name, err, out)
+		case c.want != "" && (err == nil || !strings.Contains(out, c.want)):
+			t.Errorf("%s: err %v, output %q, want %q", c.name, err, out, c.want)
+		}
+		if strings.Contains(out, mcpTestKey) {
+			t.Errorf("%s: the health answer holds a key", c.name)
+		}
+	}
+	// Nothing listens.
+	if out, err := runMCPChild(t, map[string]string{"TP_TEST_HEALTHCHECK": "1", "LISTEN_ADDR": stopping.Listener.Addr().String()}, nil); err == nil {
 		t.Errorf("port closed: healthcheck passed\n%s", out)
 	}
 }

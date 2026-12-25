@@ -92,7 +92,11 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
     user: "65532:65532"
+    # "started", not "healthy": mcp is healthy only when this container's name
+    # resolves, so waiting for its health would be a cycle.
     depends_on: [mcp]
+    # No healthcheck: the image holds only the oauth2-proxy binary (no shell,
+    # no HTTP client). deploy/live-update.sh checks the 401 from outside.
     command:
       - --provider=oidc
       - --oidc-issuer-url=${MCP_OIDC_ISSUER_URL:?set MCP_OIDC_ISSUER_URL}
@@ -130,6 +134,15 @@ services:
     user: "65534:65534"
     depends_on:
       gateway: { condition: service_healthy }
+    # Healthy means: the sign-in proxies' names resolve and the gateway
+    # answers. mcp-oidc starts after mcp and may restart until the OIDC issuer
+    # is up, so failures in the first two minutes do not count.
+    healthcheck:
+      test: ["CMD", "/mcp", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
     environment:
       MCP_AUTH: proxy
       GATEWAY_URL: http://gateway:8080

@@ -161,7 +161,7 @@ After the bump commit, the script checks the worktree. The checks and the E2E ru
 
 `FORGE_API` and `NOTIFY` must authenticate by themselves. Never put a token in the config file. The script writes no secret to the log or to messages. It writes no command line from the config file to the log or to messages. The log and the messages can hold paths (for example the artifact directory), thresholds (for example `MIN_MEM_GB`) and the `IDLE_USER` name.
 
-The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR`, `COMPOSE_FILES`, `REGISTRY`, `TAG`, `BACKUP_DIR`, `BACKUP_FILES`, `HEALTH_PROBE`, `HEALTH_EXPECT`, `HEALTH_RETRIES`, `HEALTH_INTERVAL`, `FIREWALL_TIMER`, `SUDO`, `OWUI_CONTAINER`.
+The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR`, `COMPOSE_FILES`, `REGISTRY`, `TAG`, `BACKUP_DIR`, `BACKUP_FILES`, `HEALTH_PROBE`, `HEALTH_EXPECT`, `HEALTH_RETRIES`, `HEALTH_INTERVAL`, `FIREWALL_TIMER`, `SUDO`, `OWUI_CONTAINER`, `AUTH_PROBE`, `FIREWALL_INSTALL`, `EGRESS_RULES_FILE`, `DNS_UPSTREAM`, `FORWARDER_IP`. The header of the script explains each key.
 
 ## Deploy and rollback
 
@@ -174,10 +174,11 @@ Before the first step, `deploy/live-update.sh` compares CPU numbers. The script 
 3. Check out the commit in `LIVE_DIR` (detached).
 4. Build gateway, sockproxy, mcp, terminal and desktop. Build dns-forwarder only if `deploy/dns-forwarder` changed.
 5. Run `docker compose up -d --no-build --remove-orphans`.
-6. Run `firewall.sh --if-needed`. The script does not change `firewall.sh`.
+6. Run `firewall.sh --if-needed`. The script does not change `firewall.sh`. With `FIREWALL_INSTALL`, it first installs the script of the deployed commit at that path and runs that copy. See [Run the firewall from a root-owned copy](admin-hardening.md#run-the-firewall-from-a-root-owned-copy).
 7. Run the health checks. The script tries 30 times, 5 seconds apart (`HEALTH_RETRIES`, `HEALTH_INTERVAL`). A health check passes in these cases:
    - All project containers run, or ended with exit code 0.
-   - A container that has a healthcheck is healthy.
+   - A container that has a healthcheck is healthy. The `mcp` container is healthy only when the names of its sign-in proxies resolve and the gateway answers.
+   - If the stack has `mcp-auth`, a request without a token through it answers 401. If it has `desk-auth`, a request without a cookie answers 302, 401 or 403. The host asks the containers at their own addresses with `curl`. No port is published for this. `AUTH_PROBE=0` turns the check off, for hosts that cannot reach container addresses (rootless Docker, Docker Desktop). The 401 comes from `mcp-oidc` and shows the path up to the sign-in proxy. The healthcheck of `mcp` covers the rest.
    - If `HEALTH_PROBE` is set, it prints `HEALTH_EXPECT` (default 401). Without `HEALTH_PROBE`, no probe runs. Set it in production.
    - The firewall watch timer is active.
 8. If `OWUI_CONTAINER` is set, update the termiplus tool in that Open WebUI container. If this fails, the script only prints a warning. The deploy stays. If `OWUI_HOOK` upgrades Open WebUI later, let the hook run `integrations/openwebui/update_tool.py` after the upgrade, because a new tool can need the new Open WebUI.
@@ -188,7 +189,7 @@ If a step fails, the script rolls back. It does these steps in order:
 2. Check out the previous commit.
 3. Restore the files in `BACKUP_FILES` from the backup of step 1.
 4. Run `docker compose up`.
-5. Run the firewall step.
+5. Run the firewall step. With `FIREWALL_INSTALL`, it installs the script of the previous commit again.
 6. Run the health checks again.
 
 The copy keeps the mode and the owner where the script user can.

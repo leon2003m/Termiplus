@@ -26,6 +26,17 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Added
 
+- Each release attaches `docker-compose.images*.yml`. These Compose overlays pin
+  the termiplus images by digest (README, "Images pinned by digest").
+- Before a release can be approved, CI starts the complete stack from the tagged
+  commit and checks that every service is healthy and that a request without a
+  token is refused.
+- `FIREWALL_INSTALL` in the config of `deploy/live-update.sh`: root then runs a
+  root-owned copy of `firewall.sh`, not the one in the git checkout. See "Run the
+  firewall from a root-owned copy" in `docs/admin-hardening.md`.
+- `deploy/live-update.sh` also checks the sign-in: `mcp-auth` and `desk-auth` must
+  refuse or redirect a request without a sign-in, or the update is rolled back.
+  It needs `curl` on the host; `AUTH_PROBE=0` turns this off.
 - `deploy/.env.example` lists every setting for `deploy/.env` with its default.
 - `integrations/openwebui/update_tool.py` updates the termiplus tool in a
   running Open WebUI container. It needs no admin credential and keeps the
@@ -116,8 +127,9 @@ All notable changes to this project are documented here. The format is based on 
 - With `MCP_AUTH=proxy`, Docker reported the `mcp` container of 1.3.1 as
   unhealthy although it worked, and `deploy/live-update.sh` rolled the update
   back. The healthcheck was refused by the new rule that the MCP listener
-  answers only `mcp-oidc`. The check now only connects to the port; the rule
-  is unchanged.
+  answers only `mcp-oidc`. The rule is unchanged. The check now asks a path that
+  answers only inside the container. It is healthy only when the names of the
+  sign-in proxies resolve and the gateway answers.
 - The install steps now include `termiplus-firewall.service`. This unit
   applies the full firewall rules as soon as Docker starts.
 - A missing workspace image is now named in the error for the user and in the

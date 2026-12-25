@@ -20,6 +20,9 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
     user: "65532:65532"
+    # Does not wait for mcp: mcp is healthy only when this container's name
+    # resolves. No healthcheck: the image holds only the oauth2-proxy binary
+    # (no shell, no HTTP client). deploy/live-update.sh checks its answer.
     depends_on:
       gateway: { condition: service_healthy }
     command:

@@ -159,6 +159,47 @@ Two limits apply to the isolation itself:
 6. Set `HOME_VOLUME_SIZE`. Protect `BACKUP_DIR`.
 7. Tell users what the administrators can see.
 
+### Run the firewall from a root-owned copy
+
+Root runs `firewall.sh`: the systemd units do, and `deploy/live-update.sh` does through `sudo`. If the script lies in a git checkout that a normal user can write, that user can make root run anything. Install a copy in a directory that only root can write, and keep the state outside the checkout.
+
+1. Create the directory. The units already use this path:
+
+   ```sh
+   sudo install -d -o root -g root -m 0755 /opt/termiplus/deploy
+   sudo install -o root -g root -m 0755 deploy/firewall.sh /opt/termiplus/deploy/firewall.sh
+   ```
+
+   The checkout must not be `/opt/termiplus`. For another path, also change `ExecStart=` of each unit with a drop-in (an empty `ExecStart=` line first).
+
+2. Put the state in one directory outside the checkout, for example `/srv/termiplus`: `policies.json`, `.env`, `netpolicy/`, `mcp-data/`, and also `backups/` and `secrets/` (or set `TERMIPLUS_SECRETS_DIR`). Use it as the compose project directory (`--project-directory /srv/termiplus`, `PROJECT_DIR` of `live-update.sh`). Compose resolves the relative paths of all compose files against it. Keep the owners and modes. A deploy no longer changes `policies.json` there: take over changes from the repository by hand. The relative build contexts no longer point into the checkout, so do not use `up --build` with this layout. `live-update.sh` builds from `LIVE_DIR` and is not affected. Change the paths in `BACKUP_FILES` too.
+
+3. The installed script looks for `netpolicy/egress.rules` and `.env` next to itself. Tell the units where they are. Run `sudo systemctl edit <unit>` for `termiplus-firewall.service`, `termiplus-firewall-reload.service`, `termiplus-firewall-watch.service` and `termiplus-portlock.service`, each with:
+
+   ```ini
+   [Service]
+   Environment=EGRESS_RULES_FILE=/srv/termiplus/netpolicy/egress.rules
+   Environment=DNS_UPSTREAM=10.0.0.53
+   ```
+
+   `DNS_UPSTREAM` must be the value of `.env`. It is only needed with the netpolicy overlay. If you set `FORWARDER_IP` in `.env`, add it too. Use `Environment=`, not `EnvironmentFile=`: `live-update.sh` cannot read the latter.
+
+4. The path unit watches the rules file. Run `sudo systemctl edit termiplus-firewall.path`:
+
+   ```ini
+   [Path]
+   PathChanged=
+   PathChanged=/srv/termiplus/netpolicy/egress.rules
+   ```
+
+5. Reload and apply: `sudo systemctl daemon-reload`, then restart `termiplus-portlock.service`, `termiplus-firewall.path` and `termiplus-firewall.service`.
+
+6. Set `FIREWALL_INSTALL=/opt/termiplus/deploy/firewall.sh` in the config of `live-update.sh`. Each deploy then installs the script of the deployed commit (only when it differs, `root:root` 0755, by rename), prints its sha256 and runs that copy. A rollback installs the previous version. The script refuses a path whose directory, or one of its parents, is not owned by root or is group or world writable.
+
+`live-update.sh` passes the same values to its own run as the units get: it reads the `Environment=` of `termiplus-firewall.service`. A key `EGRESS_RULES_FILE`, `DNS_UPSTREAM` or `FORWARDER_IP` in its config wins over that. Set one only if all units have the same value, or the two runs replace each other's rules.
+
+Limits: the account that runs `live-update.sh` needs `sudo` for `mktemp`, `cp`, `chown`, `chmod`, `mv`, `rm` and `env`. That is as good as root, so protect this account. The port watcher keeps the old code until `termiplus-portlock.service` restarts.
+
 ## Part 2. Open WebUI items that termiplus depends on
 
 Termiplus trusts Open WebUI to sign users in. The gateway uses the user id that Open WebUI sends. A weak Open WebUI login is a weak workspace login. Harden Open WebUI with its own documentation for your version. This part lists only the items where termiplus depends on Open WebUI.
@@ -216,6 +257,7 @@ The gateway has no check that compares a folder machine default with the connect
 | Docker Engine is 26.0 or newer | `docker version --format '{{.Server.Version}}'` | The version is 26.0.0 or higher. `deploy/firewall.sh` also refuses to run on an older engine while `ot-offline` exists |
 | Runtime is gVisor or Sysbox, never `runc`. `ALLOW_RUNC_INSECURE` is unset | `deploy/policies.json`, `ALLOWED_RUNTIMES` of the socket proxy | Read both. The socket proxy stops at start if `ALLOWED_RUNTIMES` has a name other than `runsc`, `sysbox-runc` or `io.containerd.runsc.*`. Run `docker inspect` on a workspace and check its runtime |
 | Host firewall, boot guard, port watcher and firewall timer installed and enabled | host, `deploy/firewall.sh`, `deploy/termiplus-*.service`, `.path` and `.timer` units | As root, run `systemctl status` for `termiplus-firewall-boot.service`, `termiplus-portlock.service`, `termiplus-firewall.service`, `termiplus-firewall.path` and `termiplus-firewall-watch.timer`. Run `ebtables -t nat -L PREROUTING`. It shows the `TERMIPLUS-IP-S*` and `TERMIPLUS-IP-O*` chains. After the full apply, `iptables -S TERMIPLUS-BOOT` fails (the boot guard is gone) |
+| Root runs `firewall.sh` only from a directory that only root can write | `systemctl cat 'termiplus-*'`, `live-update.sh` config | Run `ls -ld` on the directory of each `ExecStart=` and on its parents. Owner root, not group or world writable. `FIREWALL_INSTALL` is set |
 | Confidential policy uses `"egress": "offline"` | `deploy/policies.json`, `docker-compose.offline.yml` | From inside the workspace, try to reach a public address and a DNS name. Both must fail |
 | Internal egress entries are minimal | admin network policy, `deploy/netpolicy/egress.rules` (created at run time by the gateway) | `GET /admin/netpolicy` with the admin key. Check each entry |
 | Home quotas set | `HOME_VOLUME_SIZE`, `CONTAINER_ROOTFS_SIZE` on the socket proxy | Fill a test home. The workspace shows "No space left on device" and the host stays healthy |

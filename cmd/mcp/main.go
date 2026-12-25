@@ -20,9 +20,9 @@ import (
 var version = "dev"
 
 func main() {
-	// A connect only: in proxy mode the listener answers no HTTP request from
-	// this container itself (see mainHandler).
-	config.HealthcheckIfRequested(config.Get("LISTEN_ADDR", ":8090"), "")
+	// Asks the running server whether it can work, over loopback (see
+	// mcp.Readiness); the PeerFilter still refuses everything else from here.
+	config.HealthcheckIfRequested(config.Get("LISTEN_ADDR", ":8090"), mcp.ReadyPath)
 
 	addr := config.Get("LISTEN_ADDR", ":8090")
 	gatewayURL := config.Get("GATEWAY_URL", "http://gateway:8080")
@@ -175,15 +175,37 @@ func main() {
 			log.Fatal("UI_LISTEN_ADDR needs CONSOLE_PUBLIC_URL (the console's https:// origin)")
 		}
 		// Only desk-auth may set the identity headers this listener trusts.
-		peer := config.Get("UI_TRUSTED_PEER", "desk-auth")
+		peer := uiPeer()
 		ui := &http.Server{Addr: uiAddr, Handler: mcp.OnlyFrom(peer, mcp.NewUI(srv, ids)), ReadHeaderTimeout: 10 * time.Second}
 		go func() { log.Fatal(ui.ListenAndServe()) }()
 		log.Printf("management UI listening on %s, only for %s", uiAddr, peer)
 	}
 
 	log.Printf("termiplus mcp %s listening on %s, gateway %s, auth: %s, %s", version, addr, gatewayURL, authDesc, entDesc)
-	s := &http.Server{Addr: addr, Handler: mainHandler(srv), ReadHeaderTimeout: 10 * time.Second}
+	gatewayCheck := gatewayURL
+	if stubMode {
+		gatewayCheck = "" // the stub backend talks to no gateway
+	}
+	handler := readiness(gatewayCheck).Wrap(mainHandler(srv))
+	s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(s.ListenAndServe())
+}
+
+// mcpPeer and uiPeer name the only containers the two listeners answer.
+func mcpPeer() string { return config.Get("MCP_TRUSTED_PEER", "mcp-oidc") }
+func uiPeer() string  { return config.Get("UI_TRUSTED_PEER", "desk-auth") }
+
+// readiness checks what the enabled listeners need: their peers' names and the
+// gateway.
+func readiness(gatewayURL string) *mcp.Readiness {
+	h := &mcp.Readiness{GatewayURL: gatewayURL}
+	if config.Get("MCP_AUTH", "") == "proxy" {
+		h.Peers = append(h.Peers, mcpPeer())
+	}
+	if config.Get("UI_LISTEN_ADDR", "") != "" {
+		h.Peers = append(h.Peers, uiPeer())
+	}
+	return h
 }
 
 // mainHandler guards the MCP listener. In proxy mode it trusts the
@@ -194,7 +216,7 @@ func mainHandler(srv http.Handler) http.Handler {
 	if config.Get("MCP_AUTH", "") != "proxy" {
 		return srv
 	}
-	peer := config.Get("MCP_TRUSTED_PEER", "mcp-oidc")
+	peer := mcpPeer()
 	log.Printf("MCP listener only for %s", peer)
 	return mcp.OnlyFrom(peer, srv)
 }

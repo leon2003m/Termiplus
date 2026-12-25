@@ -21,6 +21,11 @@
 # --if-needed, health checks. On any failure: retag the pre images, check out
 # the previous commit, restore BACKUP_FILES from the backup, compose up, firewall, health checks again.
 #
+# The health checks also ask the sign-in proxies from the Docker host, at their
+# containers' own addresses (no published port, needs curl): without a token
+# mcp-auth must answer 401, and without a cookie desk-auth must answer 302, 401
+# or 403. Only services that the compose configuration has are asked.
+#
 # Open WebUI itself (the chat service) is not touched. The script prints
 # OWUI_TARGET_VERSION=<ver> (from the test pin in the deployed commit) so the
 # caller can hand it on.
@@ -41,6 +46,22 @@
 #   FIREWALL_TIMER  systemd timer that must be active (default termiplus-firewall-watch.timer;
 #                   empty = skip)
 #   SUDO            privilege command for firewall.sh (default sudo)
+#   AUTH_PROBE      1 (default) asks mcp-auth and desk-auth as described above;
+#                   0 = skip, for hosts that cannot reach container addresses
+#                   (rootless Docker, Docker Desktop)
+#   FIREWALL_INSTALL  path of an installed copy of firewall.sh, for example
+#                   /opt/termiplus/deploy/firewall.sh (default: none, root runs
+#                   LIVE_DIR/deploy/firewall.sh). The script of the deployed commit
+#                   is installed there as root:root 0755 when it differs, its sha256
+#                   is printed, and that copy runs. The rollback installs the
+#                   previous commit's script. Its directory and all parents must be
+#                   owned by root and not group or world writable, without symlinks.
+#                   SUDO then also runs mktemp, cp, chown, chmod, mv, rm and env.
+#   EGRESS_RULES_FILE, DNS_UPSTREAM, FORWARDER_IP
+#                   only with FIREWALL_INSTALL: passed to the installed copy.
+#                   Unset: the Environment= of termiplus-firewall.service, so this
+#                   run uses the same values as the units; unset there too: the
+#                   script's own defaults (files next to the installed copy).
 #   OWUI_CONTAINER  Open WebUI container on this host. If set, the termiplus tool in it
 #                   is updated after a healthy deploy (default: none). A failure is only
 #                   reported: the stack stays deployed and the exit code stays 0.
@@ -85,6 +106,11 @@ FIREWALL_TIMER="${FIREWALL_TIMER-termiplus-firewall-watch.timer}"
 SUDO="${SUDO:-sudo}"
 SIMULATE_FAIL="${SIMULATE_FAIL:-0}"
 OWUI_CONTAINER="${OWUI_CONTAINER:-}"
+AUTH_PROBE="${AUTH_PROBE:-1}"
+case "$AUTH_PROBE" in 0|1) ;; *) echo "AUTH_PROBE must be 0 or 1" >&2; exit 64 ;; esac
+FIREWALL_INSTALL="${FIREWALL_INSTALL:-}"
+FIREWALL_REV=""
+FIREWALL_ENV=()
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 IMAGES=(gateway sockproxy mcp dns-forwarder terminal desktop)
@@ -190,6 +216,90 @@ if over:
 ' "$ncpu" "$label"
 }
 
+# Stop before any change when the sign-in check could not run.
+check_auth_tools() {
+  local services args=() f
+  [ "$DRY" = 0 ] && [ "$AUTH_PROBE" = 1 ] || return 0
+  command -v curl >/dev/null 2>&1 && return 0
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  services="$(docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" config --services 2>/dev/null)" ||
+    { log "ERROR: cannot list the compose services. Nothing was changed."; return 1; }
+  grep -qxE 'mcp-auth|desk-auth' <<<"$services" || return 0
+  log "ERROR: curl is needed to check the sign-in proxies (or set AUTH_PROBE=0). Nothing was changed."
+  return 1
+}
+
+# Root runs the installed copy, so nobody else may be able to replace it: its
+# directory and every parent belong to root and are not group or world writable.
+firewall_target_ok() {
+  local dir d owner mode
+  case "$FIREWALL_INSTALL" in
+    /*/) log "ERROR: FIREWALL_INSTALL must name a file"; return 1 ;;
+    /*) ;;
+    *) log "ERROR: FIREWALL_INSTALL must be an absolute path"; return 1 ;;
+  esac
+  dir="$(dirname -- "$FIREWALL_INSTALL")"
+  if [ "$(realpath -e -- "$dir" 2>/dev/null)" != "$dir" ]; then
+    log "ERROR: the directory of FIREWALL_INSTALL must exist and be a plain path without symlinks: $dir"; return 1
+  fi
+  if [ -d "$FIREWALL_INSTALL" ]; then log "ERROR: FIREWALL_INSTALL is a directory"; return 1; fi
+  d="$dir"
+  while :; do
+    read -r owner mode <<<"$(stat -c '%u %a' -- "$d" 2>/dev/null)"
+    if [ "$owner" != 0 ] || [ -z "$mode" ] || (( 8#$mode & 8#022 )); then
+      log "ERROR: $d must be owned by root and not group or world writable (FIREWALL_INSTALL)"; return 1
+    fi
+    [ "$d" != / ] || return 0
+    d="$(dirname -- "$d")"
+  done
+}
+
+# The values the installed copy needs to read the same files as the units do.
+# Without them it looks next to itself, like a unit without a drop-in.
+firewall_env() {
+  local unit words w k
+  FIREWALL_ENV=()
+  unit="$(systemctl show --property=Environment --value termiplus-firewall.service 2>/dev/null || true)"
+  words="$(printf '%s' "$unit" | python3 -I -c 'import shlex, sys; print("\n".join(shlex.split(sys.stdin.read())))')" ||
+    { log "ERROR: cannot read the environment of termiplus-firewall.service"; return 1; }
+  for k in EGRESS_RULES_FILE DNS_UPSTREAM FORWARDER_IP; do
+    if [ -n "${!k:-}" ]; then FIREWALL_ENV+=("$k=${!k}"); continue; fi
+    while IFS= read -r w; do
+      case "$w" in "$k="?*) FIREWALL_ENV+=("$w") ;; esac
+    done <<<"$words"
+  done
+}
+
+# Put the firewall.sh of commit FIREWALL_REV at FIREWALL_INSTALL.
+install_firewall() {
+  local staged tmp dir
+  if [ "$DRY" = 1 ]; then
+    run "$SUDO" install "firewall.sh of ${FIREWALL_REV:-unknown}" "$FIREWALL_INSTALL"
+    return 0
+  fi
+  firewall_target_ok || return 1
+  [ -n "$FIREWALL_REV" ] || { log "ERROR: no commit to take firewall.sh from"; return 1; }
+  staged="$(mktemp)" || return 1
+  # From the commit, not from the work tree.
+  if ! git -C "$LIVE_DIR" cat-file blob "$FIREWALL_REV:./deploy/firewall.sh" >"$staged" || [ ! -s "$staged" ]; then
+    log "ERROR: cannot read deploy/firewall.sh of $FIREWALL_REV"; rm -f "$staged"; return 1
+  fi
+  if [ -L "$FIREWALL_INSTALL" ] || ! cmp -s "$staged" "$FIREWALL_INSTALL" ||
+    [ "$(stat -c '%u:%g %a' -- "$FIREWALL_INSTALL" 2>/dev/null)" != "0:0 755" ]; then
+    # A temporary file in the same directory, then rename: the units and a
+    # running watcher never see a half written script.
+    dir="$(dirname -- "$FIREWALL_INSTALL")"
+    tmp="$("$SUDO" mktemp "$dir/.firewall.XXXXXX")" || { rm -f "$staged"; return 1; }
+    if ! { "$SUDO" cp -- "$staged" "$tmp" && "$SUDO" chown 0:0 "$tmp" && "$SUDO" chmod 0755 "$tmp" &&
+      "$SUDO" mv -fT -- "$tmp" "$FIREWALL_INSTALL"; }; then
+      log "ERROR: cannot install $FIREWALL_INSTALL"; "$SUDO" rm -f -- "$tmp"; rm -f "$staged"; return 1
+    fi
+    log "installed firewall.sh of $FIREWALL_REV to $FIREWALL_INSTALL"
+  fi
+  rm -f "$staged"
+  log "firewall.sh sha256 $(sha256sum <"$FIREWALL_INSTALL" | cut -d ' ' -f 1) ($FIREWALL_INSTALL)"
+}
+
 # ------------------------------------------------------------------- steps
 
 step_backup() {
@@ -266,7 +376,49 @@ step_up() {
 }
 
 step_firewall() {
-  run "$SUDO" "$LIVE_DIR/deploy/firewall.sh" --if-needed
+  if [ -z "$FIREWALL_INSTALL" ]; then
+    run "$SUDO" "$LIVE_DIR/deploy/firewall.sh" --if-needed
+    return
+  fi
+  install_firewall || return 1
+  firewall_env || return 1
+  if [ "${#FIREWALL_ENV[@]}" -gt 0 ]; then
+    run "$SUDO" env "${FIREWALL_ENV[@]}" "$FIREWALL_INSTALL" --if-needed
+  else
+    run "$SUDO" "$FIREWALL_INSTALL" --if-needed
+  fi
+}
+
+# probe_proxy <service> <path> <regex of good status codes>: ask the service at
+# its container's own addresses; the first address that answers counts.
+probe_proxy() {
+  local ids id ips ip code args=() f
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  ids="$(docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" ps -q "$1" 2>/dev/null || true)"
+  if [ -z "$ids" ]; then log "health: $1 has no running container"; return 1; fi
+  for id in $ids; do
+    code=000
+    ips="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$id" 2>/dev/null || true)"
+    for ip in $ips; do
+      code="$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' --connect-timeout 2 --max-time 5 "http://$ip:4180$2" 2>/dev/null || true)"
+      [ "$code" = 000 ] || break
+    done
+    if ! [[ "$code" =~ ^($3)$ ]]; then
+      log "health: $1 answered '$code' without sign-in, expected $3"; return 1
+    fi
+  done
+}
+
+probe_auth() {
+  local services args=() f bad=0
+  [ "$AUTH_PROBE" = 1 ] || return 0
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  # Service names only: the rendered configuration can hold secrets.
+  services="$(docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" config --services 2>/dev/null)" ||
+    { log "health: cannot list the compose services"; return 1; }
+  if grep -qx mcp-auth <<<"$services"; then probe_proxy mcp-auth / '401' || bad=1; fi
+  if grep -qx desk-auth <<<"$services"; then probe_proxy desk-auth /ui/ '302|401|403' || bad=1; fi
+  return "$bad"
 }
 
 # One health pass. Prints the reason and returns 1 when something is wrong.
@@ -277,6 +429,7 @@ health_once() {
     run docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" ps -a -q
     run docker inspect --format '{{.Name}} {{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "<project containers>"
     [ -z "$HEALTH_PROBE" ] || echo "+ $HEALTH_PROBE   (expect $HEALTH_EXPECT)"
+    [ "$AUTH_PROBE" = 0 ] || echo "+ ask mcp-auth (expect 401) and desk-auth (expect 302, 401 or 403), when present"
     [ -z "$FIREWALL_TIMER" ] || run systemctl is-active --quiet "$FIREWALL_TIMER"
     if [ "$SIMULATE_FAIL" = 1 ] && [ "$HEALTH_CALLS" -le "$HEALTH_RETRIES" ]; then
       log "SIMULATE_FAIL: health check fails (attempt $HEALTH_CALLS)"
@@ -299,6 +452,7 @@ health_once() {
     code="$(bash -c "$HEALTH_PROBE" 2>/dev/null || true)"
     if [ "$code" != "$HEALTH_EXPECT" ]; then log "health: probe returned '${code}', expected $HEALTH_EXPECT"; bad=1; fi
   fi
+  probe_auth || bad=1
   if [ -n "$FIREWALL_TIMER" ] && ! systemctl is-active --quiet "$FIREWALL_TIMER"; then
     log "health: $FIREWALL_TIMER is not active"; bad=1
   fi
@@ -320,6 +474,7 @@ health_wait() {
 
 deploy() {
   local s
+  FIREWALL_REV="$COMMIT"
   for s in backup tag_pre checkout build up firewall health; do
     CURRENT_STEP="$s"
     log "step: $s"
@@ -373,6 +528,7 @@ rollback() {
     log "previous commit unknown, checkout not reverted"; rc=1
   fi
   restore_backup || rc=1
+  FIREWALL_REV="$PREV_COMMIT"
   step_up || rc=1
   step_firewall || rc=1
   SIMULATE_FAIL=0
@@ -394,6 +550,10 @@ if [ "$DRY" = 1 ]; then log "DRY RUN, nothing is executed"; fi
 PREV_COMMIT="$(git -C "$LIVE_DIR" rev-parse HEAD 2>/dev/null || true)"
 log "target $COMMIT, previous ${PREV_COMMIT:-unknown}, stamp $STAMP"
 check_cpus || exit 64
+check_auth_tools || exit 64
+if [ -n "$FIREWALL_INSTALL" ] && [ "$DRY" = 0 ]; then
+  firewall_target_ok || { log "Nothing was changed."; exit 64; }
+fi
 
 if deploy; then
   trap - TERM INT HUP

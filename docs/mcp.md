@@ -232,6 +232,8 @@ Use the overlays and secret files in [deployment](deploy-alpha.md).
 
 ### MCP process settings
 
+The container healthcheck (`/mcp -healthcheck`) asks the running server at `GET /readyz`. The server answers this path only to loopback connections. It answers 200 when the peer names of the enabled listeners (`MCP_TRUSTED_PEER`, `UI_TRUSTED_PEER`) resolve and the gateway answers `/healthz`, else 503 with a short reason. With `MCP_AUTH=dev` no peer is needed, and with `MCP_STUB_BACKEND=1` no gateway. A request from any other address goes to the peer filter as before.
+
 The MCP process accepts these settings:
 
 - `GATEWAY_URL`
