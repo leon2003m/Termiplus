@@ -364,7 +364,12 @@ func (m *manager) lockHomeTracked(ctx context.Context, userID, home string) (fun
 		m.mu.Lock()
 		delete(m.instances, name)
 		m.mu.Unlock()
-		if ct, err := m.docker.Inspect(ctx, name); err == nil && ct.State.Running {
+		ct, err := m.docker.Inspect(ctx, name)
+		if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+			unlock()
+			return nil, stopped, fmt.Errorf("inspect %s: %w", name, err)
+		}
+		if err == nil && ct.State.Running {
 			stopped = append(stopped, p)
 		}
 		if err := m.docker.Stop(ctx, name, 10); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
@@ -376,45 +381,56 @@ func (m *manager) lockHomeTracked(ctx context.Context, userID, home string) (fun
 }
 
 // restartPolicies starts the persistent workspaces of the user again after an
-// operation that stopped them was refused. Best effort: failures are logged.
-// The caller must not hold the locks.
-func (m *manager) restartPolicies(ctx context.Context, userID string, policies []string) {
+// operation stopped them. Best effort: failures are logged, and the result is
+// false if any workspace did not start. The caller must not hold the locks.
+func (m *manager) restartPolicies(ctx context.Context, userID string, policies []string) bool {
 	if len(policies) == 0 {
-		return
+		return true
 	}
 	// Recovery must outlive a cancelled request: the refusal is often caused
 	// by exactly that cancellation.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
+	ok := true
 	for _, p := range policies {
 		if _, err := m.ensure(ctx, userID, "", p, m.policies[p]); err != nil {
-			log.Printf("restart %q/%q after a refused home operation: %q", userID, p, err)
+			log.Printf("start %q/%q after a home operation: %q", userID, p, err)
+			ok = false
 		}
 	}
+	return ok
+}
+
+// gone reports that the policy's container no longer exists: a workspace that
+// the user removed during a restore must not come back.
+func (m *manager) gone(ctx context.Context, userID, policy string) bool {
+	_, err := m.docker.Inspect(ctx, naming.Container(userID, policy))
+	return errors.Is(err, dockerapi.ErrNotFound)
 }
 
 // importHome extracts a tar written by exportHome into the user's home,
 // creating the home if needed. Files in the home that the tar does not
-// contain stay. Workspaces using the home are stopped first and start again
-// on their next use.
-func (m *manager) importHome(ctx context.Context, userID, home string, r io.Reader) error {
+// contain stay. Workspaces using the home are stopped first. The policies whose
+// container was running are returned, also with an error: the caller may start
+// them again (restartPolicies), else they start on their next use.
+func (m *manager) importHome(ctx context.Context, userID, home string, r io.Reader) ([]string, error) {
 	if len(m.policiesForHome(home)) == 0 {
-		return fmt.Errorf("no persistent policy uses home %q", home)
+		return nil, fmt.Errorf("no persistent policy uses home %q", home)
 	}
 	volume := naming.Volume(userID, home)
 	if _, err := m.ownedVolume(ctx, userID, home); errors.Is(err, errNoHome) {
 		if err := m.docker.CreateVolume(ctx, volume, map[string]string{naming.LabelUser: userID, naming.LabelPolicy: m.policiesForHome(home)[0]}); err != nil {
-			return fmt.Errorf("create volume: %w", err)
+			return nil, fmt.Errorf("create volume: %w", err)
 		}
 	} else if err != nil {
-		return err
+		return nil, err
 	}
-	unlock, err := m.lockHome(ctx, userID, home)
+	unlock, stopped, err := m.lockHomeTracked(ctx, userID, home)
 	if err != nil {
-		return err
+		return stopped, err
 	}
 	defer unlock()
-	return m.withHelper(ctx, userID, home, func(helper string) error {
+	return stopped, m.withHelper(ctx, userID, home, func(helper string) error {
 		pr, pw := io.Pipe()
 		go func() { pw.CloseWithError(rerootHomeTar(r, pw)) }()
 		defer pr.Close()

@@ -187,16 +187,17 @@ func (g *Gateway) snapshot(ctx context.Context, userID, ws string, prune bool) (
 	})
 }
 
-// restoreBackup extracts one stored backup into the user's home.
-func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id string) error {
+// restoreBackup extracts one stored backup into the user's home. It returns the
+// policies whose running workspace it stopped (see importHome).
+func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id string) ([]string, error) {
 	f, err := g.backups.open(kind, naming.Volume(userID, home), id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		return fmt.Errorf("backup %s: %w", id, err)
+		return nil, fmt.Errorf("backup %s: %w", id, err)
 	}
 	// A gzip bomb must not fill the home volume or hold the helper for long:
 	// the decompressed stream has the same cap as an export.
@@ -273,7 +274,8 @@ func (g *Gateway) restoreUser(ctx context.Context, userID string) ([]RestoredHom
 		if len(list) == 0 {
 			continue
 		}
-		if err := g.restoreBackup(ctx, userID, home, kindArchived, list[0].ID); err != nil {
+		// A departed user's workspaces are not started again.
+		if _, err := g.restoreBackup(ctx, userID, home, kindArchived, list[0].ID); err != nil {
 			return out, fmt.Errorf("restore home %s: %w", home, err)
 		}
 		out = append(out, RestoredHome{Home: home, Backup: list[0].ID})
@@ -356,7 +358,15 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "restore" && r.Method == http.MethodPost:
-		err := g.restoreBackup(r.Context(), userID, home, kindSnapshot, parts[1])
+		stopped, err := g.restoreBackup(r.Context(), userID, home, kindSnapshot, parts[1])
+		// Start again what this restore stopped, also after a failure, and
+		// nothing else: the user may not be allowed to start a workspace.
+		restarted := true
+		for _, p := range stopped {
+			if !g.mgr.gone(r.Context(), userID, p) && !g.mgr.restartPolicies(r.Context(), userID, []string{p}) {
+				restarted = false
+			}
+		}
 		switch {
 		case errors.Is(err, errNoBackup):
 			httpError(w, http.StatusNotFound, "no such snapshot")
@@ -367,7 +377,11 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 			httpError(w, http.StatusBadGateway, "could not restore the snapshot")
 		default:
 			log.Printf("restored snapshot %q of %q/%q", parts[1], userID, home)
-			writeJSON(w, http.StatusOK, map[string]any{"restored": parts[1], "home": home})
+			res := map[string]any{"restored": parts[1], "home": home}
+			if len(stopped) > 0 {
+				res["restarted"] = restarted
+			}
+			writeJSON(w, http.StatusOK, res)
 		}
 	default:
 		httpError(w, http.StatusNotFound, "not found")

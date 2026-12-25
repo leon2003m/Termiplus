@@ -46,6 +46,20 @@ All notable changes to this project are documented here. The format is based on 
 - `setup-alpha.sh` and `live-update.sh` stop before they change anything when a
   policy asks for more `cpus` than the Docker host has, or has no positive
   number as `cpus`. On a smaller host, lower `cpus`.
+- The console starts your persistent workspace when you open the page, if it
+  does not run.
+- Admins set workspace entitlements with a form. The JSON text is still there
+  under "Edit as JSON".
+- The network policy in the console explains what is allowed and what is
+  blocked, shows each rule as a sentence, and offers a rule for a DNS entry that
+  has none.
+- A workspace that ran before a restore runs again after it, also when the
+  restore fails. If none ran, the console starts one, if you may start it. The
+  `manage_snapshots` tool never starts a workspace that was not running.
+- The session cards in the console show the workspace description.
+- Set `IDLE_TIMEOUT` and `MAX_RUNNING` in `deploy/.env`. Before, the Compose
+  file fixed them to 30 minutes and 50 workspaces. These stay the defaults.
+- The console has no "Start a workspace" section any more.
 - Upgrade to Open Terminal 0.19.4 (`image/Dockerfile`). The shipped Python
   lock files are regenerated.
 - Upgrade to Open WebUI 0.14.3. The browser E2E pins this image.
@@ -61,6 +75,9 @@ All notable changes to this project are documented here. The format is based on 
   gateway recreates the workspaces on their next use; the homes stay.
 - The desktop no longer shows a panel launcher without a program (a rocket
   icon that did nothing). Older homes could have one.
+- "Wipe home" and "Restore" in the console finish also when the browser loses
+  the connection. A browser on the Docker host can lose it when the workspace
+  stops. Before, the wipe then stopped without a change ("Failed to fetch").
 - The console desktop preview uses `POST /desktop/manage`. Open Terminal
   0.19.4 removed `GET /desktop/screenshot`.
 - The gateway adds the pixel-coordinate guidance to `manage_desktop`. Without

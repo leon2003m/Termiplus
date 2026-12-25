@@ -15,11 +15,7 @@ main > section:first-of-type, main > #status + section { margin-top: 0; }
 ul { list-style: none; padding: 0; margin: 0; }
 li { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 li .name { font-weight: 600; flex: 1 1 200px; overflow-wrap: anywhere; }
-.ws-text .name { flex: none; }
 li .meta { color: var(--muted); font-size: 13px; width: 100%; }
-li.workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; }
-.ws-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ws-text .help { font-size: 14px; line-height: 1.45; }
 /* One button system. Neutral by default, "primary" for the main safe action,
    "danger" (red) only for actions that destroy or overwrite data. A danger
    button inside a confirmation dialog is filled ("solid"). */
@@ -37,6 +33,13 @@ input.secret { font: 12px ui-monospace, monospace; width: 100%; padding: 4px 6px
 #status.error { background: var(--err-bg); border-color: var(--danger); color: var(--danger); }
 h3 { font-size: 14px; margin: 16px 0 4px; }
 .hint { color: var(--muted); font-size: 13px; margin: 0 0 6px; }
+summary { cursor: pointer; margin: 8px 0; font-size: 13px; }
+.ent-default { max-width: 22em; }
+#ent-rows li { align-items: start; }
+#ent-rows .np-field { flex: 0 1 22em; }
+.ent-groups { display: grid; gap: 8px; width: 100%; }
+.ent-groups input { font: inherit; color: var(--fg); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.action-row.ent-new { align-items: end; margin-bottom: 4px; }
 textarea { display: block; width: 100%; font: 12px/1.4 ui-monospace, monospace; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); margin-bottom: 8px; }
 input.port { width: 6.5em; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); }
 .audit-wrap { overflow-x: auto; }
@@ -99,6 +102,10 @@ li.session-card > .session-actions { grid-column: 2; grid-row: 2; }
 .np-msg { color: var(--danger); font-size: 12px; min-height: 0; }
 .np-msg:empty { display: none; }
 .np-row > button { justify-self: start; align-self: end; }
+.np-note { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+.np-note:empty { display: none; }
+.np-note p { margin: 0; width: 100%; }
+.np-warn { color: var(--danger); font-size: 13px; }
 .np-empty { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
 .np-empty[hidden] { display: none; }
 .np-error { color: var(--danger); font-size: 13px; margin: 4px 0; }

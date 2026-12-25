@@ -279,14 +279,20 @@ func TestManageSnapshotsRules(t *testing.T) {
 }
 
 func TestManageSnapshotsRestoreNote(t *testing.T) {
-	s, b := newScriptServer()
-	b.snapshots = func(string, bool) (json.RawMessage, error) { return json.RawMessage(`{"restored":"x"}`), nil }
-	var out struct {
-		Note string `json:"note"`
-	}
-	result(t, consoleToolCall(t, s, "persist-tok", "manage_snapshots", map[string]any{"action": "restore", "workspace": "desk", "snapshot_id": "20261101T120000Z", "_confirmed": true}), &out)
-	if !strings.Contains(out.Note, "containers were stopped") {
-		t.Fatalf("restore note: %q", out.Note)
+	for _, c := range []struct{ answer, want string }{
+		{`{"restored":"x","restarted":true}`, "run again"},
+		{`{"restored":"x","restarted":false}`, "could not be started again"},
+		{`{"restored":"x"}`, "none was started"},
+	} {
+		s, b := newScriptServer()
+		b.snapshots = func(string, bool) (json.RawMessage, error) { return json.RawMessage(c.answer), nil }
+		var out struct {
+			Note string `json:"note"`
+		}
+		result(t, consoleToolCall(t, s, "persist-tok", "manage_snapshots", map[string]any{"action": "restore", "workspace": "desk", "snapshot_id": "20261101T120000Z", "_confirmed": true}), &out)
+		if !strings.Contains(out.Note, c.want) {
+			t.Errorf("%s: restore note %q lacks %q", c.answer, out.Note, c.want)
+		}
 	}
 }
 

@@ -12,10 +12,6 @@
 <header><h1>termiplus</h1><span id="roles"></span></header>
 <main>
   <p id="status" role="status" aria-live="polite"></p>
-  <section id="workspaces-section" hidden>
-    <h2>Start a workspace</h2>
-    <ul id="workspaces"></ul>
-  </section>
   <section id="sessions-section" hidden>
     <h2>Your sessions</h2>
     <ul id="sessions"></ul>
@@ -28,29 +24,52 @@
   <section id="admin-section" hidden>
     <h2>Administration</h2>
     <h3>Workspace entitlements</h3>
-    <p class="hint">Which groups may see and start which workspace. A listed workspace needs one of its groups; unlisted ones follow <code>default</code> (<code>allow</code> or <code>deny</code>).</p>
-    <textarea id="entitlements" spellcheck="false" rows="10" aria-label="Workspace entitlements (JSON)"></textarea>
+    <p class="hint">Who may see and start each workspace.</p>
+    <div id="entitlements-form">
+      <label class="np-field ent-default"><span>Default</span>
+        <select id="ent-default">
+          <option value="allow">Allow: everyone who signs in</option>
+          <option value="deny">Deny: nobody</option>
+        </select>
+      </label>
+      <p class="hint">The default applies to every workspace without its own group list, also to new ones.</p>
+      <ul id="ent-rows"></ul>
+      <p id="ent-note" class="hint" hidden></p>
+      <div class="action-row ent-new">
+        <label class="np-field"><span>Workspace not listed here (name)</span><input id="ent-new" type="text" spellcheck="false" autocomplete="off"></label>
+        <button id="ent-add" type="button">Add workspace</button>
+      </div>
+    </div>
+    <details>
+      <summary>Edit as JSON</summary>
+      <textarea id="entitlements" spellcheck="false" rows="10" aria-label="Workspace entitlements (JSON)"></textarea>
+    </details>
+    <p id="ent-error" class="np-error" role="alert"></p>
     <button id="save-entitlements" class="primary" type="button">Save entitlements</button>
     <h3>Network policy</h3>
-    <p class="hint">What terminals may resolve and reach on your internal network. Public internet access is always allowed.</p>
+    <p class="hint">Workspaces can use the public internet (for example Wikipedia); offline workspaces cannot. Your internal network is blocked. The rules below open single internal addresses. A DNS entry only gives a name; access needs a rule too. The policy applies to all workspaces of all users.</p>
     <div id="netpolicy" class="np">
       <fieldset class="np-group">
         <legend>DNS entries</legend>
-        <p class="hint">Names that terminals resolve to a fixed internal address, for example a file server.</p>
+        <p class="hint">Names that workspaces resolve to a fixed internal address, for example a file server.</p>
         <div id="np-dns" class="np-rows"></div>
         <p id="np-dns-empty" class="np-empty">No custom names yet.</p>
         <button id="np-dns-add" type="button">Add DNS entry</button>
       </fieldset>
       <fieldset class="np-group">
         <legend>Internal network access</legend>
-        <p class="hint">Internal addresses terminals may connect to. Everything internal that is not listed here stays blocked. Port 0 means every port.</p>
+        <p class="hint">Internal addresses workspaces may connect to. Everything internal that is not listed here stays blocked. Port 0 means every port.</p>
         <div id="np-egress" class="np-rows"></div>
-        <p id="np-egress-empty" class="np-empty">No internal access allowed. Terminals can only reach the public internet.</p>
+        <p id="np-egress-empty" class="np-empty">No internal access allowed.</p>
         <button id="np-egress-add" type="button">Add access rule</button>
       </fieldset>
       <p id="np-error" class="np-error" role="alert"></p>
     </div>
-    <button id="save-netpolicy" class="primary" type="button">Save network policy</button>
+    <div class="action-row">
+      <button id="save-netpolicy" class="primary" type="button">Save network policy</button>
+      <button id="np-discard" type="button" disabled>Discard changes</button>
+      <span id="np-dirty" class="np-warn" role="status"></span>
+    </div>
     <h3>Audit log</h3>
     <p class="hint">The newest changes made through chat or this console: sessions, entitlements, network policy and group membership.</p>
     <div class="audit-wrap"><table id="audit"><thead><tr><th>Time (UTC)</th><th>Who</th><th>Action</th><th>Result</th></tr></thead><tbody></tbody></table></div>
