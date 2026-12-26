@@ -1,4 +1,4 @@
-name: Integration (gVisor)
+name: Integration
 
 on:
   push:
@@ -54,4 +54,47 @@ jobs:
         with:
           name: report-integration
           path: integration.log
+          retention-days: 30
+
+  # The shipped policies use Sysbox. This job checks the isolation with it, on a
+  # real kernel: firewall, address pins, boot guard and the escape attempts of
+  # validate.sh.
+  security-sysbox:
+    name: security validation (sysbox)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Firewall rules in empty network namespaces
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ebtables iptables
+          for backend in nft legacy; do
+            sudo unshare --net python3 -I -B test/integration/firewall-policy.py "$backend"
+          done
+          sudo unshare --net python3 test/integration/source-pins.py
+      - name: Firewall installer, Docker restart and boot order
+        run: sudo test/integration/install-firewall.sh
+      - name: Install Sysbox
+        env:
+          SYSBOX_VERSION: 0.7.1
+          # https://github.com/nestybox/sysbox/releases/tag/v0.7.1
+          SYSBOX_SHA256: 9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5
+        run: |
+          package="$RUNNER_TEMP/sysbox-ce.deb"
+          curl --fail --location --retry 3 --output "$package" \
+            "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          printf '%s  %s\n' "$SYSBOX_SHA256" "$package" | sha256sum --check -
+          sudo apt-get install -y "$package"
+          sudo systemctl is-active sysbox
+      - name: Live security validation under Sysbox
+        shell: bash
+        run: sudo RUNTIME=sysbox-runc test/integration/validate.sh 2>&1 | tee validation.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: report-security-sysbox
+          path: validation.log
           retention-days: 30

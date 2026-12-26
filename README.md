@@ -725,6 +725,8 @@ RUNTIME=sysbox-runc test/integration/run.sh
 
 CI runs this test under gVisor for every pull request to `main` and before each release.
 
+The same workflow also runs the live security validation under Sysbox (`test/integration/validate.sh`), the firewall tests on a real kernel, and the firewall installer with a simulated reboot (`test/integration/install-firewall.sh`). These scripts change the firewall of the host and need root: run them only on a throwaway VM.
+
 For a quick manual test without gVisor or Sysbox, run the proxy with `ALLOWED_RUNTIMES=runc ALLOW_RUNC_INSECURE=1`. Use policies with `"runtime": "runc"`. `ALLOW_RUNC_INSECURE=1` also lifts the check on runtime names. Never do this in production. With runc, sudo inside the container is real root on the host kernel.
 
 For a smoke test, run these commands from any container in the `owui` network:

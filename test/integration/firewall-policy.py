@@ -7,6 +7,7 @@ The trusted launcher must provide resource limits and read-only source mounts.
 import importlib.util
 import sys
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -67,8 +68,8 @@ def main():
         for family in ("iptables", "ip6tables"):
             for suffix in ("", "-restore", "-save"):
                 name = family + suffix
-                (tools / name).symlink_to("/usr/bin/" + backend_tool(name))
-        env = {"PATH": str(tools) + ":/usr/bin:/bin", "SCRIPT_DIR": tmp, "PORTLOCK_DIR": tmp,
+                (tools / name).symlink_to(shutil.which(backend_tool(name)))
+        env = {"PATH": str(tools) + ":/usr/sbin:/usr/bin:/sbin:/bin", "SCRIPT_DIR": tmp, "PORTLOCK_DIR": tmp,
                "EGRESS_RULES": str(root / "egress.rules")}
 
         def shell(code, success=True):
@@ -77,7 +78,14 @@ def main():
             assert (p.returncode == 0) == success, p.stderr
             return p.stdout
 
-        shell("apply_ip_policy; rules_current")
+        # DOCKER-USER exists, but FORWARD does not jump to it, as with Docker's
+        # nftables backend: refused, and the boot guard drops everything.
+        shell("apply_ip_policy", success=False)
+        forward = checked(["iptables", "-w", "10", "-S", "FORWARD"]).splitlines()
+        assert forward[1] == "-A FORWARD -j TERMIPLUS-BOOT", forward
+        checked(["iptables", "-w", "10", "-I", "FORWARD", "1", "-j", "DOCKER-USER"])
+        shell("apply_ip_policy; remove_boot_guard; rules_current")
+        assert "TERMIPLUS-BOOT" not in checked(["iptables", "-w", "10", "-S"])
         checked(["iptables", "-w", "10", "-C", "DOCKER-USER", "-j", "RETURN"])
         original = snapshot()
         # Actual canonical ebtables output, including MAC formatting, is part of
