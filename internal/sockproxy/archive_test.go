@@ -82,6 +82,7 @@ func TestFilterHomeTarPassesContent(t *testing.T) {
 }
 
 func TestFilterHomeTarRefuses(t *testing.T) {
+	cut := mkTar(t, reg("a", "1"), reg("b", "2")).Bytes()[:1024] // ends after "a"
 	cases := map[string]*bytes.Buffer{
 		"absolute":      mkTar(t, reg("/etc/passwd", "x")),
 		"dotdot":        mkTar(t, reg("../x", "x")),
@@ -100,6 +101,7 @@ func TestFilterHomeTarRefuses(t *testing.T) {
 		"hard link below symlink": mkTar(t, entry{tar.Header{Name: "a", Typeflag: tar.TypeSymlink, Linkname: "/"}, ""},
 			entry{tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "a/etc"}, ""}),
 		"empty symlink": mkTar(t, entry{tar.Header{Name: "s", Typeflag: tar.TypeSymlink}, ""}),
+		"no end marker": bytes.NewBuffer(cut),
 		"not a tar":     bytes.NewBufferString(strings.Repeat("garbage", 200)),
 	}
 	for name, in := range cases {

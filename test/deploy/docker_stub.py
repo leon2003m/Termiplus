@@ -63,6 +63,8 @@ elif cmd == "inspect":
         sys.exit(1)
     if ".Mounts" in fmt:
         print("\n".join(ctrs[args[-1]]["vols"]) + "\n")
+    elif "termiplus.user" in fmt:
+        print(ctrs[args[-1]].get("user", ""))
 elif cmd == "rm":
     for cid in positional(1):
         ctrs.pop(cid, None)

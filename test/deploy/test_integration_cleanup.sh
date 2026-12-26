@@ -142,6 +142,33 @@ db d2 "$MINE" c1:n1:home-alice home-alice >"$DOCKER_STUB/db.json"
 script "$RUN" op stack-restart
 is "stack-restart on another daemon removes nothing" "$RC $(left)" "1 c1 | home-alice | n1"
 
+# timing.sh removes the spec sandbox of the run only. The stub has no gateway to
+# restart, so the script ends right after the removal.
+TIMING="$IT/owui-browser/timing.sh"
+spec() { # db.json with the user label of the spec sandbox on c1 and live
+  python3 - "$DOCKER_STUB/db.json" <<'PY'
+import json, sys
+db = json.load(open(sys.argv[1]))
+for c in ("c1", "live"):
+    db["containers"][c]["user"] = "termiplus-spec"
+json.dump(db, open(sys.argv[1], "w"))
+PY
+}
+timing_db() { # daemon
+  db "$1" "$MINE n8:other:other" "c1:n1:home-alice c2:n1:home-bob live:n8:home-live" "home-alice home-bob home-live" >"$DOCKER_STUB/db.json"
+  spec
+  echo key >"$W/state/work/deploy/secrets/gateway_api_key"
+}
+up
+timing_db d1
+script "$TIMING"
+is "timing.sh removes only the spec sandbox of the run" "$(left)" "c2 live | home-alice home-bob home-live | n1 n8"
+
+up
+timing_db d2
+script "$TIMING"
+is "timing.sh on another daemon removes nothing" "$RC $(left)" "1 c1 c2 live | home-alice home-bob home-live | n1 n8"
+
 # The watcher records homes while the test runs.
 reset
 db d1 "" "" "" >"$DOCKER_STUB/db.json"

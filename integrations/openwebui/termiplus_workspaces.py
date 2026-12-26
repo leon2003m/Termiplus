@@ -44,6 +44,13 @@ EventCall = Optional[Callable[[dict], Awaitable[Any]]]
 EventEmitter = Optional[Callable[[dict], Awaitable[None]]]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would send the user's token and the plugin key to its target."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # urllib then raises HTTPError
+
+
 class Tools:
     class Valves(BaseModel):
         mcp_url: str = Field(
@@ -257,13 +264,18 @@ class Tools:
             headers={"Content-Type": "application/json", **auth_headers},
         )
 
+        opener = urllib.request.build_opener(_NoRedirect)
+
         def do() -> dict:
             try:
-                with urllib.request.urlopen(req, timeout=self.valves.timeout_seconds) as r:
+                with opener.open(req, timeout=self.valves.timeout_seconds) as r:
                     return json.loads(r.read(1 << 20))
             except urllib.error.HTTPError as e:
                 if e.code == 401:
                     return {"error": {"code": CODE_UNAUTHENTICATED, "message": "unauthenticated"}}
+                if 300 <= e.code < 400:
+                    msg = f"the MCP server answered with a redirect (HTTP {e.code}), which is not followed. Check the mcp_url valve."
+                    return {"error": {"message": msg}}
                 raise
 
         return await asyncio.to_thread(do)

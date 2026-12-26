@@ -158,7 +158,9 @@ An external egress proxy makes its own destination and identity checks. Termiplu
 
 ## Verifying a release
 
-The release workflow of this repository signs every release image keylessly with Sigstore cosign. Every release image also has a build provenance attestation and an SBOM.
+The release workflow creates an SBOM for every release image. If the repository is public at the time of the release, the workflow also signs every image keylessly with Sigstore cosign and adds a GitHub build provenance attestation. The desktop image then also gets a signed SBOM attestation.
+
+A release from a private repository has no signature and no GitHub attestation. The commands below then fail. Compare the digests with the release notes instead.
 
 Before you deploy, verify the images:
 

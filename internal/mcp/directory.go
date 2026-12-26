@@ -27,6 +27,9 @@ type Directory interface {
 	RemoveFromGroup(ctx context.Context, userID, groupID string) error
 	// Users returns every user of the realm (for the departed-user cleanup).
 	Users(ctx context.Context) ([]DirUser, error)
+	// User returns the user with this id, or nil if the directory definitely
+	// has none. Every other failure is an error.
+	User(ctx context.Context, userID string) (*DirUser, error)
 }
 
 type DirGroup struct {
@@ -112,6 +115,16 @@ func (k *KeycloakDirectory) accessToken(ctx context.Context) (string, error) {
 	return k.token, nil
 }
 
+// dirStatusError is an answer of the admin API other than 2xx.
+type dirStatusError struct {
+	method, resource string
+	status           int
+}
+
+func (e *dirStatusError) Error() string {
+	return fmt.Sprintf("keycloak admin API %s %s: status %d", e.method, e.resource, e.status)
+}
+
 // admin calls the realm's admin API. path is relative to
 // /admin/realms/<realm>/ and every id in it must be escaped by the caller.
 func (k *KeycloakDirectory) admin(ctx context.Context, method, path string, q url.Values, out any) error {
@@ -143,7 +156,7 @@ func (k *KeycloakDirectory) admin(ctx context.Context, method, path string, q ur
 		k.mu.Unlock()
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("keycloak admin API %s %s: status %d", method, strings.SplitN(path, "/", 2)[0], resp.StatusCode)
+		return &dirStatusError{method, strings.SplitN(path, "/", 2)[0], resp.StatusCode}
 	}
 	if out == nil {
 		return nil
@@ -178,6 +191,22 @@ func (k *KeycloakDirectory) FindUser(ctx context.Context, username string) (*Dir
 		}
 	}
 	return nil, nil
+}
+
+func (k *KeycloakDirectory) User(ctx context.Context, userID string) (*DirUser, error) {
+	var u DirUser
+	err := k.admin(ctx, http.MethodGet, "users/"+url.PathEscape(userID), nil, &u)
+	var se *dirStatusError
+	if errors.As(err, &se) && se.status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if u.ID != userID {
+		return nil, errors.New("keycloak: the answer is not about the requested user")
+	}
+	return &u, nil
 }
 
 func (k *KeycloakDirectory) UserGroups(ctx context.Context, userID string) ([]DirGroup, error) {

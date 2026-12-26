@@ -169,9 +169,9 @@ Before the first step, `deploy/live-update.sh` compares CPU numbers. The script 
 
 Only one update runs at a time for one `LIVE_DIR`. A second one, scheduled or started by hand, stops with exit code 64.
 
-`deploy/live-update.sh` does these steps:
+Before the first step, the script looks for local changes in the checkout. If the update changes one of these files too, the script stops with exit code 64 and names the files. Nothing was changed then.
 
-Before step 1, the script looks for local changes in the checkout. If the update changes one of these files too, the script stops with exit code 64 and names the files. Nothing was changed then.
+`deploy/live-update.sh` does these steps:
 
 1. Back up the files in `BACKUP_FILES` to `BACKUP_DIR/<stamp>`. The script creates the directory and copies the files. A file gets its final name only when its copy is complete. The stamp is the time and the process id.
 2. Tag the images that the services run now as `:pre-<stamp>`. The script reads them from the containers, because a tag can have moved. For the terminal and the desktop image it uses the current tag. If an image does not exist, the script stops. Build or pull that image first.

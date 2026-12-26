@@ -58,15 +58,18 @@ func TestRestoreUserWritesOnlyAbsentHomes(t *testing.T) {
 	if got := s.docker.files[s.vol]["notes.txt"]; got != "recorded" {
 		t.Fatalf("restored %q", got)
 	}
-	// A failed extraction leaves a home; the next try must not take that for
-	// a restored one.
+	// A failed extraction removes the home that it created, so the next try
+	// restores all of it.
 	_, _ = s.homes(t, http.MethodDelete, "default", "alice", nil)
 	s.docker.failPut = true
-	if code, homes := restore(testBackupID); code != http.StatusBadGateway || homes[0].Status != homeFailed || !strings.Contains(homes[0].Note, "partway") {
+	if code, homes := restore(testBackupID); code != http.StatusBadGateway || homes[0].Status != homeFailed || !strings.Contains(homes[0].Note, "partway") || !strings.Contains(homes[0].Note, "removed again") {
 		t.Fatalf("failed extraction: %d %+v", code, homes)
 	}
+	if s.docker.volumes[s.vol] != nil {
+		t.Fatal("the half-restored home is still there")
+	}
 	s.docker.failPut = false
-	if _, homes := restore(testBackupID); homes[0].Status != homeKept {
+	if _, homes := restore(testBackupID); homes[0].Status != homeRestored || s.docker.files[s.vol]["notes.txt"] != "recorded" {
 		t.Fatalf("after a failed extraction: %+v", homes)
 	}
 }

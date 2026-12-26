@@ -53,7 +53,7 @@ printf 'DNS_UPSTREAM="10.0.0.53, 10.0.0.54"\nFORWARDER_IP=172.30.0.9\n' >"$STATE
 fresh
 install_fw
 check "fresh host: installed ($RC)" [ "$RC" = 0 ]
-check "the script is a copy, mode 0755" [ "$(/usr/bin/stat -c %a "$T/firewall.sh")" = 755 ]
+check "the script is a copy, mode 0755" [ "$(env PATH=/usr/bin:/bin stat -c %a "$T/firewall.sh")" = 755 ]
 check "the script is the one of the checkout" cmp -s "$SRC/firewall.sh" "$T/firewall.sh"
 check "the boot guard starts first" [ "$(head -n 1 "$W/calls")" = "$GUARD" ]
 check "units are read before the guard unit starts" before "systemctl daemon-reload" "systemctl enable --now termiplus-firewall-boot.service"

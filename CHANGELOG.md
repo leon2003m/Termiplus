@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The Open WebUI tool no longer follows redirects, which would have sent the
+  token of the user and the plugin key to the target. Update the tool in Open
+  WebUI.
 - The firewall refuses a host where Docker does not send forwarded traffic to
   `DOCKER-USER` (nftables backend, or `"iptables": false`). Before, it reported
   success there, but the workspaces could reach private networks. It now drops
@@ -224,6 +227,19 @@ All notable changes to this project are documented here. The format is based on 
 - The integration test scripts remove only what their own run created.
   `test/integration/owui-browser/remote.sh` no longer copies secrets, `.env`
   files or backups to the test VM.
+- If a restore into a new home fails, termiplus removes that home again. If it
+  cannot, the record says that the home is incomplete until it is restored or
+  an admin resolves it.
+- A home of a departed user is no longer recorded as kept when Docker gave no
+  clear answer to its removal. Before, it was then not restored when the user
+  came back.
+- One home that cannot be archived no longer stops the cleanup of a departed
+  user.
+- The import of a home refuses an archive that was cut off, also when the cut
+  is exactly between two files.
+- A user counts as deleted only after a direct lookup in Keycloak. The check
+  changes nothing if more than half of the known users without a record are
+  missing, because a wrong realm looks like that.
 
 ## [1.3.1] - 2026-12-22
 

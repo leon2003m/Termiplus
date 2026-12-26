@@ -72,6 +72,8 @@ func (f *fakeHomes) reset() {
 type fakeDir struct {
 	users    []DirUser
 	usersErr error
+	unlisted []DirUser        // exist, but are missing in the listing
+	userErr  map[string]error // of the direct lookup, by id
 }
 
 func (d *fakeDir) Groups(context.Context) ([]DirGroup, error)             { return nil, nil }
@@ -80,6 +82,14 @@ func (d *fakeDir) UserGroups(context.Context, string) ([]DirGroup, error) { retu
 func (d *fakeDir) AddToGroup(context.Context, string, string) error       { return nil }
 func (d *fakeDir) RemoveFromGroup(context.Context, string, string) error  { return nil }
 func (d *fakeDir) Users(context.Context) ([]DirUser, error)               { return d.users, d.usersErr }
+func (d *fakeDir) User(_ context.Context, id string) (*DirUser, error) {
+	for _, u := range append(append([]DirUser{}, d.users...), d.unlisted...) {
+		if u.ID == id {
+			return &u, nil
+		}
+	}
+	return nil, d.userErr[id]
+}
 func (d *fakeDir) FindUser(_ context.Context, name string) (*DirUser, error) {
 	for _, u := range d.users {
 		if strings.EqualFold(u.Username, name) {

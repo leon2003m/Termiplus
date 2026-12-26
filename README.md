@@ -467,9 +467,16 @@ To move a refused home to a volume with the quota, do these steps for each user 
 4. Export the home and check the copy. Continue only if this prints `export ok`:
 
    ```sh
-   code=$(curl -sS -o home.tar.part -w '%{http_code}' -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
-          http://gateway:8080/admin/homes/default/archive) &&
-     [ "$code" = 200 ] && tar -tf home.tar.part >home.list && mv home.tar.part home.tar && echo "export ok"
+   # home.tar changes only after a complete download; a redirect counts as an error
+   if status="$(curl -sS -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
+          -w '%{http_code}' -o home.tar.part http://gateway:8080/admin/homes/default/archive)" &&
+      [ "$status" = 200 ] && [ -s home.tar.part ] && tar -tf home.tar.part >/dev/null; then
+     mv home.tar.part home.tar && tar -tf home.tar >home.list && echo "export ok"
+   else
+     rm -f home.tar.part
+     echo "download failed (HTTP status: $status), home.tar was not changed" >&2
+     false
+   fi
    ```
 
    Read `home.list` and make sure that the files of the user are in it. Keep `home.tar` until the last step. It is the only copy after step 5.
@@ -486,7 +493,7 @@ To move a refused home to a volume with the quota, do these steps for each user 
         http://gateway:8080/admin/homes/default/archive
    ```
 
-   If this fails, the new home is not complete. Correct the cause (often the quota is too small). Then do steps 5 and 6 again with the same `home.tar`.
+   If this fails, the new home is removed again or is not complete. Correct the cause (often the quota is too small). Then do steps 5 and 6 again with the same `home.tar`.
 7. Run `docker volume ls --filter label=termiplus.user=<id>`. Then run `docker volume inspect` on the home volume. `Options` must show the `size`. Open the workspace and check the files. Only then delete `home.tar`. Set `ALLOW_HOME_REMOVE` back to its old value.
 
 ### Disk quota for everything else (container layer)
@@ -624,6 +631,8 @@ curl -X DELETE -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" http://gate
 ```
 
 The check with `tar -tf` does not find every incomplete archive: a file that ends exactly between two entries looks complete. The gateway therefore breaks the connection when an export fails, and `curl` reports that as an error. Keep both checks, and use this only with a gateway of release 1.4.0 or newer: an older gateway ends a failed export like a complete one.
+
+An import finds such an archive: a `home.tar` without its end marker is refused with status 502. If the home did not exist before, the gateway removes it again after a failed import. This needs `ALLOW_HOME_REMOVE=1`. Without it, the answer says that the new home is incomplete. If the home existed, it can hold a mix of old and restored files.
 
 The gateway reads and writes the home through a short-lived archive helper container. The helper mounts only that volume. The gateway only creates the helper and never starts it. Docker copies the files of the stopped helper. So a process in the running workspace cannot interfere with the copy. A running workspace keeps running during a backup. Files that change meanwhile can be caught half-written. A restore adds and overwrites files. Files that are not in the archive stay. The proxy checks every uploaded tar (see the table above).
 

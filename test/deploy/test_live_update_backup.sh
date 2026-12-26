@@ -44,9 +44,9 @@ if (
   echo new >"$W/d/file"
   echo new >"$W/d/added"
   rm -r "$W/d/sub"
-  inode="$(/usr/bin/stat -c %i "$W/d")"
+  inode="$(env PATH=/usr/bin:/bin stat -c %i "$W/d")"
   restore_backup || fail "directory restore runs"
-  if diff -r "$BACKUP_DIR/dir$W/d" "$W/d" && [ "$(cat "$W/d/sub/file")" = old ] && [ "$(/usr/bin/stat -c %i "$W/d")" = "$inode" ]; then
+  if diff -r "$BACKUP_DIR/dir$W/d" "$W/d" && [ "$(cat "$W/d/sub/file")" = old ] && [ "$(env PATH=/usr/bin:/bin stat -c %i "$W/d")" = "$inode" ]; then
     pass "a directory is restored exactly, in place"
   else fail "a directory is restored exactly, in place"; fi
   exit "$FAILED"
@@ -59,7 +59,7 @@ for last in "$@"; do :; done
 case "$last" in
   "$W"/backups/*/b/.env*) if [ -n "${CP_FAIL:-}" ]; then printf t >"$last"; exit 1; fi ;;
 esac
-exec /usr/bin/cp "$@"
+exec env PATH=/usr/bin:/bin cp "$@"
 STUB
 chmod +x "$W/stub/cp"
 

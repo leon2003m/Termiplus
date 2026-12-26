@@ -30,7 +30,7 @@ stub_docker() {
 stub_docker 27.0.1
 # The group of the Docker socket; an empty STAT_GID means that there is none.
 # shellcheck disable=SC2016 # the stub expands these, not this script
-printf '#!/bin/sh\ncase "$*" in *docker.sock*) [ -n "$STAT_GID" ] && echo "$STAT_GID" ;; *) exec /usr/bin/stat "$@" ;; esac\n' >"$STUB/stat"
+printf '#!/bin/sh\ncase "$*" in *docker.sock*) [ -n "$STAT_GID" ] && echo "$STAT_GID" ;; *) exec env PATH=/usr/bin:/bin stat "$@" ;; esac\n' >"$STUB/stat"
 chmod +x "$STUB/stat"
 export STAT_GID=973
 run() {

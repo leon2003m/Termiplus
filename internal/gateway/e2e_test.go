@@ -194,6 +194,7 @@ type fakeDocker struct {
 	abortTar  bool                     // break the connection after rawTar
 	failPut   bool                     // an archive PUT fails after its first file
 	onArchive func(method, vol string) // called at the start of an archive call, with mu held
+	volAge    time.Duration            // how long before now volumes were created
 }
 
 // mountedVolume returns the volume a fake container mounts, or "".
@@ -366,7 +367,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"message":"no such volume"}`)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "Labels": labels, "Options": d.volOpts[name]})
+		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "CreatedAt": time.Now().Add(-d.volAge).Format(time.RFC3339), "Labels": labels, "Options": d.volOpts[name]})
 	case p == "/containers/create" && d.image == "":
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"message":"No such image"}`)

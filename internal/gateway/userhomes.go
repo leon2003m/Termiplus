@@ -233,6 +233,10 @@ func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id stri
 func restoreErrorText(err error, id string) string {
 	var ue *unrestorableError
 	switch {
+	case errors.Is(err, errHomeIncomplete):
+		return fmt.Sprintf("the restore of backup %s failed: %s. The backup is kept", id, errHomeIncomplete)
+	case errors.Is(err, errPartialRestore) && errors.Is(err, errNewHomeRemoved):
+		return fmt.Sprintf("the restore of backup %s stopped partway: %s. The backup is kept; restore it again", id, errNewHomeRemoved)
 	case errors.Is(err, errPartialRestore):
 		return fmt.Sprintf("the restore of backup %s stopped partway: %s. The backup is kept; restore it again", id, errPartialRestore)
 	case errors.Is(err, errNoBackup):
@@ -252,72 +256,109 @@ func restoreErrorText(err error, id string) string {
 type ArchivedHome struct {
 	Home    string `json:"home"`
 	Backup  string `json:"backup,omitempty"`
-	Removed bool   `json:"removed"` // the home volume was deleted
+	Removed bool   `json:"removed"` // the home volume was deleted, or may have been
+	// Created is when Docker created the archived volume (RFC 3339). It shows
+	// that an older archive with Removed is of this same volume, which was
+	// therefore never deleted.
+	Created string `json:"created,omitempty"`
 	Note    string `json:"note,omitempty"`
 }
 
 // archiveUser stores every home of the user as an archived backup, then
 // deletes all their containers and, where the socket proxy allows it
-// (ALLOW_HOME_REMOVE=1), the homes. A home whose backup fails is left alone.
-// The result is never nil, also with an error: it lists what was done so far.
+// (ALLOW_HOME_REMOVE=1), the homes. A home whose backup fails is left alone,
+// with its (stopped) containers.
+// One failure does not stop the rest: the error joins all of them. The result
+// is never nil, also with an error: it lists what was done.
 func (g *Gateway) archiveUser(ctx context.Context, userID string) ([]ArchivedHome, error) {
 	out := []ArchivedHome{}
 	if g.backups == nil {
 		return out, errNoBackups
 	}
+	var errs []error
+	failed := map[string]bool{} // homes without a backup: they and their containers stay
 	for _, home := range g.mgr.homeNames() {
 		if _, err := g.mgr.ownedVolume(ctx, userID, home); errors.Is(err, errNoHome) {
 			continue
 		} else if err != nil {
-			return out, err
+			errs = append(errs, fmt.Errorf("archive home %s: %w", home, err))
+			failed[home] = true
+			continue
 		}
 		res, err := g.archiveHome(ctx, userID, home)
 		if err != nil {
-			return out, fmt.Errorf("archive home %s: %w", home, err)
+			errs = append(errs, fmt.Errorf("archive home %s: %w", home, err))
 		}
-		out = append(out, res)
+		if res == nil {
+			failed[home] = true
+			continue
+		}
+		out = append(out, *res)
 	}
 	// Ephemeral sandboxes and anything else of the user.
 	list, err := g.mgr.listUser(ctx, userID)
 	if err != nil {
-		return out, err
+		errs = append(errs, err)
 	}
 	for _, s := range list {
+		if home, err := g.workspaceHome(s.Workspace); err == nil && failed[home] {
+			continue
+		}
 		if err := g.mgr.remove(ctx, userID, s.ID); err != nil && !errors.Is(err, errNoSession) {
-			return out, err
+			errs = append(errs, fmt.Errorf("remove %s: %w", s.ID, err))
 		}
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
+
+// errRemovalUnknown: a home is archived, but its removal had no clear outcome.
+var errRemovalUnknown = errors.New("a home is archived, but it is not known if it was removed")
 
 // archiveHome archives and removes one home. It stops the home's workspaces
 // first and holds their locks until the home is gone, so the archive holds
 // everything that was written. After a failed backup the workspaces stay
 // stopped (the user has left); they start on their next use.
-func (g *Gateway) archiveHome(ctx context.Context, userID, home string) (ArchivedHome, error) {
+//
+// Once the backup is stored there is a result, also with an error: it is the
+// only record of the backup. A home counts as kept only if Docker or the proxy
+// refused the removal and the volume is still there. After a timeout or a lost
+// answer Docker may still delete it, so it counts as removed, with
+// errRemovalUnknown.
+func (g *Gateway) archiveHome(ctx context.Context, userID, home string) (*ArchivedHome, error) {
 	unlock, _, err := g.mgr.lockHomeTracked(ctx, userID, home)
 	if err != nil {
-		return ArchivedHome{}, err
+		return nil, err
 	}
 	defer unlock()
+	vol, err := g.mgr.docker.InspectVolume(ctx, naming.Volume(userID, home))
+	if err != nil {
+		return nil, fmt.Errorf("inspect volume: %w", err)
+	}
 	b, err := g.backups.create(kindArchived, naming.Volume(userID, home), "", func(w io.Writer) error {
 		return g.mgr.exportBackup(ctx, userID, home, w)
 	})
 	if err != nil {
-		return ArchivedHome{}, err
+		return nil, err
 	}
-	res := ArchivedHome{Home: home, Backup: b.ID, Removed: true}
-	if err := g.mgr.removeHomeLocked(ctx, userID, home); err != nil {
-		log.Printf("archive %q/%q: %q", userID, home, err)
-		// Docker may have deleted the volume although its answer was lost.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if _, verr := g.mgr.ownedVolume(cctx, userID, home); !errors.Is(verr, errNoHome) {
-			res.Removed = false
-			res.Note = "archived, but the home was kept: " + errInternalText
-		}
+	res := &ArchivedHome{Home: home, Backup: b.ID, Removed: true, Created: vol.CreatedAt}
+	err = g.mgr.removeHomeLocked(ctx, userID, home)
+	if err == nil {
+		return res, nil
 	}
-	return res, nil
+	log.Printf("archive %q/%q: %q", userID, home, err)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_, verr := g.mgr.ownedVolume(cctx, userID, home)
+	switch {
+	case errors.Is(verr, errNoHome):
+		return res, nil // deleted, only the answer was lost
+	case verr == nil && errors.Is(err, dockerapi.ErrRefused):
+		res.Removed = false
+		res.Note = "archived, but the home was kept: " + errInternalText
+		return res, nil
+	}
+	res.Note = "archived, but it is not known if the home was removed: " + errInternalText
+	return res, fmt.Errorf("%w: %w", errRemovalUnknown, err)
 }
 
 // ArchiveRef names one archived backup of one home, as archiveUser reported it.
@@ -330,14 +371,15 @@ type ArchiveRef struct {
 type RestoredHome struct {
 	Home   string `json:"home"`
 	Backup string `json:"backup"`
-	Status string `json:"status"` // restored, kept or failed
+	Status string `json:"status"` // restored, kept, incomplete or failed
 	Note   string `json:"note,omitempty"`
 }
 
 const (
-	homeRestored = "restored"
-	homeKept     = "kept" // the home exists: nothing was written
-	homeFailed   = "failed"
+	homeRestored   = "restored"
+	homeKept       = "kept"       // the home exists: nothing was written
+	homeIncomplete = "incomplete" // this restore created the home, could not fill it and could not remove it
+	homeFailed     = "failed"     // the home does not exist, or was not changed
 )
 
 // restoreUser puts the given archived backups back, in order. It writes only
@@ -356,6 +398,9 @@ func (g *Gateway) restoreUser(ctx context.Context, userID string, refs []Archive
 		} else if err != nil {
 			log.Printf("restore %q/%q from %q: %q", userID, ref.Home, ref.Backup, err)
 			res.Status, res.Note = homeFailed, restoreErrorText(err, ref.Backup)
+			if errors.Is(err, errHomeIncomplete) {
+				res.Status = homeIncomplete
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("restore home %s: %w", ref.Home, err)
 			}

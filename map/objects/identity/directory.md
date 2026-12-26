@@ -17,7 +17,7 @@ User/group membership is administered by humans in the Keycloak console. The dir
 
 ## Shape
 
-- Methods: Groups, Members, FindUser (exact username), UserGroups, AddToGroup, RemoveFromGroup, and Users (for departed-user cleanup).
+- Methods: Groups, Members, FindUser (exact username), UserGroups, AddToGroup, RemoveFromGroup, Users and User (one user by id; nil only on a 404), both for the departed-user cleanup.
 - Keycloak admin REST via a confidential client's service account. It needs the realm-management roles view-users, query-groups and manage-users.
 - Only groups with the prefix `MCP_KC_GROUP_PREFIX` (default `termiplus-`) are managed.
 

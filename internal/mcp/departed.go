@@ -58,7 +58,11 @@ type departedHome struct {
 	Backup   string `json:"backup,omitempty"`
 	Removed  bool   `json:"removed"`
 	Restored bool   `json:"restored,omitempty"`
-	Note     string `json:"note,omitempty"`
+	// Incomplete: a restore of Backup did not finish, so a home that exists may
+	// be a part of it. Only a restore that succeeds clears it.
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Created    string `json:"created,omitempty"` // of the archived volume, RFC 3339
+	Note       string `json:"note,omitempty"`
 }
 
 func (e *DepartedEntry) result() (departedResult, error) {
@@ -95,14 +99,27 @@ func (h *departedHomes) toRestore() []ArchiveRef {
 }
 
 // addArchived merges the gateway's answer to an archive call. Receipts of
-// removed homes are only added; of kept homes the latest line is enough.
+// removed homes are only added, unless the home turns out never to have been
+// removed; of kept homes the latest line is enough.
 func (h *departedHomes) addArchived(answer []departedHome) {
 	for _, n := range answer {
 		h.Homes = slices.DeleteFunc(h.Homes, func(o departedHome) bool {
-			return o.Home == n.Home && (!o.Removed || o.Backup == n.Backup)
+			return o.Home == n.Home && (!o.Removed || o.Backup == n.Backup || n.sameVolume(o))
 		})
 		h.Homes = append(h.Homes, n)
 	}
+}
+
+// sameVolume reports that n is a newer archive of the volume that o archived:
+// the volume is older than o. The gateway did not know if it had removed it.
+func (n departedHome) sameVolume(o departedHome) bool {
+	const layout = "20060102T150405Z" // backup ids start with it
+	created, err := time.Parse(time.RFC3339, n.Created)
+	if err != nil || len(o.Backup) < len(layout) {
+		return false
+	}
+	archived, err := time.Parse(layout, o.Backup[:len(layout)])
+	return err == nil && created.Before(archived)
 }
 
 // update changes the entry of subject, with its parsed result, and saves the
@@ -268,11 +285,19 @@ func (s *Server) CheckDeparted(ctx context.Context) error {
 	if len(users) == 0 {
 		return errors.New("the directory returned no users: nothing was changed")
 	}
-	now := d.now().UTC()
 	bySub := map[string]DirUser{}
 	for _, u := range users {
 		bySub[u.ID] = u
 	}
+	found, gone, err := s.lookUpMissing(ctx, bySub)
+	if err != nil {
+		return err
+	}
+	for _, u := range found {
+		users = append(users, u)
+		bySub[u.ID] = u
+	}
+	now := d.now().UTC()
 
 	d.store.mu.Lock()
 	changed := false
@@ -296,17 +321,19 @@ func (s *Server) CheckDeparted(ctx context.Context) error {
 		}
 	}
 	// Known here, gone there.
-	if s.ids != nil {
-		for _, sub := range s.ids.Subjects() {
-			if _, ok := bySub[sub]; !ok && d.store.entries[sub] == nil {
-				d.store.entries[sub] = &DepartedEntry{Subject: sub, Reason: "deleted", Since: now}
-				changed = true
-			}
+	for sub := range gone {
+		if d.store.entries[sub] == nil {
+			d.store.entries[sub] = &DepartedEntry{Subject: sub, Reason: "deleted", Since: now}
+			changed = true
 		}
 	}
 	var due []string
 	for sub, e := range d.store.entries {
-		if u, ok := bySub[sub]; ok && u.Enabled {
+		u, ok := bySub[sub]
+		if !ok && !gone[sub] {
+			continue // archived already, or not known if the user is gone
+		}
+		if u.Enabled {
 			continue // back: never archive, whatever is still open
 		} else if e.ReturnedAt != nil {
 			// Left again before everything was restored: a new departure. What
@@ -337,6 +364,51 @@ func (s *Server) CheckDeparted(ctx context.Context) error {
 		_ = s.archiveDeparted(ctx, hb, sub, true)
 	}
 	return nil
+}
+
+// lookUpMissing asks the directory directly for each user that this round may
+// act on and that its listing (bySub) lacks: a listing can be incomplete, and
+// deleting follows from it. found are users that exist after all, gone those
+// that the directory definitely does not have. Who is in neither could not be
+// checked and must be left alone.
+//
+// It fails if more than half of the known subjects without a record are gone. A
+// wrong realm looks exactly like that, also with a single known subject.
+func (s *Server) lookUpMissing(ctx context.Context, bySub map[string]DirUser) (found []DirUser, gone map[string]bool, err error) {
+	gone = map[string]bool{}
+	check := func(sub string) {
+		if _, ok := bySub[sub]; ok {
+			return
+		}
+		switch u, err := s.dir.User(ctx, sub); {
+		case err != nil:
+			log.Printf("departed users: %q is not in the listing and could not be looked up, nothing is changed for this user: %q", sub, err)
+		case u != nil:
+			found = append(found, *u)
+		default:
+			gone[sub] = true
+		}
+	}
+	if s.ids != nil {
+		var known []string // without a record
+		for _, sub := range s.ids.Subjects() {
+			if _, ok := s.departed.store.get(sub); !ok {
+				known = append(known, sub)
+			}
+		}
+		for _, sub := range known {
+			check(sub)
+			if 2*len(gone) > len(known) {
+				return nil, nil, fmt.Errorf("more than half of the %d known users without a record are missing in the directory: nothing was changed. Check the realm (MCP_KC_ADMIN_URL, MCP_KC_REALM)", len(known))
+			}
+		}
+	}
+	for _, e := range s.departed.store.list() {
+		if e.ArchivedAt == nil || e.ReturnedAt != nil {
+			check(e.Subject)
+		}
+	}
+	return found, gone, nil
 }
 
 func outcome(err error) string {
@@ -446,6 +518,10 @@ func (s *Server) archiveDeparted(ctx context.Context, hb HomeBackend, subject st
 	return firstErr
 }
 
+// incompleteNote is repeated for a home until it is restored or an admin
+// resolves the record.
+const incompleteNote = "a restore did not finish, so the home may be incomplete; the backup is complete"
+
 // restoreDeparted restores the removed homes of the subject from the archives
 // in its record. The record is deleted once every one of them is reported
 // restored; otherwise it stays with the reason, and the next round tries again.
@@ -469,6 +545,17 @@ func (s *Server) restoreDeparted(ctx context.Context, hb HomeBackend, subject st
 	for _, id := range ids {
 		refs := res[id].toRestore()
 		if len(refs) > 0 {
+			// Marked on disk before the call: without an answer, a home that
+			// exists later may be a part of the archive.
+			if err := d.store.update(subject, func(e *DepartedEntry, r departedResult) (*DepartedEntry, error) {
+				for i, h := range r[id].Homes {
+					r[id].Homes[i].Incomplete = h.Incomplete || h.Removed && !h.Restored
+				}
+				return e, nil
+			}); err != nil {
+				problems = append(problems, err.Error())
+				continue
+			}
 			raw, err := hb.UserHomes(ctx, id, "restore", refs...)
 			type outcome struct {
 				ArchiveRef
@@ -476,14 +563,22 @@ func (s *Server) restoreDeparted(ctx context.Context, hb HomeBackend, subject st
 				Note   string `json:"note"`
 			}
 			answer, known := parseHomes[outcome](raw)
-			reported := map[ArchiveRef]outcome{}
+			reported, incomplete := map[ArchiveRef]outcome{}, map[ArchiveRef]bool{}
 			for _, o := range answer {
 				reported[o.ArchiveRef] = o
 			}
 			for i, h := range res[id].Homes {
-				if o := reported[ArchiveRef{h.Home, h.Backup}]; h.Removed && o.Status == "restored" {
-					res[id].Homes[i].Restored = true
+				if !h.Removed || h.Restored {
+					continue
 				}
+				o := reported[ArchiveRef{h.Home, h.Backup}]
+				switch {
+				case o.Status == "restored":
+					res[id].Homes[i].Restored, res[id].Homes[i].Incomplete = true, false
+				case o.Status == "incomplete", !known && !notRun(err):
+					res[id].Homes[i].Incomplete = true
+				}
+				incomplete[ArchiveRef{h.Home, h.Backup}] = res[id].Homes[i].Incomplete
 			}
 			switch {
 			case err != nil && !known:
@@ -492,9 +587,15 @@ func (s *Server) restoreDeparted(ctx context.Context, hb HomeBackend, subject st
 				problems = append(problems, errNoAnswer.Error())
 			}
 			for _, ref := range refs {
-				if o := reported[ref]; known && o.Status != "restored" {
+				if o := reported[ref]; o.Status != "restored" && (known || incomplete[ref]) {
 					note := o.Note
-					if note == "" {
+					switch {
+					case incomplete[ref]:
+						note = incompleteNote
+						if o.Status == "failed" {
+							note += "; now: " + o.Note
+						}
+					case note == "":
 						note = "not restored"
 					}
 					problems = append(problems, fmt.Sprintf("home %s (backup %s): %s", ref.Home, ref.Backup, note))
@@ -550,12 +651,13 @@ func (s *Server) manageDeparted(ctx context.Context, p Principal, args map[strin
 	if err != nil {
 		return nil, err
 	}
+	// A round can hold the lock for hours: look the user up only after it.
+	d.run.Lock()
+	defer d.run.Unlock()
 	u, err := s.findUser(ctx, argString(args, "username"))
 	if err != nil {
 		return nil, err
 	}
-	d.run.Lock()
-	defer d.run.Unlock()
 	switch action {
 	case "archive":
 		if u.Enabled {
