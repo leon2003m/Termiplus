@@ -1130,6 +1130,59 @@ def console_actions(c):
         L.run_in(alice, "default", "rm -f %s" % marker)
 
 
+@check("20_offboarding", "Removing a user: Keycloak ends the console and MCP, Open WebUI grants end the native connection")
+def offboarding(c):
+    """The steps of docs/deploy-alpha.md, "Remove the access of a user", for bob."""
+    def kc(cmd):
+        # The container has the bootstrap password in its environment.
+        rc, out = L.sh(["docker", "exec", L.PROJECT + "-keycloak-1", "sh", "-c",
+                        "K=/opt/keycloak/bin/kcadm.sh; KC_CLI_PASSWORD=$KC_BOOTSTRAP_ADMIN_PASSWORD $K config credentials "
+                        "--server http://localhost:8080 --realm master --user admin >/dev/null 2>&1; " + cmd])
+        if rc:
+            raise RuntimeError("kcadm: " + out[-300:])
+        return out
+
+    def native(user):
+        page = fresh_page(user)
+        L.open_app(page)
+        code, d = L.page_api(page, "GET", "/api/v1/machines/tp-default/files/cwd")
+        page.close()
+        return code, str(d)[:150]
+
+    login("alice")
+    code, d = native("bob")
+    c.ok("control: bob uses the native connection", code == 200, "%s %s" % (code, d))
+    bob_id = kc("$K get users -r termiplus -q username=bob -q exact=true --fields id --format csv --noquotes").split()[-1]
+    tok = L.admin_token()
+    try:
+        kc("$K update users/%s -r termiplus -s enabled=false" % bob_id)
+        try:
+            L.kc_token("bob")
+            refused = False
+        except RuntimeError as e:
+            refused = "disabled" in str(e)
+        c.ok("a disabled user gets no token for the MCP tools", refused)
+        ctx = S["browser"].new_context(ignore_https_errors=True)
+        page = ctx.new_page()
+        page.goto("https://desk.test/ui/")
+        page.wait_for_url("**/realms/termiplus/**", timeout=30000)
+        page.fill("#username", "bob"); page.fill("#password", L.PASSWORDS["bob"]); page.click("#kc-login")
+        page.wait_for_timeout(3000)
+        c.ok("a disabled user cannot sign in to the console", page.url.startswith(L.SSO), page.url[:100])
+        ctx.close()
+        code, d = native("bob")
+        c.ok("as documented, Keycloak alone does not end the native connection", code == 200, "%s %s" % (code, d))
+        grants = [{"principal_type": "user", "principal_id": uid("alice"), "permission": "read"}]
+        L.register_connections(tok, mcp=False, grants=grants)
+        code, d = native("bob")
+        c.ok("without the access grant, Open WebUI refuses bob's native connection", code in (401, 403, 404), "%s %s" % (code, d))
+        code, d = native("alice")
+        c.ok("control: alice keeps her native connection", code == 200, "%s %s" % (code, d))
+    finally:
+        L.register_connections(tok, mcp=False)
+        kc("$K update users/%s -r termiplus -s enabled=true" % bob_id)
+
+
 def main():
     want = sys.argv[1:] or ORDER
     import os

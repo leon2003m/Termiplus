@@ -4,12 +4,14 @@ CI has only the Python standard library, so a small parser below reads the
 YAML subset these files use: block mappings and lists, flow lists and maps,
 quoted scalars, anchors with `<<:` merges and the `!override`/`!reset` tags.
 """
+import itertools
 import json
 import re
 from pathlib import Path
 import unittest
 
-DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy"
 KEY = re.compile(r"^([A-Za-z0-9_.<-]+|\"[^\"]*\"|'[^']*'):(?: (.*))?$")
 
 
@@ -47,11 +49,23 @@ def split_top(text, sep):
     return parts
 
 
+class Override(dict):
+    """A mapping with the tag !override: it replaces the earlier one."""
+
+
+class Reset(dict):
+    """A mapping with the tag !reset: it removes the earlier one."""
+
+
+TAG = {"!override": Override, "!reset": Reset}
+
+
 def scalar(text):
     text = text.strip()
-    for tag in ("!override", "!reset"):
+    for tag, kind in TAG.items():
         if text.startswith(tag):
-            text = text[len(tag):].strip()
+            val = scalar(text[len(tag):])
+            return kind(val) if isinstance(val, dict) else val
     if text.startswith("[") and text.endswith("]"):
         return [scalar(p) for p in split_top(text[1:-1], ",")]
     if text.startswith("{") and text.endswith("}"):
@@ -109,6 +123,8 @@ class Parser:
         elif raw.strip() in ("", "!override", "!reset"):
             nxt = self.lines[self.pos] if self.pos < len(self.lines) else None
             val = self.block(nxt[0]) if nxt and nxt[0] > indent else None
+            if isinstance(val, dict) and raw.strip() in TAG:
+                val = TAG[raw.strip()](val)
         else:
             val = scalar(raw)
         if anchor:
@@ -295,6 +311,123 @@ class ComposeHardening(unittest.TestCase):
         self.assertTrue(policies)
         for name, policy in policies.items():
             self.assertIn(policy.get("runtime"), {"runsc", "sysbox-runc"}, name)
+
+
+def rendered_networks(*overlays):
+    """Networks of each service, and the declared networks, as Compose merges them."""
+    services, declared = {}, set()
+    for name in ("docker-compose.yml",) + overlays:
+        doc = DOCS[name]
+        for svc, spec in (doc.get("services") or {}).items():
+            nets = spec.get("networks")
+            if isinstance(nets, Override) or svc not in services:
+                services[svc] = set()
+            services[svc] |= set(as_list(nets))
+        for net, spec in (doc.get("networks") or {}).items():
+            (declared.discard if isinstance(spec, Reset) else declared.add)(net)
+    return services, declared
+
+
+SEPARATE = "docker-compose.separate-vm.yml"
+# What docs/deploy-alpha.md lists as supported on a separate VM, in any
+# selection, after docker-compose.separate-vm.yml.
+SEPARATE_WITH = {
+    "docker-compose.netpolicy.yml": {"gateway": set(), "dns-forwarder": {"ot-sandbox"}},
+    "docker-compose.offline.yml": {"gateway": {"ot-offline"}},
+    "docker-compose.mqtt.yml": {"gateway": {"ot-mqtt"}},
+}
+SHARED_ONLY = {"docker-compose.mcp.yml", "docker-compose.desktop.yml", "docker-compose.keycloak.yml",
+               "docker-compose.mcp-users.yml", "docker-compose.mcp-netpolicy.yml"}
+
+
+class SeparateVM(unittest.TestCase):
+    def test_every_overlay_is_classified(self):
+        self.assertEqual(set(DOCS), {"docker-compose.yml", SEPARATE} | set(SEPARATE_WITH) | SHARED_ONLY)
+
+    def test_supported_combinations(self):
+        names = sorted(SEPARATE_WITH)
+        for n in range(len(names) + 1):
+            for combo in itertools.permutations(names, n):
+                want = {"sockproxy": {"ot-control"}, "gateway": {"ot-control", "ot-sandbox"}}
+                for name in combo:
+                    for svc, nets in SEPARATE_WITH[name].items():
+                        want[svc] = want.get(svc, set()) | nets
+                with self.subTest(overlays=combo):
+                    got, declared = rendered_networks(SEPARATE, *combo)
+                    self.assertEqual(got, want)
+                    self.assertLessEqual(set().union(*got.values()), declared)
+
+    def test_wrong_order_loses_the_network(self):
+        got, _ = rendered_networks("docker-compose.offline.yml", SEPARATE)
+        self.assertNotIn("ot-offline", got["gateway"])
+
+    def test_shared_network_overlays_do_not_render(self):
+        # Compose refuses a service on an undeclared network.
+        for name in ("docker-compose.mcp.yml", "docker-compose.desktop.yml", "docker-compose.keycloak.yml"):
+            with self.subTest(overlay=name):
+                got, declared = rendered_networks(SEPARATE, name)
+                self.assertNotIn("owui", declared)
+                self.assertIn("owui", set().union(*got.values()))
+
+    def test_docs_name_every_combination(self):
+        header = (DEPLOY / SEPARATE).read_text().split("services:")[0]
+        guide = (ROOT / "docs" / "deploy-alpha.md").read_text()
+        section = guide.split("### Open WebUI on another machine", 1)[-1].split("\n## ", 1)[0]
+        for name in sorted(set(SEPARATE_WITH) | SHARED_ONLY):
+            self.assertIn(name, header, "header")
+            self.assertIn(name, section, "docs/deploy-alpha.md")
+
+
+class Keycloak(unittest.TestCase):
+    def test_users_cannot_edit_their_address(self):
+        realm = json.loads((DEPLOY / "keycloak" / "realm-termiplus.json.tmpl").read_text())
+        [component] = realm["components"]["org.keycloak.userprofile.UserProfileProvider"]
+        self.assertEqual(component["providerId"], "declarative-user-profile")
+        [config] = component["config"]["kc.user.profile.config"]
+        attrs = {a["name"]: a for a in json.loads(config)["attributes"]}
+        self.assertEqual(attrs["email"]["permissions"]["edit"], ["admin"])
+        self.assertEqual(set(attrs), {"username", "email", "firstName", "lastName"})
+        self.assertIs(realm["registrationAllowed"], False)
+
+    def test_administration_is_internal(self):
+        env = SERVICES["keycloak"]["environment"]
+        self.assertEqual(env["KC_HOSTNAME_ADMIN"], "http://127.0.0.1:${KEYCLOAK_PORT:-8180}")
+        self.assertIn("127.0.0.1:${KEYCLOAK_PORT:-8180}:8080", SERVICES["keycloak"]["ports"])
+
+
+class DocsMatchDefaults(unittest.TestCase):
+    """The guides must agree with what the code and the compose files do."""
+
+    def text(self, name):
+        return (ROOT / name).read_text()
+
+    def test_versions(self):
+        stable = re.search(r"current stable release is \*\*(\d+\.\d+\.\d+)\*\*", self.text("README.md")).group(1)
+        used = re.compile(r"(?:TERMIPLUS_VERSION=|termiplus-desktop:|Release \*\*)(\d+\.\d+\.\d+)")
+        for name in ("README.md", "docs/deploy-alpha.md", "deploy/setup-alpha.sh"):
+            with self.subTest(file=name):
+                self.assertEqual(set(used.findall(self.text(name))) - {stable}, set())
+        # An example release in a compose file would only go stale.
+        for path in FILES:
+            self.assertNotRegex(path.read_text(), r"e\.g\. \d+\.\d+\.\d+", path.name)
+        self.assertNotRegex(self.text("deploy/docker-compose.keycloak.yml"), r"# Keycloak \d")
+
+    def test_proxy_token_is_required(self):
+        [row] = [l for l in self.text("README.md").splitlines() if l.startswith("| `PROXY_TOKEN`")]
+        self.assertIn("Required", row)
+        self.assertNotIn("Optional", row)
+
+    def test_missing_entitlements_stop_the_start(self):
+        self.assertNotIn("every workspace is open", self.text("deploy/docker-compose.mcp.yml"))
+
+    def test_ownership_is_recursive(self):
+        for name in ("deploy/setup-alpha.sh", "docs/deploy-alpha.md", "deploy/docker-compose.mcp.yml"):
+            for line in self.text(name).splitlines():
+                if "chown" in line and ("mcp-data" in line or "backups" in line):
+                    self.assertIn("chown -R 65534:65534", line, name)
+
+    def test_backup_keeps_the_path(self):
+        self.assertNotIn("keeps only the file name", self.text("docs/nightly-updates.md"))
 
 
 class EnvExample(unittest.TestCase):

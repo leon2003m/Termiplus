@@ -101,9 +101,11 @@ Limits of egress control:
 Four checks decide this. Set all four.
 
 1. **OWUI connection access.** The gateway trusts the OWUI relay. The relay sends the gateway key and the user id (`X-User-Id`). Anyone who has the gateway key can act as any user. The gateway cannot see the difference. Add the termiplus connection in OWUI as an admin connection. Never add it as a user connection. Then the gateway key never reaches a browser. See [README, Known limits](../README.md#known-limits).
-2. **Entitlements.** The file `deploy/mcp-data/entitlements.json` denies every workspace by default. An admin grants workspaces to users or groups in the console. Entitlements apply to MCP tools and console operations. They do not replace the connection access of OWUI. See [MCP, Console, homes and access](mcp.md#console-homes-and-access).
+2. **Entitlements.** The file `deploy/mcp-data/entitlements.json` denies every workspace by default. An admin grants workspaces to users or groups in the console. Entitlements apply to MCP tools and console operations only. They do not apply to the native connection of OWUI, and they do not replace its access grants. See [MCP, Console, homes and access](mcp.md#console-homes-and-access).
 3. **Roles.** The Keycloak group `termiplus-persist` lets a user request persistent workspaces. The group `termiplus-admin` gives console administration. See [Deployment, Users](deploy-alpha.md#6-users).
 4. **Sign-in.** The console signs users in through `desk-auth`. `desk-auth` is an oauth2-proxy container (a proxy that does the OIDC sign-in). A group change takes effect in the console within about 5 minutes. A console sign-in lasts at most 8 hours. The MCP server checks the bearer token (the access token that the client sends) on each call.
+
+Checks 2, 3 and 4 do not protect the native connection. A user who is disabled in Keycloak keeps the native terminal while the OWUI session lasts. To remove a user, follow [Deployment, Remove the access of a user](deploy-alpha.md#remove-the-access-of-a-user).
 
 ### What the administrator can see and do
 
@@ -208,8 +210,9 @@ Termiplus trusts Open WebUI to sign users in. The gateway uses the user id that 
 
 1. Use the OIDC settings that `deploy/setup-alpha.sh` prints (see [Deployment, Open WebUI](deploy-alpha.md#5-open-webui)).
 2. Turn off local sign-up and the local password login in Open WebUI. The names of these settings are in the Open WebUI documentation.
-3. Require verified e-mail addresses in the identity provider. The printed settings include `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`. That setting merges an OIDC login into a local account with the same address. With an unverified address, an attacker can take over that account.
-4. Do not copy the settings of the browser test fixture (`test/integration/owui-browser/run.sh`). It turns sign-up on. It is a throwaway test.
+3. Require verified e-mail addresses in the identity provider. Do not let users change their own address: see [Deployment, Users](deploy-alpha.md#6-users), also for an existing realm. Leave `OAUTH_MERGE_ACCOUNTS_BY_EMAIL` off. That setting merges an OIDC login into a local account with the same address, and OWUI does not check if the address is verified. With an unverified address, an attacker can take over that account. Use it only for the [temporary migration](deploy-alpha.md#move-existing-accounts-to-single-sign-on).
+4. Keep the administration of Keycloak internal: block `/admin` and `/realms/master` at the reverse proxy and switch on the brute-force protection of the realm `master`. See [Deployment, Keep the Keycloak administration internal](deploy-alpha.md#keep-the-keycloak-administration-internal).
+5. Do not copy the settings of the browser test fixture (`test/integration/owui-browser/run.sh`). It turns sign-up and the merge by e-mail on. It is a throwaway test.
 
 ### 2. Keep the gateway key in an admin connection
 
@@ -267,7 +270,10 @@ The gateway has no check that compares a folder machine default with the connect
 | Gateway key only in an admin connection of OWUI | OWUI admin settings, machines | Check that no user connection exists. Check that the key is not in any browser-visible setting |
 | Separate keys per service | secrets directory (`TERMIPLUS_SECRETS_DIR`) | Compare the files. `admin_api_key` and `gateway_api_key` differ. The directory has mode 0700. Each file that a non-root service reads has mode 0644, or mode 0640 with group 65534. See step 3 of the setup in the main README and `deploy/setup-alpha.sh` |
 | OWUI signs in by SSO only | OWUI environment, identity provider | Open the sign-in page. It shows no password form. A password request to the OWUI sign-in API fails |
-| Verified e-mail required at the identity provider | Keycloak realm | Create a test user without a verified address. The sign-in to OWUI must fail or must not merge |
+| Verified e-mail required at the identity provider | Keycloak realm | Create a test user without a verified address. The console refuses the sign-in (403). OWUI does not check this, so also check that `OAUTH_MERGE_ACCOUNTS_BY_EMAIL` is not set |
+| Users cannot edit their own e-mail address | Keycloak realm `termiplus`, user profile | Open the account page of a test user. The address is read-only |
+| Keycloak administration is internal | reverse proxy, realm `master` | On the public URL, `/admin/` and `/realms/master/` answer 404. Brute-force detection of the realm `master` is on |
+| Removed users lose both ways of access | Keycloak and OWUI | As a removed test user, try the console and the native connection. Both refuse |
 | OWUI updates staged and pinned | OWUI image reference, CI or test host | The image has a version or digest. A browser end-to-end run passed before the change |
 | Folder default gap covered | OWUI access grants, termiplus entitlements | As a user without the grant, send a request with a changed `folder_id`. The machine must refuse |
 | Users know what admins can see | your policy | Your users have read the section "What the administrator can see and do" |

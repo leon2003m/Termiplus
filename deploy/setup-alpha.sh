@@ -5,7 +5,7 @@
 #   WEBUI_URL=https://chat.example.com \
 #   KEYCLOAK_PUBLIC_URL=https://sso.example.com \
 #   DESKTOP_PUBLIC_URL=https://desk.example.com \
-#   TERMIPLUS_VERSION=1.3.0 \
+#   TERMIPLUS_VERSION=1.3.1 \
 #   deploy/setup-alpha.sh
 #
 # TERMIPLUS_VERSION (release tag of the images) is required. Compose needs it.
@@ -17,7 +17,8 @@
 # `sudo install -d -o "$USER" -m 0700 DIR`). Without it they go to
 # deploy/secrets/, which only suits tests and quick trials.
 #
-# Creates every missing secret there (existing files are never overwritten),
+# Creates every missing secret there (existing files are never overwritten; it
+# stops when the key_secret of this deployment lies in another directory),
 # renders realm-termiplus.json for Keycloak's first start, writes deploy/.env
 # for docker compose and prints what to set in Open WebUI and in the plugin.
 # Runs no containers and changes nothing outside deploy/ and the secrets
@@ -25,45 +26,57 @@
 set -euo pipefail
 
 DEPLOY="$(cd "$(dirname "$0")" && pwd)"
+# env_value KEY: the value of KEY in deploy/.env, without quotes.
+env_value() {
+  local v=""
+  [ ! -f "$DEPLOY/.env" ] || v="$(sed -n "s/^$1=//p" "$DEPLOY/.env" | tail -n1)"
+  v="${v#\"}"; v="${v%\"}"
+  v="${v#\'}"; v="${v%\'}"
+  printf '%s' "$v"
+}
 # Secrets directory: TERMIPLUS_SECRETS_DIR from the environment, else from
 # deploy/.env (as compose reads it), else deploy/secrets.
-SECRETS="${TERMIPLUS_SECRETS_DIR:-}"
-if [ -z "$SECRETS" ] && [ -f "$DEPLOY/.env" ]; then
-  SECRETS="$(sed -n 's/^TERMIPLUS_SECRETS_DIR=//p' "$DEPLOY/.env" | tail -n1)"
-  SECRETS="${SECRETS#\"}"; SECRETS="${SECRETS%\"}"
-  SECRETS="${SECRETS#\'}"; SECRETS="${SECRETS%\'}"
-  # Compose strips inline comments and expands variables; this parser does
-  # not, so refuse anything but a plain path rather than guess.
-  case "$SECRETS" in
-    *[[:space:]#\$]*)
-      echo "$(basename "$0"): TERMIPLUS_SECRETS_DIR in deploy/.env must be a plain absolute path (no comments, spaces or variables)" >&2
-      exit 1 ;;
-  esac
-fi
+OLD_SECRETS="$(env_value TERMIPLUS_SECRETS_DIR)"
+# Compose strips inline comments and expands variables; this parser does
+# not, so refuse anything but a plain path rather than guess.
+case "$OLD_SECRETS" in
+  *[[:space:]#\$]*)
+    echo "$(basename "$0"): TERMIPLUS_SECRETS_DIR in deploy/.env must be a plain absolute path (no comments, spaces or variables)" >&2
+    exit 1 ;;
+esac
+SECRETS="${TERMIPLUS_SECRETS_DIR:-$OLD_SECRETS}"
 SECRETS_SET="$SECRETS"
 SECRETS="${SECRETS:-$DEPLOY/secrets}"
 case "$SECRETS" in
   /*) ;;
   *) echo "$(basename "$0"): TERMIPLUS_SECRETS_DIR must be an absolute path" >&2; exit 1 ;;
 esac
+# A new key_secret would not match the containers of an existing deployment, and
+# the other new secrets would not match its database and clients. Stop when the
+# key exists in the directory used before, or when that cannot be checked.
+if [ ! -s "$SECRETS/key_secret" ]; then
+  case "$OLD_SECRETS" in ''|/*) ;; *) OLD_SECRETS="$DEPLOY/$OLD_SECRETS" ;; esac # as compose reads it
+  for d in "$OLD_SECRETS" "$DEPLOY/secrets"; do
+    if [ -z "$d" ] || [ "$d" = "$SECRETS" ]; then continue; fi
+    if [ -e "$d/key_secret" ] || { [ -d "$d" ] && [ ! -x "$d" ]; }; then
+      echo "$(basename "$0"): $SECRETS has no key_secret, but this deployment keeps its secrets in $d (key_secret found, or directory not readable). Copy them first: cp -a $d/. $SECRETS/. Nothing was changed." >&2
+      exit 1
+    fi
+  done
+fi
 : "${WEBUI_URL:?set WEBUI_URL (how browsers reach Open WebUI, https://...)}"
 : "${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL (https://... in front of Keycloak)}"
 : "${DESKTOP_PUBLIC_URL:?set DESKTOP_PUBLIC_URL (https://... in front of desk-auth)}"
 # Release tag of the images. Compose requires it, so keep it in deploy/.env:
 # from the environment, else from the existing deploy/.env.
-VERSION="${TERMIPLUS_VERSION:-}"
-if [ -z "$VERSION" ] && [ -f "$DEPLOY/.env" ]; then
-  VERSION="$(sed -n 's/^TERMIPLUS_VERSION=//p' "$DEPLOY/.env" | tail -n1)"
-  VERSION="${VERSION#\"}"; VERSION="${VERSION%\"}"
-  VERSION="${VERSION#\'}"; VERSION="${VERSION%\'}"
-fi
+VERSION="${TERMIPLUS_VERSION:-$(env_value TERMIPLUS_VERSION)}"
 case "$VERSION" in
   *[[:space:]#\$]*)
     echo "$(basename "$0"): TERMIPLUS_VERSION must be a plain release tag (no comments, spaces or variables)" >&2
     exit 1 ;;
 esac
 if [ -z "$VERSION" ] && { [ ! -e "$DEPLOY/.env" ] || grep -q '^# written by setup-alpha.sh' "$DEPLOY/.env"; }; then
-  echo "$(basename "$0"): set TERMIPLUS_VERSION to a release tag, e.g. TERMIPLUS_VERSION=1.3.0 (compose needs it and this script writes deploy/.env)" >&2
+  echo "$(basename "$0"): set TERMIPLUS_VERSION to a release tag, e.g. TERMIPLUS_VERSION=1.3.1 (compose needs it and this script writes deploy/.env)" >&2
   exit 1
 fi
 for u in "$WEBUI_URL" "$KEYCLOAK_PUBLIC_URL" "$DESKTOP_PUBLIC_URL"; do
@@ -127,6 +140,14 @@ secret() {
     echo "created  secrets/$1"
   fi
 }
+# The secrets of the base stack. Only a new file gets its mode here: an
+# existing one can be 0640 with group 65534 (README.md, quick start).
+for s in proxy_token gateway_api_key key_secret; do
+  new=1
+  [ ! -s "$SECRETS/$s" ] || new=
+  secret "$s" 32
+  [ -z "$new" ] || chmod 0644 "$SECRETS/$s"
+done
 secret control_api_key 32
 secret mcp_owui_plugin_key 32
 secret mcp_oidc_client_secret 32
@@ -188,7 +209,7 @@ echo "rendered secrets/realm-termiplus.json"
 if [ ! -d "$DEPLOY/mcp-data" ]; then
   mkdir -p "$DEPLOY/mcp-data"
   echo "created  mcp-data/ - make it writable for the MCP server:"
-  echo "           sudo chown 65534:65534 $DEPLOY/mcp-data"
+  echo "           sudo chown -R 65534:65534 $DEPLOY/mcp-data"
 fi
 # Home snapshots and departed-user archives (BACKUP_DIR of the gateway). Owner
 # only: the archives hold users' files.
@@ -196,7 +217,7 @@ if [ ! -d "$DEPLOY/backups" ]; then
   mkdir -p "$DEPLOY/backups"
   chmod 0700 "$DEPLOY/backups"
   echo "created  backups/ - make it writable for the gateway:"
-  echo "           sudo chown 65534:65534 $DEPLOY/backups"
+  echo "           sudo chown -R 65534:65534 $DEPLOY/backups"
 fi
 # The MCP server refuses to start without an entitlements file (MCP_AUTH=proxy).
 # Start closed: no workspace for anyone until an admin grants them in the
@@ -215,11 +236,18 @@ if [ -e "$ENVFILE" ] && ! grep -q '^# written by setup-alpha.sh' "$ENVFILE"; the
   echo "deploy/.env exists and was not written by this script; add these yourself:"
   ENVFILE=/dev/stdout
 fi
+# Compose needs the group of the Docker socket. An existing value stays.
+GID=""
+if [ -z "$(env_value DOCKER_GID)" ]; then
+  GID="$(stat -L -c %g /var/run/docker.sock 2>/dev/null || true)"
+  [ -n "$GID" ] || echo "no /var/run/docker.sock here: set DOCKER_GID in deploy/.env to the group id of the Docker socket"
+fi
 # Keys this run writes. A key the script does not write this time (version or
 # secrets directory unset) is not managed, so an existing line survives.
 MANAGED=" MCP_OIDC_ISSUER_URL KEYCLOAK_PUBLIC_URL DESKTOP_PUBLIC_URL"
 [ -z "$VERSION" ] || MANAGED="$MANAGED TERMIPLUS_VERSION"
 [ -z "$SECRETS_SET" ] || MANAGED="$MANAGED TERMIPLUS_SECRETS_DIR"
+[ -z "$GID" ] || MANAGED="$MANAGED DOCKER_GID"
 MANAGED="$MANAGED "
 write_env() {
   echo "# written by setup-alpha.sh"
@@ -229,6 +257,7 @@ write_env() {
   echo "DESKTOP_PUBLIC_URL=$DESKTOP_PUBLIC_URL"
   [ -z "$VERSION" ] || echo "TERMIPLUS_VERSION=$VERSION"
   [ -z "$SECRETS_SET" ] || echo "TERMIPLUS_SECRETS_DIR=$SECRETS"
+  [ -z "$GID" ] || echo "DOCKER_GID=$GID"
   # Keep what an admin added: every line except the header and managed keys.
   if [ -f "$DEPLOY/.env" ] && [ "$ENVFILE" != /dev/stdout ]; then
     awk -v managed="$MANAGED" '
@@ -254,23 +283,46 @@ else
 fi
 [ "$ENVFILE" = /dev/stdout ] || echo "wrote    deploy/.env"
 
+KC_ADMIN_URL="http://127.0.0.1:$(p="$(env_value KEYCLOAK_PORT)"; echo "${p:-8180}")"
 cat <<EOF
 
-Next steps
+Next steps (details: docs/deploy-alpha.md)
 ==========
-1. TLS reverse proxy: $KEYCLOAK_PUBLIC_URL -> 127.0.0.1:8180 (Keycloak),
+1. TLS reverse proxy: $KEYCLOAK_PUBLIC_URL -> ${KC_ADMIN_URL#http://} (Keycloak),
    $DESKTOP_PUBLIC_URL -> 127.0.0.1:4181 (desk-auth, console).
+   Publish only /realms/termiplus/ and /resources/ of Keycloak. Answer 404 for
+   the rest, also for /admin and /realms/master.
    Open WebUI and the oauth2-proxies (mcp-oidc, desk-auth) must reach $ISSUER under that same URL.
-2. Start (TERMINAL_IMAGE = the complete desktop image; the
-   mcp-users overlay enables human administration of group membership):
+2. Create the Docker network that Open WebUI shares, if it does not exist yet
+   (another name: OWUI_NETWORK in deploy/.env):
+     docker network create owui
+3. Set TERMINAL_IMAGE in deploy/.env to the complete desktop image. Then pull
+   that image. "docker compose pull" does not pull it:
+     docker pull <the value of TERMINAL_IMAGE>
+4. Install the host firewall before the first start:
+     sudo deploy/install-firewall.sh
+5. Start, in deploy/ (the mcp-users overlay enables human administration of
+   group membership):
      docker compose -f docker-compose.yml -f docker-compose.mcp.yml \\
        -f docker-compose.desktop.yml -f docker-compose.keycloak.yml \\
        -f docker-compose.mcp-users.yml up -d
-3. Keycloak admin console ($KEYCLOAK_PUBLIC_URL/admin, user admin, password in
-   $SECRETS/keycloak_admin_password): realm "termiplus", create users,
-   put them into termiplus-persist / termiplus-admin as needed.
-4. Open WebUI environment (then restart it). Existing local accounts with the
-   same e-mail are merged, so their Open WebUI ids - and terminal homes - stay.
+     sudo systemctl restart termiplus-firewall.service
+6. Protect the administration of Keycloak. The first command asks for the
+   password in $SECRETS/keycloak_admin_password.
+   The second one limits password guesses in the master realm and moves its
+   sign-in to the internal URL. Without it, the admin console cannot sign you
+   in, because step 1 blocks /realms/master:
+     docker exec -it termiplus-keycloak-1 /opt/keycloak/bin/kcadm.sh config credentials \\
+       --server http://localhost:8080 --realm master --user admin
+     docker exec termiplus-keycloak-1 /opt/keycloak/bin/kcadm.sh update realms/master \\
+       -s bruteForceProtected=true -s attributes.frontendUrl=$KC_ADMIN_URL
+7. Keycloak admin console: $KC_ADMIN_URL/admin on this host (from another
+   machine through an SSH tunnel to the same port), user admin. In the realm
+   "termiplus", create users and put them into termiplus-persist /
+   termiplus-admin as needed. Every user needs an e-mail address with
+   "Email verified" switched on. Check the address first. Without it, the
+   console refuses the sign-in with "403 Forbidden".
+8. Open WebUI environment (then restart it).
    offline_access keeps the termiplus tool working while Open WebUI's own
    login lasts; without it the token Open WebUI forwards ends with Keycloak's
    browser session (30 min idle) and the tool asks users to sign in again:
@@ -280,7 +332,6 @@ Next steps
      OAUTH_PROVIDER_NAME=Keycloak
      OAUTH_SCOPES=openid email profile offline_access
      ENABLE_OAUTH_SIGNUP=true
-     OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true
      OAUTH_SESSION_TOKEN_ENCRYPTION_KEY=<$SECRETS/owui_oauth_session_key>
      OAUTH_CODE_CHALLENGE_METHOD=S256
      AIOHTTP_CLIENT_TIMEOUT_TOOL_SERVER_DATA=60
@@ -288,7 +339,10 @@ Next steps
    S256, and without it sign-in fails with "Missing parameter:
    code_challenge_method". The timeout is in seconds: Open WebUI's default of
    10 can expire while a workspace starts cold.
-5. Open WebUI tool (integrations/openwebui/termiplus_workspaces.py), valves:
+   Does Open WebUI already have local accounts? Do not merge them by e-mail
+   without the checks in docs/deploy-alpha.md, "Move existing accounts to
+   single sign-on". A merge gives the account to whoever has its address.
+9. Open WebUI tool (integrations/openwebui/termiplus_workspaces.py), valves:
      mcp_url    = http://mcp-auth:4180/
      plugin_key = <$SECRETS/mcp_owui_plugin_key>
      ui_url     = $DESKTOP_PUBLIC_URL/ui/

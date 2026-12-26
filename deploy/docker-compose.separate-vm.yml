@@ -2,6 +2,14 @@
 #
 #   docker compose -f docker-compose.yml -f docker-compose.separate-vm.yml up -d
 #
+# Supported overlays, in any selection. List them after this file, because this
+# file replaces the networks of the gateway:
+#   docker-compose.netpolicy.yml, docker-compose.offline.yml, docker-compose.mqtt.yml
+# Not supported: docker-compose.mcp.yml, docker-compose.desktop.yml,
+# docker-compose.keycloak.yml, docker-compose.mcp-users.yml and
+# docker-compose.mcp-netpolicy.yml. They need the shared "owui" network, and
+# Compose refuses them ("undefined network owui").
+#
 # Differences to docker-compose.yml:
 #   - no shared "owui" Docker network
 #   - the gateway port is published on GATEWAY_BIND (default 127.0.0.1:8080)

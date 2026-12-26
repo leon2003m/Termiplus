@@ -194,7 +194,7 @@ If a step fails, the script rolls back. It does these steps in order:
 
 The copy keeps the mode and the owner where the script user can.
 
-Rollback restores only the images, the checkout and the files in `BACKUP_FILES`. It does not restore volumes or databases. The backup keeps only the file name. Do not list two files with the same name in `BACKUP_FILES`. The script does not delete old `:pre-<stamp>` tags. Remove them by hand.
+Rollback restores only the images, the checkout and the files in `BACKUP_FILES`. It does not restore volumes or databases. The backup keeps the full path of each file, so two files in `BACKUP_FILES` can have the same name. The script does not delete old `:pre-<stamp>` tags. Remove them by hand.
 
 After the images are tagged, the signals SIGTERM, SIGINT and SIGHUP start the rollback. Then the script exits with 3 if the rollback made the stack healthy, or with 2 if the stack is not healthy.
 

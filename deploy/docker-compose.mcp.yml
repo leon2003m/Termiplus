@@ -40,14 +40,14 @@
 #     Open WebUI terminals; the token still proves the sign-in and the groups.
 #   - deploy/mcp-data writable by uid 65534 (the MCP server remembers which
 #     Open WebUI user each Keycloak subject belongs to, for the management UI):
-#       mkdir -p deploy/mcp-data && sudo chown 65534:65534 deploy/mcp-data
+#       mkdir -p deploy/mcp-data && sudo chown -R 65534:65534 deploy/mcp-data
 #   - deploy/backups writable by uid 65534 (the gateway keeps snapshots of
 #     homes and archived homes there; size it for your users' homes):
-#       mkdir -p deploy/backups && sudo chown 65534:65534 deploy/backups && sudo chmod 700 deploy/backups
+#       mkdir -p deploy/backups && sudo chown -R 65534:65534 deploy/backups && sudo chmod 700 deploy/backups
 #   - Workspace entitlements (which groups may see and launch which workspace,
 #     docs/mcp.md) live in deploy/mcp-data/entitlements.json and are edited by
-#     admins in the management UI or with set_entitlements. Without the file
-#     every workspace is open to every signed-in user; to start from a file:
+#     admins in the management UI. Without the file the MCP server refuses to
+#     start. setup-alpha.sh creates one that denies everything. By hand:
 #       sudo install -o 65534 -g 65534 -m 600 deploy/entitlements.example.json \
 #         deploy/mcp-data/entitlements.json
 name: termiplus
@@ -55,7 +55,7 @@ name: termiplus
 services:
   # The endpoint Open WebUI calls. Same image as mcp; no secrets, no auth.
   mcp-auth:
-    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
+    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag}
     build: { context: .., target: mcp }
     entrypoint: ["/mcpfront"]
     healthcheck:
@@ -122,7 +122,7 @@ services:
     pids_limit: 64
 
   mcp:
-    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
+    image: ghcr.io/leon2003m/termiplus-mcp:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag}
     build: { context: .., target: mcp }
     read_only: true
     cap_drop: [ALL]

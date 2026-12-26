@@ -67,10 +67,21 @@ docker network create "$P-net" >/dev/null
 docker network create --internal "$P-desk" >/dev/null
 docker network create --internal "$P-gwnet" >/dev/null
 
+# The fixture realm gets the user profile of the shipped realm, so these tests
+# run with the rules that a deployment has (users cannot edit their address).
+python3 -I - "$ROOT/deploy/keycloak/realm-termiplus.json.tmpl" "$HERE/realm.json" "$WORK/realm.json" <<'EOF'
+import json, sys
+shipped, fixture = (json.load(open(p)) for p in sys.argv[1:3])
+fixture["components"] = shipped["components"]
+with open(sys.argv[3], "w") as f:
+    json.dump(fixture, f)
+EOF
+chmod 644 "$WORK/realm.json"
+
 docker run -d --name "$P-kc" --network "$P-net" --network-alias keycloak -p 127.0.0.1::8080 \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin-it \
   -e KC_HOSTNAME=http://keycloak:8080 \
-  -v "$HERE/realm.json:/opt/keycloak/data/import/realm.json:ro" \
+  -v "$WORK/realm.json:/opt/keycloak/data/import/realm.json:ro" \
   "$KC_IMAGE" start-dev --import-realm >/dev/null
 KCPORT="$(docker port "$P-kc" 8080/tcp | head -1 | cut -d: -f2)"
 
@@ -118,6 +129,8 @@ done
 # The "browser": Keycloak's public name resolves to the published port.
 browser() { curl -s -m 10 --connect-to "keycloak:8080:127.0.0.1:$KCPORT" "$@"; }
 
+# LOGIN_CODE is the HTTP status of the last page of the sign-in.
+LOGIN_CODE=""
 login() { # jar user password [url cookie] -> 0 when the session cookie was obtained
   local jar="$1" url="${4:-$PUBLIC/ui/}" cookie="${5:-_termiplus_desk}" form action
   form="$(browser -L -c "$jar" -b "$jar" "$url")"
@@ -126,8 +139,8 @@ import html, re, sys
 m = re.search(r"<form[^>]*id=\"kc-form-login\"[^>]*action=\"([^\"]+)\"", sys.stdin.read())
 print(html.unescape(m.group(1)) if m else "")' <<<"$form")"
   [ -n "$action" ] || return 1
-  browser -L -c "$jar" -b "$jar" -o /dev/null --data-urlencode "username=$2" \
-    --data-urlencode "password=$3" "$action"
+  LOGIN_CODE="$(browser -L -c "$jar" -b "$jar" -o "$jar.page" -w '%{http_code}' --data-urlencode "username=$2" \
+    --data-urlencode "password=$3" "$action")"
   grep -q "$cookie" "$jar"
 }
 
@@ -190,6 +203,16 @@ out="$(ui "$JARB" GET api/me)"
 check "UI: bob (never used the plugin) is not linked" "$([[ "$out" == *'"linked":false'* ]] && echo 0 || echo 1)" "$out"
 out="$(ui "$JARB" GET api/sessions "" -H "X-Forwarded-User: $SUB_A")"
 check "UI: a forged X-Forwarded-User does not make bob alice" "$(endswith "$out" 409)" "$out"
+# The console needs a verified address: erin's is not verified, frank has none.
+# Both pass Keycloak, then desk-auth shows its error page and sets no session.
+for u in erin frank; do
+  jar="$WORK/jar-$u"
+  login "$jar" "$u" "$u-pw" "$PUBLIC/ui/" _termiplus_desk || true # the session is checked below
+  check "$u without a verified address is refused with 403" \
+    "$([[ "$LOGIN_CODE" = 403 ]] && grep -q Forbidden "$jar.page" && echo 0 || echo 1)" "$LOGIN_CODE"
+  out="$(ui "$jar" GET api/me)"
+  check "$u without a verified address has no console session" "$(endswith "$out" 302)" "$out"
+done
 # Screen sharing is gone: the former console routes answer 404.
 sid="$(python3 -c 'import json,sys; print(next(x["session_id"] for x in json.loads(sys.argv[1].rsplit(" ",1)[0]) if x.get("desktop")))' "$sessions")"
 out="$(ui "$JARC" GET api/shares)"

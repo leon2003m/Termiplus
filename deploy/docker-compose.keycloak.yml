@@ -10,14 +10,17 @@
 # TLS reverse proxy in front and set KEYCLOAK_PUBLIC_URL to that HTTPS URL.
 # The issuer (${KEYCLOAK_PUBLIC_URL}/realms/termiplus) must be reachable under
 # that same URL from browsers, Open WebUI and the two oauth2-proxies.
+# Publish only /realms/termiplus/ and /resources/. Keep /admin and
+# /realms/master internal: the admin console is http://127.0.0.1:8180/admin on
+# this host (docs/deploy-alpha.md, section 2, also for the master realm).
 # The realm (clients owui / termiplus-mcp / termiplus-desktop, groups
 # termiplus-users / -persist / -admin) is imported on first start from
-# deploy/secrets/realm-termiplus.json, which setup-alpha.sh renders.
+# realm-termiplus.json in the secrets directory, which setup-alpha.sh renders.
 name: termiplus
 
 services:
   keycloak:
-    # Keycloak 26.7.5 (same as the integration tests)
+    # Same image as the integration tests (test/integration/oidc/).
     image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
     command: ["start", "--import-realm"]
     restart: unless-stopped
@@ -36,6 +39,9 @@ services:
       KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
       KC_DB_USERNAME: keycloak
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL}
+      # Admin console and its links: only on this host. This setting does not
+      # block /admin on the public URL. The reverse proxy must do that.
+      KC_HOSTNAME_ADMIN: http://127.0.0.1:${KEYCLOAK_PORT:-8180}
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"

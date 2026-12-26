@@ -23,11 +23,11 @@ that join existing services through `!override`/merge. For example, without the 
 | File | Adds | Needs |
 |---|---|---|
 | `docker-compose.yml` | sockproxy, gateway; networks `ot-control` (internal), `ot-sandbox`, `owui` | `.env`: `TERMINAL_IMAGE`, `DOCKER_GID`; secrets `proxy_token`, `gateway_api_key`, `key_secret` |
-| `docker-compose.separate-vm.yml` | gateway without `owui`, published on `GATEWAY_BIND` (default `127.0.0.1:8080`) | base |
+| `docker-compose.separate-vm.yml` | gateway without `owui`, published on `GATEWAY_BIND` (default `127.0.0.1:8080`) | base; list netpolicy, offline and mqtt after it. mcp, desktop, keycloak, mcp-users and mcp-netpolicy need `owui` and do not render with it |
 | `docker-compose.netpolicy.yml` | `dns-forwarder`, admin netpolicy API | base; host `firewall.sh` |
 | `docker-compose.mcp.yml` | `mcp`, `mcp-auth` (buffering front, `cmd/mcpfront`, what Open WebUI calls), `mcp-oidc` (oauth2-proxy), gateway control key, `BACKUP_DIR` | base, an OIDC IdP |
 | `docker-compose.desktop.yml` | `desk-auth`; console listener | mcp |
-| `docker-compose.keycloak.yml` | `keycloak`, `keycloak-db` | `setup-alpha.sh` once |
+| `docker-compose.keycloak.yml` | `keycloak`, `keycloak-db`; admin console only at `http://127.0.0.1:KEYCLOAK_PORT` (`KC_HOSTNAME_ADMIN`), public `/admin` and `/realms/master` blocked by the operator's proxy (`docs/deploy-alpha.md`, tested by `test/integration/oidc/run.sh`) | `setup-alpha.sh` once |
 | `docker-compose.mcp-users.yml` | mcp ↔ Keycloak directory (role checks, recipient lookup, departed watcher) | mcp, keycloak |
 | `docker-compose.mcp-netpolicy.yml` | mcp ↔ admin netpolicy API | netpolicy, mcp |
 | `docker-compose.mqtt.yml` | gateway metrics to an MQTT broker | base |
@@ -53,7 +53,7 @@ Citations: `deploy/docker-compose.yml:1-20`, `:26`, `:55`, `:77`, `:87-102`, `de
 ## If you change this
 
 - **Hits:** `deploy/firewall.sh` (subnets, fixed addresses such as `172.30.0.2`), README quick start, `test/integration/*` start lines, live deployments that stack these files
-- **Hits (tests):** `test/firewall/test_compose.py` (`make test-firewall`) checks every overlay: read-only root, `cap_drop: [ALL]`, no-new-privileges, non-root user, positive memory, pids and CPU limits in every file on its own and in deployment order (keycloak/keycloak-db exempt from read-only and user), the `cap_add` allowlist, the only allowed `!override`/`!reset` tags, Docker socket only in sockproxy, loopback-only ports, internal control networks, `enable_icc: "false"` on both sandbox bridges, gateway-only `ot-mqtt`, sandboxed policy runtimes. A new service or network must satisfy it or be listed there.
+- **Hits (tests):** `test/firewall/test_compose.py` (`make test-firewall`) checks every overlay: read-only root, `cap_drop: [ALL]`, no-new-privileges, non-root user, positive memory, pids and CPU limits in every file on its own and in deployment order (keycloak/keycloak-db exempt from read-only and user), the `cap_add` allowlist, the only allowed `!override`/`!reset` tags, Docker socket only in sockproxy, loopback-only ports, internal control networks, `enable_icc: "false"` on both sandbox bridges, gateway-only `ot-mqtt`, sandboxed policy runtimes, the networks of every supported separate-VM combination, and that the guides agree with the defaults. A new service or network must satisfy it or be listed there.
 - **Does not hit:** Go code, unless an environment variable name changes
 - **Automated edits:** the `image:` tag and `@sha256` digests of oauth2-proxy, keycloak and postgres in `docker-compose.{desktop,mcp,keycloak}.yml` are rewritten by Updatecli pull requests (`updatecli.d/docker-images.yaml`, weekly workflow `.forgejo/workflows/updatecli.yml`). Keep each `image:` line in the `name:tag@sha256:<64 hex>` form its patterns match.
 
@@ -62,7 +62,7 @@ Citations: `deploy/docker-compose.yml:1-20`, `:26`, `:55`, `:77`, `:87-102`, `de
 | Surface | Role |
 |---|---|
 | operator | runs `docker compose` with the chosen overlays |
-| `deploy/setup-alpha.sh` | writes secrets, renders the realm, rewrites `.env` (keeps admin-added keys) |
+| `deploy/setup-alpha.sh` | writes all secrets (base stack too; stops if the `key_secret` lies in another directory), renders the realm (users cannot edit their e-mail address), rewrites `.env` (keeps admin-added keys, adds a missing `DOCKER_GID`), prints the next steps |
 | CI integration tests | stack overlays per test |
 
 ## See
