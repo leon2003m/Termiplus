@@ -47,10 +47,15 @@ compose() {
     -f "$WORK/deploy/docker-compose.offline.yml" -f "$WORK/deploy/val.override.yml" "$@"
 }
 
+down() {
+  docker rm -f tp-val-client tp-val-sp || true
+  compose down -v || true
+  if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui || true; fi
+}
 cleanup() {
+  local rc=$?
   log "cleanup"
   if [ -n "$WATCH_PID" ]; then kill -- "-$WATCH_PID" >/dev/null 2>&1 || true; fi
-  docker rm -f tp-val-client >/dev/null 2>&1 || true
   if [ -n "$LISTEN_PID" ]; then kill "$LISTEN_PID" >/dev/null 2>&1 || true; fi
   if [ -n "$UDP_PID" ]; then kill "$UDP_PID" >/dev/null 2>&1 || true; fi
   if [ -n "$STUB_PID" ]; then kill "$STUB_PID" >/dev/null 2>&1 || true; fi
@@ -58,38 +63,23 @@ cleanup() {
   if [ -n "$INT_PID" ]; then kill "$INT_PID" >/dev/null 2>&1 || true; fi
   ip netns del "$INT_NS" >/dev/null 2>&1 || true
   ip link del tp-val-h >/dev/null 2>&1 || true
-  compose down -v >/dev/null 2>&1 || true
-  mapfile -t ctrs < <(docker ps -aq --filter label=termiplus.managed=true)
-  if [ "${#ctrs[@]}" -gt 0 ]; then docker rm -f "${ctrs[@]}" >/dev/null 2>&1 || true; fi
-  mapfile -t vols < <(docker volume ls -q --filter label=termiplus.managed=true)
-  if [ "${#vols[@]}" -gt 0 ]; then docker volume rm "${vols[@]}" >/dev/null 2>&1 || true; fi
-  docker volume rm -f "$FOREIGN_VOL" >/dev/null 2>&1 || true
-  for net in ot-sandbox ot-offline; do
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      docker network inspect "$net" >/dev/null 2>&1 || break
-      docker network rm "$net" >/dev/null 2>&1 || sleep 3
-    done
-  done
-  if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui >/dev/null 2>&1 || true; fi
+  if ! own_cleanup down && [ "$rc" = 0 ]; then rc=1; fi
   rm -rf "$WORK"
+  exit "$rc"
 }
-FOREIGN_VOL=""
 INT_PID=""
 WATCH_PID=""
 LISTEN_PID=""
 UDP_PID=""
 STUB_PID=""
 MARKER=/run/tp-val-marker
-trap cleanup EXIT
 
-if [ "$(docker ps -aq --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-  [ "$(docker volume ls -q --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-  docker network inspect ot-sandbox >/dev/null 2>&1 || docker network inspect ot-offline >/dev/null 2>&1; then
-  echo "Refusing to run: this host has termiplus containers, home volumes, ot-sandbox or ot-offline." >&2
-  trap - EXIT
-  rm -rf "$WORK"
-  exit 1
-fi
+# A refused start removes nothing (owned.sh).
+OWN_DIR="$WORK/owned"
+# shellcheck source=test/integration/owned.sh
+. "$ROOT/test/integration/owned.sh"
+own_init ot-sandbox ot-offline || { rm -rf "$WORK"; exit 1; }
+trap cleanup EXIT
 
 if [ "${BUILD:-1}" = 1 ]; then
   log "build images"
@@ -303,6 +293,7 @@ FOREIGN_VOL="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/home/u
 docker rm -f "$C" >/dev/null
 docker volume rm "$FOREIGN_VOL" >/dev/null
 docker volume create --label termiplus.managed=true --label termiplus.user=mallory "$FOREIGN_VOL" >/dev/null
+own_volume "$FOREIGN_VOL"
 sleep 11 # the gateway re-checks instances idle for more than 10s
 code="$(gw GET /files/cwd val-c "" -o /dev/null -w '%{http_code}')"
 expect "gateway refuses val-c with a foreign home volume (got $code)" 1 test "$code" = 200

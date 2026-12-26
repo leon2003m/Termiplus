@@ -35,9 +35,21 @@ jobs:
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::Tag $GITHUB_REF_NAME does not point to a commit on main"; exit 1
           fi
+      - name: Release notes exist in CHANGELOG.md
+        run: .github/scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG.md
 
-  # The full production stack of the tagged commit must start and be healthy
-  # (a called workflow checks out the commit of this run).
+  # The tagged commit must pass CI, the integration test and the full production
+  # stack (a called workflow checks out the commit of this run).
+  ci:
+    name: CI
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  integration:
+    name: integration
+    needs: verify
+    uses: ./.github/workflows/integration.yml
+
   e2e:
     name: full stack
     needs: verify
@@ -48,13 +60,15 @@ jobs:
   # only). Every publishing job depends on this one.
   approve:
     name: maintainer approval
-    needs: [verify, e2e]
+    needs: [verify, ci, integration, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: release
     steps:
       - run: echo "Release $GITHUB_REF_NAME approved by $GITHUB_TRIGGERING_ACTOR."
 
+  # The image jobs push candidates by digest, without a tag. github-release gives
+  # them the release tags after all builds, scans and signatures.
   images:
     name: image (${{ matrix.image }})
     needs: approve
@@ -101,8 +115,7 @@ jobs:
           context: ${{ matrix.context }}
           target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/termiplus-${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.ref_name }}
@@ -110,15 +123,13 @@ jobs:
           sbom: true
           provenance: mode=max
       - run: .github/scripts/install-tools.sh trivy
-      - name: Scan pushed image and write SBOM
+      - name: Scan candidate (gate) and write SBOM
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/termiplus-${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-            --format table --output "trivy-${{ matrix.image }}.txt" "$IMAGE"
-          trivy image --quiet --format spdx-json --output "sbom-${{ matrix.image }}.spdx.json" "$IMAGE"
-          echo "${{ matrix.image }} ${IMAGE}" > "digest-${{ matrix.image }}.txt"
-          { echo "## termiplus-${{ matrix.image }}"; echo "\`$IMAGE\`"; echo '```'; cat "trivy-${{ matrix.image }}.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          .github/scripts/scan-image.sh "${{ matrix.image }}" "$IMAGE"
+          printf '%s\n' "$TAGS" > "tags-${{ matrix.image }}.txt"
       - name: Build provenance attestation
         if: env.PUBLIC_REPO == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -138,10 +149,11 @@ jobs:
             trivy-${{ matrix.image }}.txt
             sbom-${{ matrix.image }}.spdx.json
             digest-${{ matrix.image }}.txt
+            tags-${{ matrix.image }}.txt
           retention-days: 90
 
   # The desktop image extends the terminal image, so it is built on the
-  # terminal image just pushed, pinned by digest.
+  # terminal candidate just pushed, pinned by digest.
   desktop:
     name: image (desktop)
     needs: images
@@ -190,8 +202,7 @@ jobs:
           context: image/desktop
           # native desktop is only installed from its amd64 package (image/desktop/Dockerfile).
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/termiplus-desktop,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             BASE=${{ steps.base.outputs.ref }}
@@ -202,15 +213,13 @@ jobs:
           sbom: false
           provenance: mode=max
       - run: .github/scripts/install-tools.sh trivy
-      - name: Scan pushed image and write SBOM
+      - name: Scan candidate (gate) and write SBOM
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/termiplus-desktop@${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-            --format table --output "trivy-desktop.txt" "$IMAGE"
-          trivy image --quiet --format spdx-json --output "sbom-desktop.spdx.json" "$IMAGE"
-          echo "desktop ${IMAGE}" > "digest-desktop.txt"
-          { echo "## termiplus-desktop"; echo "\`$IMAGE\`"; echo '```'; cat "trivy-desktop.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          .github/scripts/scan-image.sh "desktop" "$IMAGE"
+          printf '%s\n' "$TAGS" > "tags-desktop.txt"
       - name: Build provenance attestation
         if: env.PUBLIC_REPO == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -240,6 +249,7 @@ jobs:
             trivy-desktop.txt
             sbom-desktop.spdx.json
             digest-desktop.txt
+            tags-desktop.txt
           retention-days: 90
 
   github-release:
@@ -249,6 +259,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      packages: write # release tags
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -262,12 +273,7 @@ jobs:
         run: .github/scripts/compose-images.sh dist dist
       - name: Release notes from CHANGELOG.md
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
-            echo "::warning::No section [$v] in CHANGELOG.md, using [Unreleased]"
-            awk '/^## \[Unreleased\]/ {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
-          fi
+          .github/scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG.md > notes.md
           {
             echo
             echo "## Images"
@@ -280,6 +286,18 @@ jobs:
             echo "\`cosign verify --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com <image>@<digest>\`"
             echo "and \`gh attestation verify oci://<image>@<digest> --repo ${GITHUB_REPOSITORY}\`."
           } >> notes.md
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The first step that changes a public tag; everything before it can fail
+      # and leave the tags as they were.
+      - name: Give the images their release tags
+        run: |
+          .github/scripts/promote-images.sh "$GITHUB_REF_NAME" dist
+          rm dist/tags-*.txt # not a release asset
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}

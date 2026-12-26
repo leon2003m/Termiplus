@@ -87,7 +87,7 @@ if [ "$1" = -c ]; then
     "%u:%g %a") [ -f "$4" ] || exit 1; echo "${FILE_STAT:-0:0 755}"; exit 0 ;;
   esac
 fi
-exec /usr/bin/stat "$@"
+exec env PATH=/usr/bin:/bin stat "$@"
 STUB
 printf '#!/bin/sh\nexit 0\n' >"$W/stub/chown"
 cat >"$W/stub/systemctl" <<'STUB'

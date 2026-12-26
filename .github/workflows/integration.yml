@@ -6,6 +6,7 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call: # release.yml, before the maintainer approval
 
 permissions:
   contents: read
@@ -36,6 +37,8 @@ jobs:
           runsc --version | head -1
           docker info --format '{{json .Runtimes}}' | jq -r 'keys[]'
       - name: End-to-end tests under gVisor
+        # "shell: bash" sets pipefail: without it, tee hides a failed test.
+        shell: bash
         run: RUNTIME=runsc test/integration/run.sh 2>&1 | tee integration.log
       - name: Report
         if: always()

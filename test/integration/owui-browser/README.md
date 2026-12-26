@@ -6,7 +6,15 @@ Run it only on a disposable VM, never on a host that serves users. It is not
 part of CI and not part of `make check` (only its shell scripts are linted).
 
 `remote.sh` copies the checkout to a VM and runs `run.sh` there; see the header
-of `run.sh` for the sub-commands and `e2e.py` for the check names.
+of `run.sh` for the sub-commands and `e2e.py` for the check names. It copies only
+files that git tracks, with your uncommitted edits. It never copies secrets,
+`.env` files, MCP data, backups or netpolicy state. To include a new file, run
+`git add -N FILE` first. The copy on the VM is removed at the end.
+
+`run.sh down` removes only what `run.sh up` created. It removes nothing if the
+state of `up` is missing, or if the Docker daemon or the network is not the one
+of that run. It names other termiplus resources and ends with an error. Remove
+those by hand.
 
 `14_console_actions` covers the console's per-session Reset, the Wipe home
 button (hidden by default, shown with `ALLOW_HOME_REMOVE=1`, never confirmed

@@ -3,7 +3,7 @@ REVISION  ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 REGISTRY  ?= ghcr.io/leon2003m
 BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lock-python-shipped lock-python-tools test-image test-deploy test-nightly lint check map build scan clean
+.PHONY: help fmt fmt-check vet staticcheck test test-plugin test-firewall fuzz cover lock-python lock-python-shipped lock-python-tools test-image test-deploy test-nightly test-all lint check map build scan clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -20,8 +20,9 @@ vet: ## go vet
 staticcheck: ## staticcheck (install: go install honnef.co/go/tools/cmd/staticcheck@latest)
 	staticcheck ./...
 
+TESTFLAGS ?=
 test: ## Unit and in-process integration tests with the race detector
-	go test -race -count=1 ./...
+	go test -race -count=1 $(TESTFLAGS) ./...
 
 test-plugin: ## Open WebUI plugin tests against the real mcp binary (needs python3)
 	@bin="$$(mktemp -d)/mcp" && go build -o "$$bin" ./cmd/mcp && \
@@ -81,16 +82,20 @@ test-image: ## Workspace package scripts (no docker needed)
 	python3 -I -B test/image/test_desktop_defaults.py
 	python3 -I -B test/image/test_desktop_size_patch.py
 
-test-deploy: ## setup-alpha.sh, live-update.sh (stub docker) and release image overlays
+test-deploy: ## setup-alpha.sh, live-update.sh, release scripts, workflows, test cleanup (stub docker)
 	test/deploy/test_setup_alpha.sh
 	test/deploy/test_live_update_backup.sh
 	test/deploy/test_live_update_cpus.sh
 	test/deploy/test_live_update_auth.sh
 	test/deploy/test_live_update_firewall.sh
 	test/deploy/test_compose_images.sh
+	test/deploy/test_release_scripts.sh
+	test/deploy/test_integration_cleanup.sh
+	test/deploy/test_remote_transfer.sh
+	python3 -I -B test/deploy/test_workflows.py
 
 lint: fmt-check vet staticcheck ## Go linters
-	shellcheck deploy/firewall.sh deploy/live-update.sh deploy/setup-alpha.sh scripts/*.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh .github/scripts/compose-images.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
+	shellcheck deploy/firewall.sh deploy/live-update.sh deploy/setup-alpha.sh scripts/*.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh .github/scripts/*.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
 	hadolint Dockerfile image/Dockerfile deploy/dns-forwarder/Dockerfile image/desktop/Dockerfile docs/examples/workspace-derived.Dockerfile
 	actionlint .github/workflows/*.yml .forgejo/workflows/*.yml
 	@# Scripts that hosts and tests run directly must stay executable in git.
@@ -107,7 +112,10 @@ lint: fmt-check vet staticcheck ## Go linters
 	  cmp -s map/CLAUDE.md "$$f" || { echo "$$f differs from map/CLAUDE.md (run make map)"; exit 1; }; \
 	done
 
-check: lint test test-plugin test-firewall test-image test-deploy test-nightly ## Everything CI checks on code and config
+# Both CI workflows run "make lint" and "make test-all"; add a new suite here.
+test-all: test test-plugin test-firewall test-image test-deploy test-nightly ## All test suites that need no docker
+
+check: lint test-all ## Everything CI checks on code and config
 
 map: ## Regenerate map/AGENTS.md and map/routing.md from map/CLAUDE.md
 	cp map/CLAUDE.md map/AGENTS.md

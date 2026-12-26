@@ -714,7 +714,7 @@ test/integration/run.sh                     # gVisor
 RUNTIME=sysbox-runc test/integration/run.sh
 ```
 
-CI runs this test under gVisor for every pull request to `main`.
+CI runs this test under gVisor for every pull request to `main` and before each release.
 
 For a quick manual test without gVisor or Sysbox, run the proxy with `ALLOWED_RUNTIMES=runc ALLOW_RUNC_INSECURE=1`. Use policies with `"runtime": "runc"`. `ALLOW_RUNC_INSECURE=1` also lifts the check on runtime names. Never do this in production. With runc, sudo inside the container is real root on the host kernel.
 
