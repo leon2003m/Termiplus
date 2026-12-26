@@ -16,6 +16,7 @@ func (h *harness) sandbox(t *testing.T, user, chat string, want int) {
 	if code, b := h.getChat(t, "/p/scratch/files/cwd", user, chat, testAPIKey); code != want {
 		t.Fatalf("%s/%s: %d %s, want %d", user, chat, code, b, want)
 	}
+	h.settle(t, naming.Ephemeral(user, chat, "scratch"))
 	time.Sleep(2 * time.Millisecond) // distinct last-used times
 }
 

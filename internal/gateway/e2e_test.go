@@ -780,6 +780,7 @@ func TestCapacityLimit(t *testing.T) {
 func TestIdleReapAndRestart(t *testing.T) {
 	h := newHarness(t)
 	h.get(t, "/files/cwd", "alice", testAPIKey)
+	h.settle(t, naming.Container("alice", "default"))
 	h.g.mgr.mu.Lock()
 	for _, inst := range h.g.mgr.instances {
 		inst.idle = time.Nanosecond
@@ -967,6 +968,8 @@ func TestEphemeralDeletedPersistentStoppedOnIdle(t *testing.T) {
 	h := newHarness(t)
 	h.getChat(t, "/p/scratch/files/cwd", "alice", "chat-1", testAPIKey)
 	h.get(t, "/files/cwd", "alice", testAPIKey)
+	h.settle(t, naming.Container("alice", "default"))
+	h.settle(t, naming.Ephemeral("alice", "chat-1", "scratch"))
 	h.g.mgr.mu.Lock()
 	for _, inst := range h.g.mgr.instances {
 		inst.idle = time.Nanosecond
@@ -1122,6 +1125,7 @@ func TestRemovedContainerIsRecreated(t *testing.T) {
 	}
 	// remove the container behind the gateway's back
 	name := naming.Container("alice", "default")
+	h.settle(t, name)
 	h.docker.mu.Lock()
 	c := h.docker.ctrs[name]
 	c.srv.Close()

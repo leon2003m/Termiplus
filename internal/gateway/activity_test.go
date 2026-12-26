@@ -34,6 +34,19 @@ func (h *harness) hold(t *testing.T, prefix, user, chat string) (*http.Response,
 	return resp, cancel
 }
 
+// settle waits until the gateway has finished every request on a container. A
+// client can have the whole answer before the gateway counts the request as
+// done, which also renews the last use.
+func (h *harness) settle(t *testing.T, name string) {
+	t.Helper()
+	eventually(t, "no request in progress on "+name, func() bool {
+		h.g.mgr.mu.Lock()
+		defer h.g.mgr.mu.Unlock()
+		inst := h.g.mgr.instances[name]
+		return inst == nil || inst.requests == 0
+	})
+}
+
 // makeIdle moves the last use of every instance far beyond its idle timeout.
 func (h *harness) makeIdle() {
 	h.g.mgr.mu.Lock()
@@ -106,6 +119,7 @@ func TestTransferProtectsSandboxFromEviction(t *testing.T) {
 	h.hold(t, "/p/scratch", "alice", "c1")
 	time.Sleep(2 * time.Millisecond)
 	h.getChat(t, "/p/scratch/files/cwd", "alice", "c2", testAPIKey)
+	h.settle(t, naming.Ephemeral("alice", "c2", "scratch"))
 	if code, b := h.getChat(t, "/p/scratch/files/cwd", "alice", "c3", testAPIKey); code != 200 {
 		t.Fatalf("c3: %d %s", code, b)
 	}
@@ -138,6 +152,7 @@ func TestRefreshKeepsWebSocketCount(t *testing.T) {
 	}
 	c.Close()
 	eventually(t, "no open session after the close", func() bool { return h.openSessions(t) == 0 })
+	h.settle(t, name)
 	h.makeIdle()
 	h.g.mgr.reap(t.Context())
 	if h.running(name) {
