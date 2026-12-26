@@ -167,23 +167,28 @@ The `live-update.sh` config uses these keys: `LIVE_DIR`, `PROJECT`, `PROJECT_DIR
 
 Before the first step, `deploy/live-update.sh` compares CPU numbers. The script stops with exit code 64 if a policy asks for more `cpus` than the Docker host has. It also stops if it cannot read one of the two numbers, or if a `cpus` value is not a positive number. Then it changes nothing in the stack. The script needs `python3` for this check. It checks the file that the current Compose files mount. If the update changes one of these Compose files, the log says so. If `POLICIES_FILE` is set and no bind mount holds it, the script logs a warning and continues.
 
+Only one update runs at a time for one `LIVE_DIR`. A second one, scheduled or started by hand, stops with exit code 64.
+
 `deploy/live-update.sh` does these steps:
 
-1. Back up the files in `BACKUP_FILES` to `BACKUP_DIR/<stamp>`. The script creates the directory and copies the files.
-2. Tag the current images as `:pre-<stamp>`. If an image that will be rebuilt does not exist, the script stops before it changes the stack. Build or pull that image first.
+1. Back up the files in `BACKUP_FILES` to `BACKUP_DIR/<stamp>`. The script creates the directory and copies the files. A file gets its final name only when its copy is complete. The stamp is the time and the process id.
+2. Tag the images that the services run now as `:pre-<stamp>`. The script reads them from the containers, because a tag can have moved. For the terminal and the desktop image it uses the current tag. If an image does not exist, the script stops. Build or pull that image first.
 3. Check out the commit in `LIVE_DIR` (detached).
-4. Build gateway, sockproxy, mcp, terminal and desktop. Build dns-forwarder only if `deploy/dns-forwarder` changed.
+4. Build gateway, sockproxy, mcp, terminal and desktop. The script builds the desktop with `image/build-desktop.sh`. So your own `deploy/workspace-packages.lock` in `LIVE_DIR` is used, and a missing or old lock stops the update (see [Workspace packages](workspace-packages.md)). Build dns-forwarder only if `deploy/dns-forwarder` changed.
 5. Run `docker compose up -d --no-build --remove-orphans`.
-6. Run `firewall.sh --if-needed`. The script does not change `firewall.sh`. With `FIREWALL_INSTALL`, it first installs the script of the deployed commit at that path and runs that copy. See [Run the firewall from a root-owned copy](admin-hardening.md#run-the-firewall-from-a-root-owned-copy).
+6. Run `firewall.sh --if-needed`. Set `FIREWALL_INSTALL=/opt/termiplus/deploy/firewall.sh`, the path that `deploy/install-firewall.sh` uses. Then the script first installs the script of the deployed commit at that path and runs that copy. Without the key, the script prints a warning and root runs the script in `LIVE_DIR`. See [Run the firewall from a root-owned copy](admin-hardening.md#run-the-firewall-from-a-root-owned-copy).
 7. Run the health checks. The script tries 30 times, 5 seconds apart (`HEALTH_RETRIES`, `HEALTH_INTERVAL`). A health check passes in these cases:
    - All project containers run, or ended with exit code 0.
+   - Every service of the Compose configuration has a container. The services with a termiplus image run the image of this build. After a rollback, they run the image that they ran before the update.
    - A container that has a healthcheck is healthy. The `mcp` container is healthy only when the names of its sign-in proxies resolve and the gateway answers.
    - If the stack has `mcp-auth`, a request without a token through it answers 401. If it has `desk-auth`, a request without a cookie answers 302, 401 or 403. The host asks the containers at their own addresses with `curl`. No port is published for this. `AUTH_PROBE=0` turns the check off, for hosts that cannot reach container addresses (rootless Docker, Docker Desktop). The 401 comes from `mcp-oidc` and shows the path up to the sign-in proxy. The healthcheck of `mcp` covers the rest.
    - If `HEALTH_PROBE` is set, it prints `HEALTH_EXPECT` (default 401). Without `HEALTH_PROBE`, no probe runs. Set it in production.
    - The firewall watch timer is active.
 8. If `OWUI_CONTAINER` is set, update the termiplus tool in that Open WebUI container. If this fails, the script only prints a warning. The deploy stays. If `OWUI_HOOK` upgrades Open WebUI later, let the hook run `integrations/openwebui/update_tool.py` after the upgrade, because a new tool can need the new Open WebUI.
 
-If a step fails, the script rolls back. It does these steps in order:
+If step 1 or 2 fails, the script stops with exit code 64. It changed nothing in the stack, so it does not roll back.
+
+If a later step fails, the script rolls back. It does these steps in order:
 
 1. Retag the `pre` images.
 2. Check out the previous commit.
@@ -194,10 +199,10 @@ If a step fails, the script rolls back. It does these steps in order:
 
 The copy keeps the mode and the owner where the script user can.
 
-Rollback restores only the images, the checkout and the files in `BACKUP_FILES`. It does not restore volumes or databases. The backup keeps only the file name. Do not list two files with the same name in `BACKUP_FILES`. The script does not delete old `:pre-<stamp>` tags. Remove them by hand.
+Rollback restores only the termiplus images, the checkout and the files in `BACKUP_FILES`. It does not restore volumes or databases. The backup keeps only the file name. Do not list two files with the same name in `BACKUP_FILES`. The script does not delete old `:pre-<stamp>` tags. Remove them by hand.
 
 After the images are tagged, the signals SIGTERM, SIGINT and SIGHUP start the rollback. Then the script exits with 3 if the rollback made the stack healthy, or with 2 if the stack is not healthy.
 
-Exit 1 means the failed update was rolled back. Exit 2 means the stack is unhealthy after the rollback and needs manual action. Exit 3 means a signal interrupted the update and the rollback made the stack healthy again. Exit 64 means the script refused to start. It changed nothing in the stack. `nightly.sh` reports exit 2 as "UNHEALTHY" and exit 64 as "REFUSED".
+Exit 1 means the failed update was rolled back. Exit 2 means the stack is unhealthy after the rollback and needs manual action. Exit 3 means a signal interrupted the update and the rollback made the stack healthy again. Exit 64 means the script refused the update, or the backup or the `:pre` tags failed. It changed nothing in the stack. `nightly.sh` reports exit 2 as "UNHEALTHY" and exit 64 as "REFUSED".
 
 The script does not update the Open WebUI chat service. It prints `OWUI_TARGET_VERSION=<ver>` for the caller.

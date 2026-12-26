@@ -12,9 +12,8 @@
 #     gateway_api_key:  openssl rand -hex 32 > deploy/secrets/admin_api_key
 #   - deploy/netpolicy exists and is writable by uid 65534 (the gateway):
 #       mkdir -p deploy/netpolicy && sudo chown 65534:65534 deploy/netpolicy
-#   - on the host, enable the egress reload:
-#       sudo cp deploy/termiplus-firewall.path /etc/systemd/system/
-#       sudo systemctl enable --now termiplus-firewall.path
+#   - on the host, give DNS_UPSTREAM and FORWARDER_IP to the firewall, before "up":
+#       sudo deploy/install-firewall.sh
 name: termiplus
 
 services:

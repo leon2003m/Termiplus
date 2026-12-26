@@ -15,10 +15,12 @@ update
 check "unset: deployed ($RC)" [ "$RC" = 0 ]
 check "unset: the checkout's script runs, as before" ran "^v2 $LIVE/deploy/firewall.sh --if-needed rules= dns="
 check "unset: nothing is installed" [ ! -e "$T" ]
+check "unset: a warning names the key" said "WARNING: FIREWALL_INSTALL is not set"
 
 update FIREWALL_INSTALL="$T"
 check "set: deployed ($RC)" [ "$RC" = 0 ]
 check "set: the deployed version is installed" installed_is "$NEW"
+check "set: no warning" [ "$(grep -c "FIREWALL_INSTALL is not set" <<<"$OUT")" = 0 ]
 check "set: mode 0755" [ "$(/usr/bin/stat -c %a "$T")" = 755 ]
 check "set: owner is set to root" grep -q '^sudo chown 0:0 ' "$W/calls"
 check "set: atomic rename in the same directory" grep -q "^sudo mv -fT -- $W/opt/deploy/.firewall\\..* $T\$" "$W/calls"
@@ -50,6 +52,25 @@ check "unit environment is passed" ran "rules=/srv/s/netpolicy/egress.rules dns=
 check "only the known keys are passed" [ "$(grep -c 'OTHER=1' "$W/calls")" = 0 ]
 update FIREWALL_INSTALL="$T" UNIT_ENV='EGRESS_RULES_FILE=/srv/s/egress.rules DNS_UPSTREAM=10.0.0.53' DNS_UPSTREAM=10.0.0.99
 check "config key wins over the unit" ran "rules=/srv/s/egress.rules dns=10.0.0.99\$"
+
+# The forwarder address of the units reaches the installed copy.
+forwarder_is() { [ "$(cat "$W/fw.log.forwarder")" = "$1" ]; }
+update FIREWALL_INSTALL="$T" UNIT_ENV='EGRESS_RULES_FILE=/srv/s/egress.rules DNS_UPSTREAM= FORWARDER_IP=172.30.0.9'
+check "forwarder address of the units is passed" forwarder_is 172.30.0.9
+update FIREWALL_INSTALL="$T" UNIT_ENV='DNS_UPSTREAM='
+check "no forwarder address: the script uses its default" forwarder_is ""
+
+# The real script refuses an unusable address, and the update is rolled back. The
+# stubs keep the script away from this host if it does not refuse.
+cp "$W/rev/$NEW" "$W/rev.keep"
+cp "$ROOT/deploy/firewall.sh" "$W/rev/$NEW"
+for tool in modprobe sysctl; do printf '#!/bin/sh\nexit 1\n' >"$W/stub/$tool"; chmod +x "$W/stub/$tool"; done
+for ip in 172.30.0.2 172.30.0.200 10.0.0.3; do
+  update FIREWALL_INSTALL="$T" UNIT_ENV="FORWARDER_IP=$ip"
+  check "forwarder $ip: rolled back ($RC)" [ "$RC" = 1 ]
+  check "forwarder $ip: the reason is logged" said "FORWARDER_IP must be a static address"
+done
+cp "$W/rev.keep" "$W/rev/$NEW"
 
 # A failed install leaves the old copy and no temporary file.
 for step in mktemp cp chown chmod mv; do

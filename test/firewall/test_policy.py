@@ -479,5 +479,65 @@ apply_ip_policy
                        "boot_guard_present() {"):
             self.assertLess(SOURCE.index(helper), branch, helper)
 
+
+class Forwarder(unittest.TestCase):
+    """FORWARDER_IP: one checked value for Compose and for every firewall run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "firewall.sh").write_text(SOURCE)
+        # No mode may get past the address check: these stubs record it.
+        for name in ("modprobe", "sysctl", "docker", "iptables", "ebtables"):
+            p = self.root / name
+            p.write_text('#!/bin/sh\necho "$0" >>"%s/called"\nexit 1\n' % self.root)
+            p.chmod(0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_script(self, *args, dotenv=None, **env):
+        if dotenv is not None:
+            (self.root / ".env").write_text(dotenv)
+        return subprocess.run(["/bin/sh", str(self.root / "firewall.sh"), *args],
+                              env={"PATH": str(self.root) + ":/usr/bin:/bin", **env},
+                              capture_output=True, text=True, timeout=15)
+
+    def address(self, **kw):
+        p = self.run_script("--check-config", **kw)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse((self.root / "called").exists(), "--check-config must change nothing")
+        return p.stdout.split()[-1]
+
+    def test_default_is_the_default_of_compose(self):
+        text = (ROOT / "deploy/docker-compose.netpolicy.yml").read_text()
+        uses = [part.split("}")[0] for part in text.split("${FORWARDER_IP")[1:]]
+        self.assertEqual(uses, [":-" + self.address()] * 3)
+        self.assertNotIn("172.30.0.3", text.replace("${FORWARDER_IP:-172.30.0.3}", ""))
+
+    def test_address_comes_from_env_file_and_environment_wins(self):
+        self.assertEqual(self.address(dotenv="FORWARDER_IP=172.30.0.9\n"), "172.30.0.9")
+        self.assertEqual(self.address(dotenv="FORWARDER_IP='172.30.0.127'\n"), "172.30.0.127")
+        self.assertEqual(self.address(dotenv="#FORWARDER_IP=172.30.0.9\nFORWARDER_IP=\n"), "172.30.0.3")
+        self.assertEqual(self.address(dotenv="FORWARDER_IP=172.30.0.9\n", FORWARDER_IP="172.30.0.10"),
+                         "172.30.0.10")
+
+    def test_every_static_address_and_no_other_is_accepted(self):
+        for host in range(256):
+            p = self.run_script("--check-config", FORWARDER_IP="172.30.0.%d" % host)
+            self.assertEqual(p.returncode == 0, 3 <= host <= 127, host)
+
+    def test_unusable_address_stops_every_run_before_any_change(self):
+        for value in ("172.30.0.2", "172.30.0.1", "172.30.0.128", "172.30.1.3", "10.0.0.3",
+                      "172.30.0.03", "172.30.0.3/32", "172.30.0.3 172.30.0.4", "172.30.0.3\n",
+                      "172.30.0.3#x", "forwarder"):
+            for args in ((), ("--if-needed",), ("--watch-ports",), ("--lock-ports",)):
+                with self.subTest(value=value, args=args):
+                    p = self.run_script(*args, FORWARDER_IP=value)
+                    self.assertEqual(p.returncode, 1)
+                    self.assertIn("FORWARDER_IP must be", p.stderr)
+                    self.assertFalse((self.root / "called").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -126,6 +126,7 @@ deploy/                     docker-compose.yml, policies.json, daemon.json, fire
                             termiplus-firewall-watch.{service,timer}, termiplus-firewall.path,
                             termiplus-firewall-reload.service,
                             termiplus-firewall-boot.service, termiplus-portlock.service,
+                            install-firewall.sh (installs the firewall and these units),
                             docker-compose.netpolicy.yml (opt-in), dns-forwarder/,
                             docker-compose.mcp-netpolicy.yml (opt-in: human console network policy),
                             docker-compose.mcp-users.yml (opt-in: identity directory backend),
@@ -226,40 +227,20 @@ TERMINAL_IMAGE=ot-desktop:0.19.4
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
 ENV
 
-# 5a. Open WebUI on the same host, sharing the "owui" Docker network:
+# 5. Host firewall, before the first start. This command installs a root-owned copy of
+#    firewall.sh in /opt/termiplus/deploy and the systemd units, starts the boot guard
+#    and applies the rules. It needs iptables, ebtables, Linux and iproute2 >= 6.2.
+#    The checkout must not be in /opt/termiplus. Run the command again after a change
+#    of DNS_UPSTREAM or FORWARDER_IP in deploy/.env:
+sudo deploy/install-firewall.sh
+
+# 6a. Open WebUI on the same host, sharing the "owui" Docker network:
 docker network create owui        # skip if Open WebUI already has one; set OWUI_NETWORK
 cd deploy && docker compose up -d --build
 
-# 5b. Recommended: termiplus on its own VM, gateway published on a private address:
+# 6b. Recommended: termiplus on its own VM, gateway published on a private address:
 cd deploy && GATEWAY_BIND=10.20.30.40:8080 \
   docker compose -f docker-compose.yml -f docker-compose.separate-vm.yml up -d --build
-
-# 6. Egress rules. They must be reapplied after every reboot, Docker restart and
-#    restarted gateway (its MAC and bridge port are pinned). The watch timer checks every 20 s and
-#    reapplies only when something is missing or stale (adjust ExecStart if the
-#    repo is not in /opt/termiplus):
-sudo ./firewall.sh
-sudo cp termiplus-firewall-watch.service termiplus-firewall-watch.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now termiplus-firewall-watch.timer
-#    Terminal identity: pin each port to its Docker MAC and IPv4/ARP source,
-#    deny unresolved ports, and keep MAC learning disabled (needs Linux and
-#    iproute2 >= 6.2):
-sudo cp termiplus-portlock.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now termiplus-portlock.service
-#    Boot guard: after a reboot, Docker starts the containers again before the
-#    rules above are back. This unit runs before Docker and drops all traffic
-#    from the sandbox and offline subnets. The next full apply removes it:
-sudo cp termiplus-firewall-boot.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable termiplus-firewall-boot.service
-#    Full rules at once: this unit runs firewall.sh as soon as Docker is up,
-#    after a reboot and after a Docker restart. Without it, the boot guard
-#    blocks the sandboxes until another unit applies the rules:
-sudo cp termiplus-firewall.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable termiplus-firewall.service
 ```
 
 7. In Open WebUI, go to Admin Settings → Integrations → Open Terminal. Add a connection:
@@ -267,7 +248,17 @@ sudo systemctl enable termiplus-firewall.service
    - Optionally, add a second connection with the URL `http://gateway:8080/p/scratch`. Name it "Temporary desktop".
    - Use access grants to restrict who sees which connection.
 
-With 5a, Open WebUI must run in the `owui` network. With 5b, the gateway speaks plain HTTP on `GATEWAY_BIND`. Put `GATEWAY_BIND` on a private interface (VLAN, WireGuard) or behind a TLS reverse proxy. Allow only the Open WebUI host in the VM firewalls and the Proxmox firewalls. Never show the gateway key to browsers.
+The units keep the firewall correct:
+
+- `termiplus-firewall-boot.service` is the boot guard. It runs before Docker and drops all traffic from the sandbox and offline subnets. A full apply removes it when its own rules are in place and the bridge ports are locked.
+- `termiplus-firewall.service` applies the full rules as soon as Docker is up.
+- `termiplus-firewall-watch.timer` checks the rules every 20 seconds. It applies them again when something is missing or old, for example after a restart of the gateway.
+- `termiplus-portlock.service` pins each new bridge port to its Docker MAC and IPv4 address.
+- `termiplus-firewall.path` applies the rules when the network policy changes.
+
+To apply the rules by hand, run `sudo systemctl restart termiplus-firewall.service`. More about the layout: [Run the firewall from a root-owned copy](docs/admin-hardening.md#run-the-firewall-from-a-root-owned-copy).
+
+With 6a, Open WebUI must run in the `owui` network. With 6b, the gateway speaks plain HTTP on `GATEWAY_BIND`. Put `GATEWAY_BIND` on a private interface (VLAN, WireGuard) or behind a TLS reverse proxy. Allow only the Open WebUI host in the VM firewalls and the Proxmox firewalls. Never show the gateway key to browsers.
 
 ### Container hardening
 
@@ -403,7 +394,7 @@ Docker's embedded resolver (127.0.0.11) does not forward outside names on an int
 To turn it on, follow these steps:
 
 1. Add `deploy/docker-compose.offline.yml`. If you use `docker-compose.separate-vm.yml`, add it after that file.
-2. Run `deploy/firewall.sh` again.
+2. Apply the firewall again: `sudo systemctl restart termiplus-firewall.service`.
 
 How the isolation works:
 
@@ -540,12 +531,9 @@ mkdir -p netpolicy && sudo chown 65534:65534 netpolicy       # the gateway write
 openssl rand -hex 32 > secrets/admin_api_key                 # distinct from gateway_api_key
 echo "DNS_UPSTREAM=192.168.1.1" >> .env                       # your resolver
 
-docker compose -f docker-compose.yml -f docker-compose.netpolicy.yml up -d
+sudo ./install-firewall.sh                                    # gives the new settings to the firewall
 
-sudo cp termiplus-firewall.path termiplus-firewall-reload.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now termiplus-firewall.path
-sudo systemctl restart termiplus-firewall.path   # reload an existing installation's target
+docker compose -f docker-compose.yml -f docker-compose.netpolicy.yml up -d
 ```
 
 The admin API lives on the gateway. The `X-Admin-Key` header carries `ADMIN_API_KEY` to protect it. Never use the connection key. The two keys must differ. The admin API returns 404 unless you configure the key and the store.
@@ -642,7 +630,7 @@ There are two ways to read the counts:
 | `DNS_UPSTREAM` | dns-forwarder | Required with the overlay. Your resolvers, comma-separated. Never a public resolver |
 | `DNS_REBIND_OK_DOMAINS` | dns-forwarder | Empty. Comma-separated domains (lowercase DNS names). Upstream answers for these domains can be private addresses. The forwarder ignores malformed entries |
 | `DNS_LOCAL_ZONES` | dns-forwarder | Empty. Comma-separated zones (lowercase DNS names). The forwarder never sends them upstream. Only DNS entries answer. Everything else in the zone is `NXDOMAIN`. The forwarder ignores malformed entries |
-| `FORWARDER_IP` | overlay | `172.30.0.3`. A static service address outside the dynamic `172.30.0.128/25` pool |
+| `FORWARDER_IP` | overlay | `172.30.0.3`. A static service address from `172.30.0.3` to `172.30.0.127`. The firewall refuses any other value. After a change, run `sudo deploy/install-firewall.sh` before you start the stack |
 
 ## Testing
 
@@ -721,7 +709,7 @@ The full security acceptance set (`test/integration/VALIDATION.md`, automated by
 
 ### Historical Open WebUI checks
 
-We deployed with the quick start, variant 5b (`docker-compose.separate-vm.yml`). Open WebUI ran on the same host and reached the gateway on a private bridge address. We made two admin terminal connections with Bearer auth: the root URL (persistent) and `/p/scratch` (sandbox for each chat). We tested through the real web UI (headless Chromium) as two regular users. The terminals ran under gVisor (`runsc` with `--allow-suid`, see above):
+We deployed with the quick start, variant 6b (`docker-compose.separate-vm.yml`). Open WebUI ran on the same host and reached the gateway on a private bridge address. We made two admin terminal connections with Bearer auth: the root URL (persistent) and `/p/scratch` (sandbox for each chat). We tested through the real web UI (headless Chromium) as two regular users. The terminals ran under gVisor (`runsc` with `--allow-suid`, see above):
 
 - **File browser:** It lists the home directory. It shows files that the terminal or the model wrote.
 - **Interactive terminal:** It works over the WebSocket. Commands run. `sudo` gives uid 0 (with `--allow-suid`).

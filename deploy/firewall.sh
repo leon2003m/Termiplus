@@ -20,7 +20,7 @@
 # range (loopback, link-local/metadata, CGNAT, the sandbox subnet itself).
 #
 # Internal DNS forwarder (netpolicy overlay): if the dns-forwarder service owns the
-# forwarder address (172.30.0.3) on the bridge, terminals may send DNS (udp/tcp
+# forwarder address (FORWARDER_IP, default 172.30.0.3) on the bridge, terminals may send DNS (udp/tcp
 # 53) to it and nothing else, the forwarder may send DNS to its upstream
 # (DNS_UPSTREAM from the environment or deploy/.env) and nothing else, and its
 # address is pinned to its MAC like the gateway's. Its address always has a
@@ -51,13 +51,17 @@
 # Docker and no bridge: chain TERMIPLUS-BOOT drops all forwarded and host-bound
 # traffic from both sandbox subnets and both bridge names (IPv6: bridge names).
 # It is hooked first into FORWARD, DOCKER-USER and INPUT. A full apply removes
-# it only after its own rules are committed; if the full apply fails, the guard
-# stays and terminals have no traffic (fail closed).
+# it only after its own rules are committed and the bridge ports are locked; if
+# one of these fails, the guard stays and terminals have no traffic (fail closed).
+#
+# Settings: EGRESS_RULES_FILE, DNS_UPSTREAM and FORWARDER_IP come from the
+# environment (the systemd drop-ins that deploy/install-firewall.sh writes).
+# DNS_UPSTREAM and FORWARDER_IP that are not set there come from the .env file
+# next to this script. --check-config checks FORWARDER_IP and changes nothing.
 set -eu
 
 SANDBOX=172.30.0.0/24
 GATEWAY=172.30.0.2
-FORWARDER=${FORWARDER_IP:-172.30.0.3}
 BRIDGE=ot-sandbox
 OFFLINE_BRIDGE=ot-offline
 OFFLINE_SUBNET=172.30.1.0/24
@@ -66,10 +70,22 @@ OFFLINE_GATEWAY=172.30.1.2
 SCRIPT_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
 SCRIPT_FILE=$SCRIPT_DIR/$(basename -- "$0")
 EGRESS_RULES=${EGRESS_RULES_FILE:-"$SCRIPT_DIR/netpolicy/egress.rules"}
-if [ -z "${DNS_UPSTREAM:-}" ] && [ -f "$SCRIPT_DIR/.env" ]; then
-  DNS_UPSTREAM=$(sed -n 's/^DNS_UPSTREAM=//p' "$SCRIPT_DIR/.env" | tail -n 1 | tr -d "\"' ")
-fi
-DNS_UPSTREAM=${DNS_UPSTREAM:-}
+# env_file_value KEY prints the value of KEY in the .env file next to this script.
+env_file_value() {
+  [ ! -f "$SCRIPT_DIR/.env" ] || sed -n "s/^$1=//p" "$SCRIPT_DIR/.env" | tail -n 1 | tr -d "\"' "
+}
+DNS_UPSTREAM=${DNS_UPSTREAM:-$(env_file_value DNS_UPSTREAM)}
+FORWARDER=${FORWARDER_IP:-$(env_file_value FORWARDER_IP)}
+FORWARDER=${FORWARDER:-172.30.0.3}
+
+# The forwarder needs a static service address of the sandbox subnet: not the
+# network (.0), the bridge (.1), the gateway (.2) or the dynamic pool (.128 and up).
+forwarder_ok() {
+  case "$1" in
+    172.30.0.[3-9] | 172.30.0.[1-9][0-9] | 172.30.0.1[01][0-9] | 172.30.0.12[0-7]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 # Policy inputs use the same canonical plain IPv4 and overlap checks as the
 # Go renderer. Reject host bits, out-of-range octets/prefixes and supernets of
 # a never-allowed range before passing any token to iptables-restore.
@@ -153,6 +169,16 @@ ensure_bridge_netfilter() {
     fi
   done
 }
+# The boot guard does not use the forwarder address: a wrong one must not stop it.
+if [ "${1:-}" != --boot-guard ] && ! forwarder_ok "$FORWARDER"; then
+  echo "firewall: FORWARDER_IP must be a static address from 172.30.0.3 to 172.30.0.127 - refusing" >&2
+  exit 1
+fi
+if [ "${1:-}" = --check-config ]; then
+  echo "forwarder $FORWARDER"
+  exit 0
+fi
+
 # The boot guard runs before Docker. It must install its drops for routed
 # traffic even if bridge netfilter fails, so it checks that itself.
 [ "${1:-}" = --boot-guard ] || ensure_bridge_netfilter
@@ -773,8 +799,9 @@ boot_guard_present() {
   return 1
 }
 
-# remove_boot_guard: call only after the full policy is committed. Each hook
-# is removed while the TERMIPLUS hooks are already active, so no gap opens.
+# remove_boot_guard: call only after the full policy is committed and the
+# bridge ports are locked. Each hook is removed while the TERMIPLUS hooks are
+# already active, so no gap opens.
 remove_boot_guard() {
   for bg_cmd in iptables ip6tables; do
     command -v "$bg_cmd" >/dev/null 2>&1 || continue
@@ -1017,25 +1044,25 @@ apply_ip_policy() {
 }
 apply_ip_policy
 
-# The TERMIPLUS chains, their hooks and the source guards are in place now.
-# Only now remove the boot guard. If apply_ip_policy failed, set -e has ended
-# the run above and the guard stays (fail closed).
-if ! remove_boot_guard; then
-  echo "firewall: cannot remove the boot guard - terminals stay without traffic" >&2
-  exit 1
-fi
-
 echo "termiplus firewall rules applied"
 
-# Lock every bridge port to its container's MAC (see sync_ports). Last, so a
-# refusal here still leaves all the rules above in place.
+# Lock every bridge port to its container's MAC (see sync_ports). A refusal here
+# leaves all the rules above and the boot guard in place.
 lock_rc=0
 sync_all || lock_rc=$?
 case "$lock_rc" in
   0) echo "termiplus bridge ports locked" ;;
   2) echo "firewall: some bridge ports have no container yet - locked with no traffic; termiplus-portlock.service finishes them" >&2 ;;
   *)
-    echo "firewall: bridge ports could not be locked - terminal MACs stay spoofable" >&2
+    echo "firewall: bridge ports could not be locked - terminal MACs stay spoofable; an installed boot guard stays" >&2
     exit 1
     ;;
 esac
+
+# The TERMIPLUS chains, their hooks, the source guards and the port locks are in
+# place now. Only now remove the boot guard. If a step above failed, the run has
+# ended there and the guard stays (fail closed).
+if ! remove_boot_guard; then
+  echo "firewall: cannot remove the boot guard - terminals stay without traffic" >&2
+  exit 1
+fi

@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 import unittest
 
-DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy"
 
 
 def unit(name):
@@ -53,6 +54,36 @@ class PolicyReload(unittest.TestCase):
         full = unit("termiplus-firewall.service")
         self.assertIn("docker.service", full["Unit"]["After"].split())
         self.assertIn("docker.service", full["Unit"]["PartOf"].split())
+
+
+class InstalledLayout(unittest.TestCase):
+    """The root-owned copy is the only documented layout."""
+
+    def test_all_units_run_the_installed_copy(self):
+        units = [p for p in DEPLOY.glob("termiplus-*.service")]
+        self.assertEqual(len(units), 5)
+        for path in units:
+            start = unit(path.name)["Service"]["ExecStart"].split()
+            self.assertEqual(start[0], "/opt/termiplus/deploy/firewall.sh", path.name)
+        self.assertIn("\nTARGET_DIR=/opt/termiplus/deploy\n", (DEPLOY / "install-firewall.sh").read_text())
+
+    def test_installer_knows_every_unit(self):
+        text = (DEPLOY / "install-firewall.sh").read_text()
+        for path in [*DEPLOY.glob("termiplus-*.*")]:
+            self.assertRegex(text, r"[ (]" + re.escape(path.name) + r"[ )\n]", path.name)
+
+    def test_quick_start_installs_the_firewall_before_compose(self):
+        text = (ROOT / "README.md").read_text()
+        start = text[text.index("## Quick start"):text.index("### Container hardening")]
+        install = start.index("sudo deploy/install-firewall.sh")
+        self.assertLess(install, start.index("docker compose up"))
+
+    def test_guides_use_only_the_install_command(self):
+        for name in ("README.md", "docs/admin-hardening.md", "docs/nightly-updates.md"):
+            text = (ROOT / name).read_text()
+            self.assertNotRegex(text, r"sudo (deploy/|\./)firewall\.sh", name)
+            self.assertNotRegex(text, r"sudo cp [^\n]*termiplus-", name)
+            self.assertIn("install-firewall.sh", text, name)
 
 
 if __name__ == "__main__":

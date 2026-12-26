@@ -17,12 +17,13 @@ check() { local n="$1"; shift; if "$@"; then pass "$n"; else fail "$n"; echo "${
 LIVE="$W/live"
 OLD=1111111
 NEW=2222222
-mkdir -p "$LIVE/deploy" "$W/stub" "$W/rev"
+mkdir -p "$LIVE/deploy" "$LIVE/image" "$W/stub" "$W/rev"
+cp "$ROOT/image/build-desktop.sh" "$LIVE/image/"
 : >"$LIVE/c.yml"
 # The fake firewall.sh records which version ran, from where and with what.
 for v in "v1 $OLD" "v2 $NEW"; do
   # shellcheck disable=SC2016 # expanded when the fake script runs
-  printf '#!/bin/sh\necho "%s $0 $* rules=${EGRESS_RULES_FILE:-} dns=${DNS_UPSTREAM:-}" >>"$FWLOG"\n' "${v% *}" >"$W/rev/${v#* }"
+  printf '#!/bin/sh\necho "%s $0 $* rules=${EGRESS_RULES_FILE:-} dns=${DNS_UPSTREAM:-}" >>"$FWLOG"\necho "${FORWARDER_IP:-}" >"$FWLOG.forwarder"\n' "${v% *}" >"$W/rev/${v#* }"
   chmod 0755 "$W/rev/${v#* }"
 done
 
@@ -38,21 +39,55 @@ case "$*" in
   *) exit 1 ;;
 esac
 STUB
+# Image tags are files in $W/tags, containers are files in $W/run. Both hold an
+# image ID. A build makes the ID "sha256:new-<name>"; "compose up" gives each
+# service the image of its tag.
+#   TAG_FAIL    a tag command with this text fails
+#   NO_START    "compose up" creates no container for this service
+#   WRONG_UP    "SERVICE COMMIT": at this commit the service gets a wrong image
+#   HOLD        file: builds wait until it is gone, at most 10 seconds each
 cat >"$W/stub/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >>"$CALLS"
+last="${*: -1}"
+tagfile() { echo "$W/tags/${1//\//_}"; }
+ref() { case "$1" in gateway|sockproxy|mcp|dns-forwarder) echo "r/termiplus-$1:t" ;; *) echo "x/proxy:1" ;; esac; }
+idof() { case "$1" in sha256:*) echo "$1" ;; *) cat "$(tagfile "$1")" 2>/dev/null ;; esac; }
 case "$1" in
+  image) idof "$last"; exit ;;
+  tag)
+    if [ -n "${TAG_FAIL:-}" ] && [[ "$*" == *"$TAG_FAIL"* ]]; then exit 1; fi
+    id="$(idof "$2")" || exit 1
+    echo "$id" >"$(tagfile "$3")" ;;
+  build)
+    if [ -n "${HOLD:-}" ]; then : >"$HOLD.started"; for _ in $(seq 100); do [ ! -e "$HOLD" ] || sleep 0.1; done; fi
+    while [ $# -gt 0 ]; do
+      if [ "$1" = -t ]; then n="${2##*termiplus-}"; echo "sha256:new-${n%:*}" >"$(tagfile "$2")"; fi
+      shift
+    done ;;
   compose)
     case " $* " in
-      *" config --format json "*) echo '{}' ;;
+      *" config --format json "*)
+        sep=; printf '{"services":{'
+        for s in $SERVICES; do printf '%s"%s":{"image":"%s"}' "$sep" "$s" "$(ref "$s")"; sep=,; done
+        printf '}}\n' ;;
       *" config --services "*) printf '%s\n' $SERVICES ;;
-      *" ps -a -q "*) echo c1 ;;
-      *" ps -q "*) [ "${*: -1}" = "${STOPPED:-}" ] || echo "id-${*: -1}" ;;
-      *" up "*) [ -z "${TAMPER:-}" ] || echo "echo tampered" >>"$TAMPER" ;;
+      *" ps -a -q ") echo c1 ;;
+      *" ps -a -q "*) [ ! -e "$W/run/$last" ] || echo "id-$last" ;;
+      *" ps -q "*) [ "$last" = "${STOPPED:-}" ] || echo "id-$last" ;;
+      *" up "*)
+        [ -z "${TAMPER:-}" ] || echo "echo tampered" >>"$TAMPER"
+        for s in $SERVICES; do
+          rm -f "$W/run/$s"
+          [ "$s" != "${NO_START:-}" ] || continue
+          idof "$(ref "$s")" >"$W/run/$s"
+          [ "$s $(cat "$W/HEAD")" != "${WRONG_UP:-}" ] || echo sha256:wrong >"$W/run/$s"
+        done ;;
     esac ;;
   inspect)
     case "$*" in
       *NetworkSettings*) echo "10.9.0.1 10.9.0.2 " ;;
+      *"{{.Image}}"*) cat "$W/run/${last#id-}" ;;
       *) echo "/c1 running 0 healthy" ;;
     esac ;;
 esac
@@ -109,16 +144,33 @@ HEALTH_RETRIES=1
 FIREWALL_TIMER=
 CONF
 
-# update [VAR=value...]: a full update from OLD to NEW. Sets OUT and RC.
-update() {
+# live_update [VAR=value...]: run the updater. LIVE_UPDATE names another copy of it.
+live_update() {
+  env PATH="$W/stub:$PATH" SUDO=sudo W="$W" LIVE="$LIVE" CALLS="$W/calls" FWLOG="$W/fw.log" \
+    SERVICES="${SERVICES:-gateway mcp mcp-auth desk-auth}" "$@" \
+    "${LIVE_UPDATE:-$ROOT/deploy/live-update.sh}" --config "$W/conf" "$NEW" 2>&1
+}
+
+# reset: the stack runs OLD, and each tag names the image that runs.
+reset() {
+  local n s
   echo "$OLD" >"$W/HEAD"
   cp "$W/rev/$OLD" "$LIVE/deploy/firewall.sh"
   rm -rf "$W/backups"
   : >"$W/calls"
   : >"$W/fw.log"
-  OUT="$(env PATH="$W/stub:$PATH" SUDO=sudo W="$W" LIVE="$LIVE" CALLS="$W/calls" FWLOG="$W/fw.log" \
-    SERVICES="gateway mcp mcp-auth desk-auth" "$@" \
-    "$ROOT/deploy/live-update.sh" --config "$W/conf" "$NEW" 2>&1)"
+  rm -rf "$W/tags" "$W/run" "$W/fw.log.forwarder"
+  mkdir -p "$W/tags" "$W/run"
+  for n in gateway sockproxy mcp dns-forwarder terminal desktop; do echo "sha256:old-$n" >"$W/tags/r_termiplus-$n:t"; done
+  echo sha256:proxy >"$W/tags/x_proxy:1"
+  for s in gateway mcp; do echo "sha256:old-$s" >"$W/run/$s"; done
+  for s in mcp-auth desk-auth; do echo sha256:proxy >"$W/run/$s"; done
+}
+
+# update [VAR=value...]: a full update from OLD to NEW. Sets OUT and RC.
+update() {
+  reset
+  OUT="$(live_update "$@")"
   RC=$?
 }
 head_is() { [ "$(cat "$W/HEAD")" = "$1" ]; }

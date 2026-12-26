@@ -14,8 +14,10 @@ SOURCE = (ROOT / "deploy/firewall.sh").read_text()
 VALIDATION = SOURCE[SOURCE.index("policy_destination_ok() {"):SOURCE.index("# Bridge-netfilter")]
 CURRENT = SOURCE[SOURCE.index("# Each forwarder upstream"):SOURCE.index('if [ "${1:-}" = --if-needed ]')]
 RENDER = SOURCE[SOURCE.index("# Remove only our unconditional hooks"):SOURCE.index("\napply_ip_policy\n")]
-# The real top-level sequence of a full apply: policy commit, then guard removal.
-TAIL = SOURCE[SOURCE.index("\napply_ip_policy\n"):SOURCE.index('echo "termiplus firewall rules applied"')]
+# The real top-level sequence of a full apply: first port synchronization, policy
+# commit, final port synchronization, then guard removal.
+INITIAL = SOURCE[SOURCE.index("initial_lock_rc=0\n"):SOURCE.index("# Remove only our unconditional hooks")]
+TAIL = SOURCE[SOURCE.index("\napply_ip_policy\n"):]
 FUNCTIONS = VALIDATION + CURRENT + RENDER
 VARIABLES = """
 BRIDGE=ot-sandbox
@@ -37,6 +39,15 @@ ebtables() { echo service-pins; }
 port_macs() { :; }
 source_pins_current() { return 0; }
 eb_jump_exists() { return 0; }
+ensure_gateway_antispoof() { :; }
+# SYNC_RESULTS holds one exit code for each call of the port synchronization.
+SYNC_RESULTS=${SYNC_RESULTS:-0}
+sync_all() {
+  iptables -w 10 -S INPUT >/dev/null # marks this call in the log
+  sync_rc=${SYNC_RESULTS%% *}
+  SYNC_RESULTS=${SYNC_RESULTS#* }
+  return "$sync_rc"
+}
 """
 
 # Stateful iptables model. Every call is appended to $LOG as one JSON line
@@ -246,6 +257,42 @@ class BootGuard(unittest.TestCase):
                 # first; the guard still drops behind it (both apply).
                 self.assert_guard(after, first=fail != "v6-commit")
                 self.assertFalse((self.root / "policy.applied").exists())
+
+    def test_guard_goes_only_after_safe_port_synchronization(self):
+        self.assertEqual(self.boot_guard().returncode, 0)
+        guarded = self.current()
+        # (first, final) exit code: 0 = done, 2 = a port without a container
+        # stays locked, 1 = the ports cannot be locked.
+        for first, final, removed in ((0, 0, True), (2, 2, True), (0, 2, True),
+                                      (1, 0, False), (0, 1, False), (2, 1, False), (0, 3, False)):
+            with self.subTest(first=first, final=final):
+                self.state.write_text(json.dumps(guarded))
+                self.env["SYNC_RESULTS"] = "%d %d" % (first, final)
+                self.shell(INITIAL + TAIL, success=removed)
+                state = self.current()
+                if removed:
+                    for family in ("v4", "v6"):
+                        self.assertNotIn("TERMIPLUS-BOOT", state[family])
+                else:
+                    # After the commit the full rules are first, the guard is behind them.
+                    self.assert_guard(state, first=first == 1)
+                    self.assertEqual("TERMIPLUS" in state["v4"], first != 1)
+
+    def test_final_synchronization_runs_before_the_first_removal(self):
+        self.assertEqual(self.boot_guard().returncode, 0)
+        self.log.unlink()
+        self.shell(TAIL)
+        calls = self.calls()
+        removal = [i for i, c in enumerate(calls) if c["args"][:1] == ["-D"]][0]
+        commit = max(i for i, c in enumerate(calls)
+                     if c["tool"].endswith("restore") and "--test" not in c["args"])
+        # Between the commit and the removal, only the stub lists INPUT.
+        self.assertIn(["-S", "INPUT"], [c["args"] for c in calls[commit:removal]])
+
+    def test_boot_guard_ignores_a_wrong_forwarder_address(self):
+        self.env["FORWARDER_IP"] = "172.30.0.2"
+        self.assertEqual(self.boot_guard().returncode, 0)
+        self.assert_guard(self.current())
 
     def test_leftover_guard_makes_policy_stale(self):
         s = self.current()
