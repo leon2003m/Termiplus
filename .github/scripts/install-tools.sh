@@ -29,7 +29,7 @@ TRIVY_SHA256=c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f
 
 fetch() { # url sha256 dest
   curl -fsSL --retry 3 -o "$3" "$1"
-  echo "$2  $3" | sha256sum -c --quiet - || { echo "checksum mismatch for $1" >&2; exit 1; }
+  echo "$2  $3" | sha256sum -c - >/dev/null || { echo "checksum mismatch for $1" >&2; exit 1; }
 }
 
 for tool in "$@"; do

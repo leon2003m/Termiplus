@@ -45,7 +45,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Install packages
-        run: apk add --no-cache -q bash curl git make tar xz
+        run: apk add --no-cache -q bash curl git make python3 tar xz
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
