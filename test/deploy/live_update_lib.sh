@@ -35,6 +35,10 @@ case "$*" in
   "rev-parse HEAD") cat "$W/HEAD" ;;
   "checkout --quiet --detach "*) echo "$4" >"$W/HEAD"; cp "$W/rev/$4" "$LIVE/deploy/firewall.sh" ;;
   "cat-file blob "*) spec="$3"; [ "${spec#*:}" = ./deploy/firewall.sh ] && cat "$W/rev/${spec%%:*}" ;;
+  "diff --name-only HEAD") printf '%s' "${LOCAL_CHANGES:-}" ;;
+  "diff --name-only HEAD "*) # files of the new commit, limited to the given paths
+    shift 5
+    for p in "$@"; do for u in ${UPSTREAM_CHANGES:-}; do [ "$p" != ":(top)$u" ] || echo "$u"; done; done ;;
   diff*|fetch*) exit 0 ;;
   *) exit 1 ;;
 esac

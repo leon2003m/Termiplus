@@ -1,6 +1,7 @@
 #!/bin/sh
-# Egress rules for the terminal sandbox network. Run on the VM after
-# `docker compose up` (and after every Docker restart, e.g. via a systemd unit).
+# Egress rules for the terminal sandbox network. deploy/install-firewall.sh
+# installs this script and its systemd units, before the first start of the stack.
+# The units run it, also after every Docker restart.
 #
 # Terminals may reach the internet, nothing internal:
 #   - no other terminals on the same bridge
@@ -676,12 +677,21 @@ hook_current() {
   [ "$hc_first" = "-A $2 -j $3" ]
 }
 
+# The whole egress policy hangs on DOCKER-USER, and only Docker sends forwarded
+# traffic there. With Docker's nftables backend, or with "iptables": false, the
+# chain can exist (the boot guard creates it) while no packet ever reaches it.
+docker_user_reached() {
+  du_listing=$(iptables -w 10 -S FORWARD) || return 1
+  printf '%s\n' "$du_listing" | grep -qxF -- '-A FORWARD -j DOCKER-USER'
+}
+
 rules_current() {
   [ -f "$PORTLOCK_DIR/policy.applied" ] || return 1
   read -r rc_policy rc_rules <"$PORTLOCK_DIR/policy.applied" || return 1
   [ "$rc_policy" = "$(policy_fingerprint)" ] || return 1
   rc_actual=$(policy_rules) || return 1
   [ "$rc_rules" = "$(printf '%s\n' "$rc_actual" | sha256sum | cut -d ' ' -f 1)" ] || return 1
+  docker_user_reached || return 1
   hook_current iptables DOCKER-USER TERMIPLUS || return 1
   hook_current iptables INPUT TERMIPLUS-IN || return 1
   if [ "${IPV6_FILTER:-1}" = 1 ]; then
@@ -901,6 +911,9 @@ render_ipv4() {
   fi
   filter_rule -A TERMIPLUS -i "$OFFLINE_BRIDGE" -j DROP
   filter_rule -A TERMIPLUS -o "$OFFLINE_BRIDGE" -j DROP
+  # The rules below match on the source address. Nothing on this bridge may use
+  # another one (the ebtables source guards drop such frames too).
+  filter_rule -A TERMIPLUS -i "$BRIDGE" ! -s "$SANDBOX" -j DROP
   # The gateway->terminal allow is ACCEPT, not RETURN: ACCEPT terminates
   # traversal so Docker's enable_icc:false inter-container DROP (which runs in
   # FORWARD after DOCKER-USER) does not drop this required flow. Do not install a
@@ -1005,6 +1018,14 @@ render_ipv6() {
 apply_ip_policy() {
   umask 077
   [ -n "${IPV6_FILTER:-}" ] || detect_ipv6_filter
+  if ! docker_user_reached; then
+    rm -f "$PORTLOCK_DIR/policy.applied"
+    echo "firewall: FORWARD does not jump to DOCKER-USER, so the egress rules would have no effect - refusing. Docker must run and use its iptables firewall backend (no \"iptables\": false, no \"firewall-backend\": \"nftables\")." >&2
+    # Fail closed: the guard has its own hook in FORWARD.
+    if install_boot_guard; then echo "firewall: the boot guard now drops all terminal traffic" >&2
+    else echo "firewall: cannot install the boot guard - stop the terminals" >&2; fi
+    return 1
+  fi
   ap_dir=$(mktemp -d "$PORTLOCK_DIR/apply.XXXXXX") || return 1
   trap 'rm -rf "$ap_dir"' EXIT
   ap_fingerprint=$(policy_fingerprint) || return 1

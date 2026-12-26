@@ -280,7 +280,8 @@ Docker must use its **iptables firewall backend**, with `DOCKER-USER` present.
 
 - The iptables tools can use either the legacy or the nft compatibility implementation.
 - Docker's native nftables backend is unsupported.
-- Without `DOCKER-USER`, validation fails before any L3 transaction commits. This includes the static denies.
+- Docker must send forwarded traffic to `DOCKER-USER`: `iptables -S FORWARD` must show `-A FORWARD -j DOCKER-USER`. With `"iptables": false` or the nftables backend, this jump is missing.
+- Without this jump, `firewall.sh` refuses to apply the rules and installs the boot guard. The workspaces then have no network. The timer checks the jump every 20 seconds.
 - Docker can move its IPv6 jump above `TERMIPLUS6` on restart. The next timer apply restores the first-position hook of Termiplus.
 
 #### Network ranges

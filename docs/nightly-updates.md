@@ -171,6 +171,8 @@ Only one update runs at a time for one `LIVE_DIR`. A second one, scheduled or st
 
 `deploy/live-update.sh` does these steps:
 
+Before step 1, the script looks for local changes in the checkout. If the update changes one of these files too, the script stops with exit code 64 and names the files. Nothing was changed then.
+
 1. Back up the files in `BACKUP_FILES` to `BACKUP_DIR/<stamp>`. The script creates the directory and copies the files. A file gets its final name only when its copy is complete. The stamp is the time and the process id.
 2. Tag the images that the services run now as `:pre-<stamp>`. The script reads them from the containers, because a tag can have moved. For the terminal and the desktop image it uses the current tag. If an image does not exist, the script stops. Build or pull that image first.
 3. Check out the commit in `LIVE_DIR` (detached).
@@ -192,7 +194,7 @@ If a later step fails, the script rolls back. It does these steps in order:
 
 1. Retag the `pre` images.
 2. Check out the previous commit.
-3. Restore the files in `BACKUP_FILES` from the backup of step 1.
+3. Restore the files in `BACKUP_FILES` from the backup of step 1. A directory then has exactly the saved content: later files in it are deleted.
 4. Run `docker compose up`.
 5. Run the firewall step. With `FIREWALL_INSTALL`, it installs the script of the previous commit again.
 6. Run the health checks again.

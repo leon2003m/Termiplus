@@ -39,6 +39,12 @@ All notable changes to this project are documented here. The format is based on 
 
 ### Security
 
+- The firewall refuses a host where Docker does not send forwarded traffic to
+  `DOCKER-USER` (nftables backend, or `"iptables": false`). Before, it reported
+  success there, but the workspaces could reach private networks. It now drops
+  all workspace traffic until Docker is set up correctly.
+- The firewall also drops traffic from the sandbox bridge with a foreign source
+  address.
 - `setup-alpha.sh` no longer tells you to merge Open WebUI accounts by e-mail.
   With an address that nobody checked, a user could take over an account.
 - In new Keycloak realms, users cannot change their own e-mail address.
@@ -205,6 +211,11 @@ All notable changes to this project are documented here. The format is based on 
 - `deploy/live-update.sh` restores the images that really ran before, and
   checks that every service has a container and that the termiplus services run
   the right image. Only one update runs at a time for one checkout.
+- `deploy/live-update.sh` stops before any change when your checkout has local
+  changes in a file that the update changes too. Before, the update failed
+  halfway each time.
+- A rollback of `deploy/live-update.sh` restores a directory in `BACKUP_FILES`
+  exactly. Before, the copy landed inside the directory.
 - `deploy/live-update.sh` keeps your own workspace packages
   (`deploy/workspace-packages.lock`) and stops when the lock is old or missing.
 - The documented download of a home replaces an existing file only after a

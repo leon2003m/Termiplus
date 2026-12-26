@@ -427,6 +427,23 @@ step_tag_pre() {
   done
 }
 
+# check_local_changes: a local change in a file that the update changes too makes
+# the checkout fail after the backup, on every run. Stop before that.
+check_local_changes() {
+  local f changed conflicts paths=()
+  [ "$DRY" = 0 ] || return 0
+  git -C "$LIVE_DIR" fetch --quiet origin || { log "ERROR: cannot fetch from origin. Nothing was changed."; return 1; }
+  changed="$(git -C "$LIVE_DIR" diff --name-only HEAD)" ||
+    { log "ERROR: cannot read the local changes in $LIVE_DIR. Nothing was changed."; return 1; }
+  [ -n "$changed" ] || return 0
+  while IFS= read -r f; do paths+=(":(top)$f"); done <<<"$changed"
+  conflicts="$(git -C "$LIVE_DIR" diff --name-only HEAD "$COMMIT" -- "${paths[@]}")" ||
+    { log "ERROR: cannot compare $LIVE_DIR with $COMMIT. Nothing was changed."; return 1; }
+  [ -n "$conflicts" ] || return 0
+  log "ERROR: these files have local changes in $LIVE_DIR, and $COMMIT changes them too: ${conflicts//$'\n'/, }. Nothing was changed. Save your version, restore the file with git checkout, run the update again, and then merge your changes."
+  return 1
+}
+
 step_checkout() {
   run git -C "$LIVE_DIR" fetch --quiet origin || return 1
   run git -C "$LIVE_DIR" checkout --quiet --detach "$COMMIT" || return 1
@@ -609,7 +626,12 @@ restore_backup() {
   for f in $BACKUP_FILES; do
     src="$BACKUP_DIR/$STAMP/${f#/}"
     if [ "$DRY" = 1 ] || [ -e "$src" ]; then
-      run cp -a "$src" "$f" || { log "restore of $f failed"; rc=1; }
+      # A directory gets exactly the saved content. The directory itself stays,
+      # because a container can have it mounted.
+      if [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$f" ] && [ ! -L "$f" ]; then
+        run find "$f" -mindepth 1 -delete || { log "restore of $f failed"; rc=1; continue; }
+      fi
+      run cp -aT "$src" "$f" || { log "restore of $f failed"; rc=1; }
     fi
   done
   return "$rc"
@@ -661,6 +683,7 @@ PREV_COMMIT="$(git -C "$LIVE_DIR" rev-parse HEAD 2>/dev/null || true)"
 log "target $COMMIT, previous ${PREV_COMMIT:-unknown}, stamp $STAMP"
 check_cpus || exit 64
 check_auth_tools || exit 64
+check_local_changes || exit 64
 if [ -z "$FIREWALL_INSTALL" ]; then
   log "WARNING: FIREWALL_INSTALL is not set, so root runs firewall.sh from the checkout $LIVE_DIR. Who can write there can become root. Run deploy/install-firewall.sh once and set FIREWALL_INSTALL=/opt/termiplus/deploy/firewall.sh. See docs/admin-hardening.md."
 fi

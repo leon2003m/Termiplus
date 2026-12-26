@@ -34,6 +34,21 @@ if (
   if [ "$(cat "$W/a/.env")" = one ] && [ "$(cat "$W/b/.env")" = two ]; then
     pass "same file names do not collide"
   else fail "same file names do not collide"; fi
+  # A directory: exactly the saved content comes back, in the same directory.
+  mkdir -p "$W/d/sub"
+  echo old >"$W/d/file"
+  echo old >"$W/d/sub/file"
+  BACKUP_FILES="$W/d"
+  STAMP="dir"
+  step_backup || fail "directory backup runs"
+  echo new >"$W/d/file"
+  echo new >"$W/d/added"
+  rm -r "$W/d/sub"
+  inode="$(/usr/bin/stat -c %i "$W/d")"
+  restore_backup || fail "directory restore runs"
+  if diff -r "$BACKUP_DIR/dir$W/d" "$W/d" && [ "$(cat "$W/d/sub/file")" = old ] && [ "$(/usr/bin/stat -c %i "$W/d")" = "$inode" ]; then
+    pass "a directory is restored exactly, in place"
+  else fail "a directory is restored exactly, in place"; fi
   exit "$FAILED"
 ); then :; else FAILED=1; fi
 
@@ -71,5 +86,13 @@ update BACKUP_FILES="$FILES"
 check "good backup: deployed ($RC)" [ "$RC" = 0 ]
 check "good backup: complete under its final name" [ "$(cat "$W"/backups/*"$W/b/.env")" = two ]
 check "good backup: no temporary file" [ -z "$(find "$W/backups" -name '*.part')" ]
+
+update LOCAL_CHANGES="deploy/policies.json" UPSTREAM_CHANGES="README.md deploy/policies.json"
+check "conflicting local change: refused ($RC)" [ "$RC" = 64 ]
+check "conflicting local change: names the file" said "local changes in .*deploy/policies.json"
+check "conflicting local change: nothing changed" untouched
+
+update LOCAL_CHANGES="deploy/policies.json" UPSTREAM_CHANGES="README.md"
+check "local change in another file: deployed ($RC)" [ "$RC" = 0 ]
 
 exit "$FAILED"

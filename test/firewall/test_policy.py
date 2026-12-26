@@ -90,6 +90,11 @@ def verdict(text, chain="TERMIPLUS", src="172.30.0.150", dst="192.168.1.5",
         r = line.split()
         if r[:2] != ["-A", chain]:
             continue
+        if "!" in r:  # only "! -s NET" is used
+            i = r.index("!")
+            if ipaddress.ip_address(src) in ipaddress.ip_network(r[i + 2]):
+                continue
+            del r[i:i + 3]
         fields = dict(zip(r[2::2], r[3::2]))
         if any(key in fields and fields[key] != value for key, value in
                (("-i", incoming), ("-o", outgoing), ("-p", proto),
@@ -109,7 +114,8 @@ class Policy(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.state = self.root / "state.json"
-        self.state.write_text(json.dumps({"v4": {"DOCKER-USER": [], "INPUT": [],
+        self.state.write_text(json.dumps({"v4": {"FORWARD": [["-A", "FORWARD", "-j", "DOCKER-USER"]],
+                                                  "DOCKER-USER": [], "INPUT": [],
                                                   "OTHER": [["-A", "OTHER", "-j", "DROP"]]},
                                          "v6": {"FORWARD": [], "INPUT": []}}))
         for name in ("iptables", "ip6tables", "iptables-restore", "ip6tables-restore"):
@@ -228,6 +234,33 @@ class Policy(unittest.TestCase):
                                      dport="53", outgoing="ot-sandbox"), "ACCEPT")
         self.assertEqual(verdict(text, incoming="ot-offline", outgoing="ot-offline",
                                  src="172.30.1.2", dst="172.30.1.150"), "ACCEPT")
+
+    def test_foreign_source_address_is_dropped(self):
+        text = self.shell("render_ipv4")
+        for dst in ("192.168.1.5", "198.51.100.1", "172.30.0.150"):
+            self.assertEqual(verdict(text, src="10.66.0.9", dst=dst), "DROP")
+        # Traffic of other bridges is not our business.
+        self.assertEqual(verdict(text, src="10.66.0.9", dst="198.51.100.1", incoming="docker0"), "RETURN")
+
+    def test_docker_user_without_forward_jump_is_refused(self):
+        # Docker with its nftables backend or "iptables": false: the chain
+        # exists, for example from the boot guard, but nothing jumps to it.
+        self.shell("apply_ip_policy; rules_current")
+        for forward in ([], [["-A", "FORWARD", "-i", "docker0", "-j", "DOCKER-USER"]]):
+            with self.subTest(forward=forward):
+                s = json.loads(self.state.read_text())
+                s["v4"]["FORWARD"] = forward
+                self.state.write_text(json.dumps(s))
+                self.shell("rules_current", success=False)
+                p = self.run_shell("apply_ip_policy")
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("FORWARD does not jump to DOCKER-USER", p.stderr)
+                self.assertFalse((self.root / "policy.applied").exists())
+                v4 = json.loads(self.state.read_text())["v4"]
+                self.assertEqual(v4["FORWARD"][0], ["-A", "FORWARD", "-j", "TERMIPLUS-BOOT"])
+                guard = "\n".join(" ".join(r) for r in v4["TERMIPLUS-BOOT"])
+                for dst in ("192.168.1.5", "198.51.100.1"):
+                    self.assertEqual(verdict(guard, chain="TERMIPLUS-BOOT", dst=dst), "DROP")
 
     def test_completed_policy_detects_missing_rule_input_changes_and_wrong_hook(self):
         self.shell("apply_ip_policy; rules_current")

@@ -156,6 +156,13 @@ class BootGuard(unittest.TestCase):
         self.assertEqual(p.returncode == 0, success, p.stderr)
         return p
 
+    def docker_started(self):
+        # The guard is there before Docker; Docker then adds its jump.
+        s = self.current()
+        s["v4"].setdefault("DOCKER-USER", [])
+        s["v4"]["FORWARD"].append(["-A", "FORWARD", "-j", "DOCKER-USER"])
+        self.state.write_text(json.dumps(s))
+
     def current(self):
         return json.loads(self.state.read_text())
 
@@ -213,6 +220,7 @@ class BootGuard(unittest.TestCase):
 
     def test_full_apply_removes_guard_only_after_termiplus_rules_exist(self):
         self.assertEqual(self.boot_guard().returncode, 0)
+        self.docker_started()
         self.log.unlink()
         self.shell(TAIL)
         state = self.current()
@@ -242,8 +250,15 @@ class BootGuard(unittest.TestCase):
             self.assertTrue(calls[i]["before"]["TERMIPLUS"] if family == "v4"
                             else calls[i]["before"]["TERMIPLUS6"])
 
+    def test_full_apply_without_docker_jump_keeps_the_guard(self):
+        self.assertEqual(self.boot_guard().returncode, 0)
+        self.shell(TAIL, success=False)
+        self.assert_guard(self.current())
+        self.assertNotIn("TERMIPLUS", self.current()["v4"])
+
     def test_failing_full_apply_keeps_the_guard(self):
         self.assertEqual(self.boot_guard().returncode, 0)
+        self.docker_started()
         guarded = self.current()
         for fail in ("v4-test", "v6-test", "v4-commit", "v6-commit"):
             with self.subTest(fail=fail):
@@ -260,6 +275,7 @@ class BootGuard(unittest.TestCase):
 
     def test_guard_goes_only_after_safe_port_synchronization(self):
         self.assertEqual(self.boot_guard().returncode, 0)
+        self.docker_started()
         guarded = self.current()
         # (first, final) exit code: 0 = done, 2 = a port without a container
         # stays locked, 1 = the ports cannot be locked.
@@ -280,6 +296,7 @@ class BootGuard(unittest.TestCase):
 
     def test_final_synchronization_runs_before_the_first_removal(self):
         self.assertEqual(self.boot_guard().returncode, 0)
+        self.docker_started()
         self.log.unlink()
         self.shell(TAIL)
         calls = self.calls()
@@ -295,9 +312,7 @@ class BootGuard(unittest.TestCase):
         self.assert_guard(self.current())
 
     def test_leftover_guard_makes_policy_stale(self):
-        s = self.current()
-        s["v4"]["DOCKER-USER"] = []  # Docker has started
-        self.state.write_text(json.dumps(s))
+        self.docker_started()
         self.shell("apply_ip_policy; rules_current")
         self.assertEqual(self.boot_guard().returncode, 0)
         self.shell("rules_current", success=False)
