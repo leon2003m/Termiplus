@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that deploy/setup-alpha.sh keeps TERMIPLUS_VERSION in deploy/.env.
+# Checks deploy/setup-alpha.sh: the settings that it keeps in deploy/.env, the
+# secrets that it creates, and the steps that it prints.
 # Needs no docker (a stub stands in). Works on a copy of deploy/.
 set -uo pipefail
 
@@ -27,6 +28,11 @@ stub_docker() {
   chmod +x "$STUB/docker"
 }
 stub_docker 27.0.1
+# The group of the Docker socket; an empty STAT_GID means that there is none.
+# shellcheck disable=SC2016 # the stub expands these, not this script
+printf '#!/bin/sh\ncase "$*" in *docker.sock*) [ -n "$STAT_GID" ] && echo "$STAT_GID" ;; *) exec /usr/bin/stat "$@" ;; esac\n' >"$STUB/stat"
+chmod +x "$STUB/stat"
+export STAT_GID=973
 run() {
   env -u TERMIPLUS_SECRETS_DIR -u TERMIPLUS_VERSION \
     WEBUI_URL=https://chat.test KEYCLOAK_PUBLIC_URL=https://sso.test DESKTOP_PUBLIC_URL=https://desk.test \
@@ -116,5 +122,82 @@ for bad in '{}' '{"cpus":0}' '{"cpus":true}' '{"cpus":"1"}'; do
     pass "policy $bad changes nothing"
   else fail "policy $bad changes nothing"; fi
 done
+
+# --- Base secrets, DOCKER_GID and the move of the secrets directory ----------
+stub_docker 27.0.1
+fresh
+out="$(run TERMIPLUS_VERSION=1.3.0)" || fail "fresh run"
+for s in proxy_token gateway_api_key key_secret; do
+  if grep -qxE '[0-9a-f]{64}' "$W/deploy/secrets/$s"; then pass "creates $s"; else fail "creates $s"; fi
+  if [ "$(stat -c %a "$W/deploy/secrets/$s" 2>/dev/null)" = 644 ]; then pass "$s is readable for the services"; else fail "$s is readable for the services"; fi
+done
+has_line 'DOCKER_GID=973' "writes the missing DOCKER_GID"
+if grep -q "chown -R 65534:65534 .*/mcp-data" <<<"$out" && grep -q "chown -R 65534:65534 .*/backups" <<<"$out"; then
+  pass "prints the recursive ownership change"
+else fail "prints the recursive ownership change"; fi
+
+sums() { (cd "$1" && sha256sum proxy_token gateway_api_key key_secret 2>&1); }
+before="$(sums "$W/deploy/secrets")"
+chmod 0640 "$W/deploy/secrets/key_secret"
+sed -i 's/^DOCKER_GID=.*/DOCKER_GID=42/' "$W/deploy/.env"
+run >/dev/null || fail "re-run"
+if [ "$(sums "$W/deploy/secrets")" = "$before" ]; then pass "re-run keeps the base secrets"; else fail "re-run keeps the base secrets"; fi
+if [ "$(stat -c %a "$W/deploy/secrets/key_secret")" = 640 ]; then pass "re-run keeps the mode of an existing secret"; else fail "re-run keeps the mode of an existing secret"; fi
+has_line 'DOCKER_GID=42' "re-run keeps DOCKER_GID"
+if [ "$(grep -c '^DOCKER_GID=' "$W/deploy/.env")" = 1 ]; then pass "DOCKER_GID appears once"; else fail "DOCKER_GID appears once"; fi
+
+fresh
+if out="$(STAT_GID='' run TERMIPLUS_VERSION=1.3.0)" && ! grep -q '^DOCKER_GID=' "$W/deploy/.env" && grep -q "set DOCKER_GID" <<<"$out"; then
+  pass "without a Docker socket: asks for DOCKER_GID"
+else fail "without a Docker socket: asks for DOCKER_GID"; fi
+
+# A deployment whose key_secret lies in another directory: a new key would no
+# longer match it. Stop before any change.
+# moved NAME NEW_DIR: a run with NEW_DIR must stop and change nothing.
+moved() {
+  local env_before
+  env_before="$(cat "$W/deploy/.env" 2>/dev/null)"
+  if out="$(run TERMIPLUS_VERSION=1.3.0 TERMIPLUS_SECRETS_DIR="$2")"; then fail "$1 (succeeded)"; else
+    if grep -q "key_secret" <<<"$out"; then pass "$1"; else fail "$1 ($out)"; fi
+  fi
+  if [ ! -e "$2" ] && [ "$(cat "$W/deploy/.env" 2>/dev/null)" = "$env_before" ]; then pass "$1: changes nothing"; else fail "$1: changes nothing"; fi
+}
+fresh
+mkdir "$W/deploy/secrets"
+echo old >"$W/deploy/secrets/key_secret"
+moved "stops when only deploy/secrets has key_secret" "$W/new1"
+
+fresh
+run TERMIPLUS_VERSION=1.3.0 TERMIPLUS_SECRETS_DIR="$W/old2" >/dev/null || fail "run with the old directory"
+moved "stops when the previously configured directory has key_secret" "$W/new2"
+mkdir "$W/new2"
+cp -a "$W/old2/." "$W/new2/"
+before="$(sums "$W/old2")"
+if run TERMIPLUS_SECRETS_DIR="$W/new2" >/dev/null && [ "$(sums "$W/new2")" = "$before" ]; then
+  pass "after a copy of the secrets, the move works and keeps them"
+else fail "after a copy of the secrets, the move works and keeps them"; fi
+has_line "TERMIPLUS_SECRETS_DIR=$W/new2" "the move updates TERMIPLUS_SECRETS_DIR"
+
+fresh
+mkdir "$W/deploy/keys"
+echo old >"$W/deploy/keys/key_secret"
+echo 'TERMIPLUS_SECRETS_DIR=./keys' >"$W/deploy/.env"
+moved "a relative directory in deploy/.env counts from deploy/" "$W/new3"
+
+# --- Printed steps ------------------------------------------------------------
+fresh
+out="$(run TERMIPLUS_VERSION=1.3.0)" || fail "run for the printed steps"
+# says NAME PATTERN
+says() { if grep -qE -- "$2" <<<"$out"; then pass "$1"; else fail "$1"; fi; }
+if grep -q "OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true" <<<"$out"; then fail "does not tell to merge accounts by e-mail"; else pass "does not tell to merge accounts by e-mail"; fi
+says "names the verified e-mail requirement" "Email verified"
+says "names the network" "docker network create owui"
+says "names the pull of the workspace image" "docker pull"
+says "gives the internal administration URL" "http://127\.0\.0\.1:8180/admin"
+if grep -q "https://sso.test/admin" <<<"$out"; then fail "does not send admins to the public URL"; else pass "does not send admins to the public URL"; fi
+says "protects the master realm" "bruteForceProtected=true"
+fw="$(grep -n "sudo deploy/install-firewall.sh" <<<"$out" | head -n1 | cut -d: -f1)"
+up="$(grep -n "up -d" <<<"$out" | head -n1 | cut -d: -f1)"
+if [ -n "$fw" ] && [ -n "$up" ] && [ "$fw" -lt "$up" ]; then pass "installs the firewall before the first start"; else fail "installs the firewall before the first start"; fi
 
 exit "$FAILED"

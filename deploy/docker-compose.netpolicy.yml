@@ -1,7 +1,7 @@
 # Opt-in overlay: internal DNS forwarder + admin network-policy API (#12).
 #
 #   docker compose -f docker-compose.yml -f docker-compose.netpolicy.yml up -d
-#   (add -f docker-compose.separate-vm.yml too for the separate-VM layout)
+#   (separate-VM layout: add -f docker-compose.separate-vm.yml before this file)
 #
 # Without this overlay the base deployment is unchanged: no forwarder, terminals
 # keep Docker's embedded resolver, and the /admin API returns 404.
@@ -18,7 +18,7 @@ name: termiplus
 
 services:
   dns-forwarder:
-    image: ghcr.io/leon2003m/termiplus-dns-forwarder:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag, e.g. 1.2.0}
+    image: ghcr.io/leon2003m/termiplus-dns-forwarder:${TERMIPLUS_VERSION:?set TERMIPLUS_VERSION to a release tag}
     build: { context: ./dns-forwarder }
     read_only: true
     cap_drop: [ALL]

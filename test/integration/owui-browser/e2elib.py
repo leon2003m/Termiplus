@@ -113,10 +113,10 @@ PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
 POLICIES = (("default", "Desktop"), ("scratch", "Temporary desktop"))
 
 
-def register_connections(tok, mcp=True):
+def register_connections(tok, mcp=True, grants=None):
     """Terminal and native MCP connections through Open WebUI's admin API."""
     conns = [{"id": "tp-" + p, "name": n, "enabled": True, "url": "http://gateway:8080/p/" + p,
-              "path": "/openapi.json", "key": GW_KEY, "auth_type": "bearer", "config": {"access_grants": PUBLIC}}
+              "path": "/openapi.json", "key": GW_KEY, "auth_type": "bearer", "config": {"access_grants": grants or PUBLIC}}
              for p, n in POLICIES]
     code, d = owui("POST", "/api/v1/configs/machines", {"MACHINE_CONNECTIONS": conns}, tok)
     if code != 200:

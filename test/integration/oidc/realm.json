@@ -31,6 +31,10 @@
      "credentials": [{"type": "password", "value": "bob-pw", "temporary": false}]},
     {"username": "carol", "enabled": true, "email": "carol@example.test", "emailVerified": true, "firstName": "Carol", "lastName": "Test",
      "credentials": [{"type": "password", "value": "carol-pw", "temporary": false}], "groups": ["termiplus-admin"]},
+    {"username": "erin", "enabled": true, "email": "erin@example.test", "emailVerified": false, "firstName": "Erin", "lastName": "Test",
+     "credentials": [{"type": "password", "value": "erin-pw", "temporary": false}]},
+    {"username": "frank", "enabled": true, "firstName": "Frank", "lastName": "Test",
+     "credentials": [{"type": "password", "value": "frank-pw", "temporary": false}]},
     {"username": "service-account-termiplus-mcp-admin", "enabled": true, "serviceAccountClientId": "termiplus-mcp-admin",
      "clientRoles": {"realm-management": ["view-users", "query-groups", "manage-users"]}}
   ]

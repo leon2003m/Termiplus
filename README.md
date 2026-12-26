@@ -100,7 +100,7 @@ Open WebUI has its own orchestrator, [Terminals](https://github.com/open-webui/t
 | Egress filtering | The host enforces it (`deploy/firewall.sh`), outside the container | Optional, inside the container. The entrypoint sets iptables/dnsmasq rules when `OPEN_TERMINAL_ALLOWED_DOMAINS` is set. The rules need `NET_ADMIN` |
 | Ports | Terminals stay on the internal `ot-sandbox` network | Without a network setting, Docker publishes the container ports on the host (`PublishAllPorts`) |
 | Homes | Backup, restore and delete through the admin API | Persistent storage. No backup and no restore |
-| Access | Keycloak/OIDC groups and entitlements for each workspace | Access to the terminal connection in Open WebUI |
+| Access | Console and MCP tools: Keycloak/OIDC groups and entitlements for each workspace. Native connection: only the access grants in Open WebUI, see [how to remove a user](docs/deploy-alpha.md#remove-the-access-of-a-user) | Access to the terminal connection in Open WebUI |
 | Outside Open WebUI | MCP server, management console | None |
 | Kubernetes | No | Yes |
 | Setup | Compose files and `deploy/.env` | The Open WebUI admin UI |
@@ -259,6 +259,8 @@ The units keep the firewall correct:
 To apply the rules by hand, run `sudo systemctl restart termiplus-firewall.service`. More about the layout: [Run the firewall from a root-owned copy](docs/admin-hardening.md#run-the-firewall-from-a-root-owned-copy).
 
 With 6a, Open WebUI must run in the `owui` network. With 6b, the gateway speaks plain HTTP on `GATEWAY_BIND`. Put `GATEWAY_BIND` on a private interface (VLAN, WireGuard) or behind a TLS reverse proxy. Allow only the Open WebUI host in the VM firewalls and the Proxmox firewalls. Never show the gateway key to browsers.
+
+With 6b, you can add the netpolicy, offline and MQTT overlays. List them after `docker-compose.separate-vm.yml`. The MCP, desktop (console), Keycloak, `mcp-users` and `mcp-netpolicy` overlays need the shared `owui` network and do not work with 6b. See [the supported combinations](docs/deploy-alpha.md#open-webui-on-another-machine).
 
 ### Container hardening
 
@@ -604,8 +606,16 @@ With the admin API on, an operator can copy the home of a user out and back in. 
 
 ```sh
 # the home "default" of Open WebUI user <id> as a tar (entries start with user/)
-curl -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
-     http://gateway:8080/admin/homes/default/archive -o home.tar
+# home.tar changes only after a complete download; a redirect counts as an error
+if status="$(curl -sS -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
+       -w '%{http_code}' -o home.tar.part http://gateway:8080/admin/homes/default/archive)" &&
+   [ "$status" = 200 ] && [ -s home.tar.part ] && tar -tf home.tar.part >/dev/null; then
+  mv home.tar.part home.tar
+else
+  rm -f home.tar.part
+  echo "download failed (HTTP status: $status), home.tar was not changed" >&2
+  false
+fi
 # put it back (creates the home if needed; the user's workspaces using it are stopped first)
 curl -X PUT --data-binary @home.tar -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
      http://gateway:8080/admin/homes/default/archive
@@ -613,7 +623,9 @@ curl -X PUT --data-binary @home.tar -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-
 curl -X DELETE -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" http://gateway:8080/admin/homes/default
 ```
 
-The gateway reads and writes the home through a short-lived archive helper container. The helper mounts only that volume. The gateway only creates the helper and never starts it. Docker copies the files of the stopped helper. So a process in the running workspace cannot interfere with the copy. A running workspace keeps running during a backup. Files that change meanwhile can be caught half-written. A restore adds and overwrites files. Files that are not in the archive stay. The proxy checks every uploaded tar (see the table above). If a download breaks off, the gateway aborts the connection, so `curl` reports an error.
+The check with `tar -tf` does not find every incomplete archive: a file that ends exactly between two entries looks complete. The gateway therefore breaks the connection when an export fails, and `curl` reports that as an error. Keep both checks, and use this only with a gateway of release 1.4.0 or newer: an older gateway ends a failed export like a complete one.
+
+The gateway reads and writes the home through a short-lived archive helper container. The helper mounts only that volume. The gateway only creates the helper and never starts it. Docker copies the files of the stopped helper. So a process in the running workspace cannot interfere with the copy. A running workspace keeps running during a backup. Files that change meanwhile can be caught half-written. A restore adds and overwrites files. Files that are not in the archive stay. The proxy checks every uploaded tar (see the table above).
 
 ## Metrics and MQTT
 
@@ -649,7 +661,7 @@ There are two ways to read the counts:
 |---|---|---|
 | `TERMINAL_IMAGE` | both | Required. It must be identical in both |
 | `SANDBOX_NETWORK` | both | `ot-sandbox` |
-| `PROXY_TOKEN` / `PROXY_TOKEN_FILE` | both | Optional. Recommended |
+| `PROXY_TOKEN` / `PROXY_TOKEN_FILE` | both | Required, at least 32 characters. The sockproxy does not start without it |
 | `ALLOWED_RUNTIMES` | sockproxy | `runsc,sysbox-runc`. Only `runsc`, `sysbox-runc` and `io.containerd.runsc.*` are accepted. Other names (also `io.containerd.runc.v2` and aliases of runc) stop the start |
 | `MAX_MEMORY_MB`, `MAX_CPUS`, `MAX_PIDS` | sockproxy | `8192`, `4`, `2048` |
 | `EXTRA_IMAGES` | sockproxy | Empty. Comma-separated list of further images that policies can name with `image` |

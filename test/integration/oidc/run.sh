@@ -18,11 +18,13 @@ HERE="$ROOT/test/integration/oidc"
 P="tp-oidc-it"
 KC_IMAGE="quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17"
 MCP_IMAGE="termiplus-mcp:oidc-it"
+# nginx 1.28-alpine
+EDGE_IMAGE="nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236"
 ISSUER="http://keycloak:8080/realms/termiplus"
 WORK="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$P-kc" "$P-mcp" "$P-proxy" >/dev/null 2>&1 || true
+  docker rm -f "$P-kc" "$P-mcp" "$P-proxy" "$P-edge" >/dev/null 2>&1 || true
   docker network rm "$P-net" "$P-auth" "$P-dir" >/dev/null 2>&1 || true
 }
 trap 'cleanup; rm -rf "$WORK"' EXIT
@@ -67,10 +69,21 @@ docker network create --internal "$P-dir" >/dev/null
 printf 'mcp-admin-secret-it-0123456789abcdef' >"$WORK/kc_admin_secret"
 chmod 644 "$WORK/kc_admin_secret"
 
+# The fixture realm gets the user profile of the shipped realm, so these tests
+# run with the rules that a deployment has (users cannot edit their address).
+python3 -I - "$ROOT/deploy/keycloak/realm-termiplus.json.tmpl" "$HERE/realm.json" "$WORK/realm.json" <<'EOF'
+import json, sys
+shipped, fixture = (json.load(open(p)) for p in sys.argv[1:3])
+fixture["components"] = shipped["components"]
+with open(sys.argv[3], "w") as f:
+    json.dump(fixture, f)
+EOF
+chmod 644 "$WORK/realm.json"
+
 docker run -d --name "$P-kc" --network "$P-net" --network-alias keycloak -p 127.0.0.1::8080 \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin-it \
-  -e KC_HOSTNAME=http://keycloak:8080 \
-  -v "$HERE/realm.json:/opt/keycloak/data/import/realm.json:ro" \
+  -e KC_HOSTNAME=http://keycloak:8080 -e KC_HOSTNAME_ADMIN=http://127.0.0.1:8180 \
+  -v "$WORK/realm.json:/opt/keycloak/data/import/realm.json:ro" \
   "$KC_IMAGE" start-dev --import-realm >/dev/null
 KC="http://$(docker port "$P-kc" 8080/tcp | head -1)"
 docker network connect --alias keycloak "$P-dir" "$P-kc"
@@ -234,9 +247,79 @@ for action in delete restore; do
 done
 AS="owui-alice"
 
-# Expiry: shorten the realm's token lifespan, then outwait a fresh token.
 kc() { docker exec "$P-kc" /opt/keycloak/bin/kcadm.sh "$@"; }
-kc config credentials --server http://localhost:8080 --realm master --user admin --password admin-it >/dev/null 2>&1
+kc_login() { kc config credentials --server http://localhost:8080 --realm master --user admin --password admin-it >/dev/null 2>&1; }
+kc_login
+
+# A user cannot take the address of another account: Open WebUI could merge the
+# user into that account (OAUTH_MERGE_ACCOUNTS_BY_EMAIL). gina is created here,
+# because only a new user gets the default roles for the account API.
+kc create users -r termiplus -s username=gina -s enabled=true -s email=gina@example.test -s emailVerified=true \
+  -s firstName=Gina -s lastName=Test >/dev/null 2>&1
+kc set-password -r termiplus --username gina --new-password gina-pw
+G="$(token owui owui-secret-it gina gina-pw)"
+# account JSON-CHANGES -> HTTP status of an update of gina's own account
+account() {
+  curl -s -H "Authorization: Bearer $G" -H 'Accept: application/json' "$KC/realms/termiplus/account/" >"$WORK/account"
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("userProfileMetadata",None); d.update(json.loads(sys.argv[2])); print(json.dumps(d))' \
+    "$WORK/account" "$1" >"$WORK/account.new"
+  curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $G" -H 'Accept: application/json' \
+    -H 'Content-Type: application/json' --data "@$WORK/account.new" "$KC/realms/termiplus/account/"
+}
+expect "control: a user can change the own first name" "204" "$(account '{"firstName":"Gi"}')"
+expect "a user cannot change the own e-mail address" "400" "$(account '{"email":"admin@example.test"}')"
+mail="$(kc get users -r termiplus -q username=gina -q exact=true --fields email --format csv --noquotes)"
+expect "the address in Keycloak did not change" "gina@example.test" "$mail"
+
+# Offboarding, MCP path: a disabled user gets no new token and cannot renew one.
+gina_id="$(kc get users -r termiplus -q username=gina -q exact=true --fields id --format csv --noquotes)"
+grant() { # curl args... -> HTTP status of the token endpoint for the owui client
+  curl -s -o "$WORK/grant" -w '%{http_code}' "$KC/realms/termiplus/protocol/openid-connect/token" \
+    -d client_id=owui -d client_secret=owui-secret-it "$@"
+}
+expect "control: gina gets a token" "200" "$(grant -d grant_type=password -d username=gina -d password=gina-pw)"
+REFRESH="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refresh_token"])' "$WORK/grant")"
+kc update "users/$gina_id" -r termiplus -s enabled=false
+expect "a disabled user gets no new token" "400" "$(grant -d grant_type=password -d username=gina -d password=gina-pw)"
+expect "a disabled user cannot renew a token" "400" "$(grant -d grant_type=refresh_token -d "refresh_token=$REFRESH")"
+
+# The administration stays internal. The nginx rules come from
+# docs/deploy-alpha.md; only the address of Keycloak differs here.
+{
+  echo 'server { listen 8080;'
+  # shellcheck disable=SC2016 # the backquotes are Markdown
+  sed -n '/^```nginx$/,/^```$/p' "$ROOT/docs/deploy-alpha.md" | sed -e '/^```/d' -e 's|http://127.0.0.1:8180|http://keycloak:8080|'
+  echo '}'
+} >"$WORK/edge.conf"
+chmod 644 "$WORK/edge.conf"
+docker run -d --name "$P-edge" --network "$P-net" -p 127.0.0.1::8080 \
+  -v "$WORK/edge.conf:/etc/nginx/conf.d/default.conf:ro" "$EDGE_IMAGE" >/dev/null
+EDGE="http://$(docker port "$P-edge" 8080/tcp | head -1)"
+for _ in $(seq 1 30); do
+  curl -s -m 2 -o /dev/null "$EDGE/" && break
+  sleep 1
+done
+code() { curl -s -o /dev/null -w '%{http_code}' --path-as-is "$@"; }
+# The documented commands for the realm master; the port is that of the overlay.
+kc update realms/master -s bruteForceProtected=true -s attributes.frontendUrl=http://127.0.0.1:8180
+for path in / /admin /admin/ /admin/master/console/ /admin/realms/termiplus/users /realms/master /realms/master/ \
+  /realms/master/protocol/openid-connect/token /realms/termiplus/../master/ /realms/termiplus/%2e%2e/master/ \
+  '/realms/master;x/' /metrics; do
+  expect "public: $path is blocked" "404" "$(code "$EDGE$path")"
+done
+expect "public: a path trick does not reach the realm master" "400" "$(code "$EDGE/realms/termiplus/..;/master/")"
+expect "public: OIDC discovery works" "$ISSUER" "$(curl -s "$EDGE/realms/termiplus/.well-known/openid-configuration" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["issuer"])')"
+expect "public: ordinary sign-in works" "200" "$(code "$EDGE/realms/termiplus/protocol/openid-connect/token" \
+  -d grant_type=password -d client_id=owui -d client_secret=owui-secret-it -d username=alice -d password=alice-pw)"
+console="$(curl -s "$KC/admin/master/console/")"
+expect "internal: the admin console signs in at the internal address" "yes" \
+  "$(grep -q '"serverBaseUrl": *"http://127.0.0.1:8180"' <<<"$console" && grep -q '"adminBaseUrl": *"http://127.0.0.1:8180"' <<<"$console" && echo yes || echo no)"
+kc_login
+expect "internal: administration works" "termiplus" "$(kc get realms/termiplus --fields realm --format csv --noquotes)"
+expect "the realm master limits password guesses" "true" "$(kc get realms/master --fields bruteForceProtected --format csv --noquotes)"
+
+# Expiry: shorten the realm's token lifespan, then outwait a fresh token.
 kc update realms/termiplus -s accessTokenLifespan=5
 SHORT="$(token owui owui-secret-it alice alice-pw)"
 AS="owui-alice"

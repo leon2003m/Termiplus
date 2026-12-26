@@ -23,6 +23,27 @@ All notable changes to this project are documented here. The format is based on 
   it.
 - A workspace that still runs an Open Terminal 0.18.9 image keeps its console
   preview. Recreate it to get the new tools.
+- Update the gateway and the MCP server together. The control call `POST
+  /control/v1/user/restore` changed.
+- Remove `OAUTH_MERGE_ACCOUNTS_BY_EMAIL` from Open WebUI if you used the
+  printed settings of an older `setup-alpha.sh`. In an existing Keycloak realm,
+  stop users from changing their own e-mail address (`docs/deploy-alpha.md`,
+  section 6).
+- Bundled Keycloak: run the two documented `kcadm` commands. Then block
+  `/admin` and `/realms/master` at your reverse proxy. The admin console is at
+  `http://127.0.0.1:8180/admin`.
+- Move the checkout out of `/opt/termiplus`, run `sudo
+  deploy/install-firewall.sh`, then set `FIREWALL_INSTALL` in the config of
+  `deploy/live-update.sh`. The script prints a warning while this key is not
+  set.
+
+### Security
+
+- `setup-alpha.sh` no longer tells you to merge Open WebUI accounts by e-mail.
+  With an address that nobody checked, a user could take over an account.
+- In new Keycloak realms, users cannot change their own e-mail address.
+- The boot guard of the firewall stays until the bridge ports are locked.
+  Before, a failed port lock left the host without the guard.
 
 ### Added
 
@@ -56,6 +77,14 @@ All notable changes to this project are documented here. The format is based on 
   reason. It has no keys, headers or query, and tokens in the path are
   replaced. The limit is 60 lines for each one-minute window. After that, only
   the number of dropped lines is logged.
+- `sudo deploy/install-firewall.sh` installs a root-owned copy of the firewall
+  script and all systemd units, and starts the boot guard before the first
+  start of the stack. You can run it again at any time.
+- Admins see homes that were not restored for a returning user in the console.
+  They can restore again or mark the record as resolved.
+- `setup-alpha.sh` creates the secrets of the base stack and adds a missing
+  `DOCKER_GID`. It stops if the `key_secret` of the deployment is in another
+  directory.
 
 ### Changed
 
@@ -98,6 +127,19 @@ All notable changes to this project are documented here. The format is based on 
 - Upgrade to Open WebUI 0.14.3. The browser E2E pins this image.
 - The Open WebUI tool is version 0.7.0 and requires Open WebUI 0.14.0 or
   newer. Update the tool in Open WebUI.
+- A backup is refused if termiplus could not restore it, for example because of
+  a named pipe or a backslash in a file name. The message names the file. "Wipe
+  home" and the archive of a departed user need such a backup, so they stop
+  too.
+- If the entitlements file names workspaces that do not exist, the error of the
+  MCP server names the file and all these workspaces. It still refuses to
+  start.
+- If a home does not fit `HOME_VOLUME_SIZE`, the user sees the reason. The
+  README explains how to move such a home.
+- A release needs the full CI, the gVisor integration test and the full stack
+  test of the tagged commit before it can be approved. The images get their
+  version tags only after all of them are built, scanned and signed. An image
+  with a HIGH or CRITICAL vulnerability that has a fix stops the release.
 
 ### Fixed
 
@@ -137,6 +179,40 @@ All notable changes to this project are documented here. The format is based on 
   The gateway also checks its images every minute and logs a warning when one
   is gone. `docker image prune -a` deletes the workspace image while no
   workspace container exists.
+- A backup or download that breaks off is an error. Before, it could be stored
+  as a complete backup, and "Wipe home" could then delete the home.
+- A restore checks the whole backup before it changes the home or stops a
+  workspace.
+- No workspace can write to a home between its backup and its removal.
+- When a departed user comes back, termiplus restores exactly the homes that it
+  removed. It never writes over an existing home, and it tries again after a
+  failure. An empty user list from the identity provider changes nothing.
+- A long download, upload or streamed answer counts as use. The gateway no
+  longer stops or deletes the workspace during the transfer.
+- The count of open sessions stays correct when the gateway checks a workspace
+  again. Before, a workspace could stay "in use" forever.
+- When a new temporary sandbox is refused, the gateway no longer deletes an old
+  one first. It never deletes a sandbox that is in use to make room.
+- On a stop or update, the gateway waits up to 10 seconds for active requests.
+- Two entitlement changes at the same time can no longer leave a different
+  policy in memory than on disk.
+- A failed rotation of the audit log no longer stops the audit log.
+- The firewall reads `FORWARDER_IP` from `deploy/.env` and refuses an address
+  outside 172.30.0.3 to 172.30.0.127.
+- A failed backup in `deploy/live-update.sh` can no longer overwrite your
+  configuration. The update stops with exit code 64 and does not touch the
+  stack.
+- `deploy/live-update.sh` restores the images that really ran before, and
+  checks that every service has a container and that the termiplus services run
+  the right image. Only one update runs at a time for one checkout.
+- `deploy/live-update.sh` keeps your own workspace packages
+  (`deploy/workspace-packages.lock`) and stops when the lock is old or missing.
+- The documented download of a home replaces an existing file only after a
+  complete and valid download.
+- The gVisor integration workflow fails when a test fails.
+- The integration test scripts remove only what their own run created.
+  `test/integration/owui-browser/remote.sh` no longer copies secrets, `.env`
+  files or backups to the test VM.
 
 ## [1.3.1] - 2026-12-22
 

@@ -82,7 +82,7 @@ test-image: ## Workspace package scripts (no docker needed)
 	python3 -I -B test/image/test_desktop_defaults.py
 	python3 -I -B test/image/test_desktop_size_patch.py
 
-test-deploy: ## setup-alpha.sh, live-update.sh, install-firewall.sh, release scripts, workflows, test cleanup (stub docker)
+test-deploy: ## setup-alpha.sh, live-update.sh, install-firewall.sh, release scripts, documented backup download, workflows, test cleanup (stub docker)
 	test/deploy/test_setup_alpha.sh
 	test/deploy/test_live_update_backup.sh
 	test/deploy/test_live_update_cpus.sh
@@ -95,6 +95,7 @@ test-deploy: ## setup-alpha.sh, live-update.sh, install-firewall.sh, release scr
 	test/deploy/test_integration_cleanup.sh
 	test/deploy/test_remote_transfer.sh
 	python3 -I -B test/deploy/test_workflows.py
+	python3 -I -B test/deploy/test_readme_download.py
 
 lint: fmt-check vet staticcheck ## Go linters
 	shellcheck deploy/firewall.sh deploy/install-firewall.sh deploy/live-update.sh deploy/setup-alpha.sh scripts/*.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/*.sh test/integration/oidc/*.sh test/integration/owui-browser/*.sh test/mcp-app/run.sh image/start image/start-docker image/agent/agent-setup image/agent/bin/tp-status image/desktop/record-desktop image/lock-python.sh image/build-desktop.sh .github/scripts/*.sh test/image/*.sh test/deploy/*.sh image/desktop/files/usr/local/bin/startxfce4
