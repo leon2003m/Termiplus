@@ -19,9 +19,10 @@ administration is human-only. Both need a record of who changed what. Read-only 
 ## Shape
 
 - Entry: time, actor (user id, or `termiplus` for automatic jobs), subject, tool, args (capped at 4 KiB of JSON), outcome (`ok` | `error` | `denied`), error. A `denied` entry keeps no args and at most 256 bytes of error, so refusals any signed-in user can produce cannot rotate real changes out (`audit_test.go:TestAuditDenialsCannotRotateOutChanges`).
+- A failed rotation loses no entry: the old descriptor stays in use, the file grows past its limit, and every further entry retries the step that failed (rename, or opening the new file). `Append` still returns `errAuditRotation`, which the server logs (`audit_test.go:TestAuditSurvivesFailedRotation`).
 - `MCP_AUDIT_MAX_MB` (default 5). Read with `get_audit_log` (admin), at most 500 entries.
 
-Citations: `internal/mcp/audit.go:1-30` (doc comment), `:32` (AuditEntry), `:43` (AuditLog), `:65` (Append), `:84` (rotate), `:188` (audit), `cmd/mcp/main.go:103-104`
+Citations: `internal/mcp/audit.go:1-30` (doc comment), `:32` (AuditEntry), `:43` (AuditLog), `:76` (Append), `:104` (rotate), `:208` (audit), `cmd/mcp/main.go:103-104`
 
 ## Connected to
 

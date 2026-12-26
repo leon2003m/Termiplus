@@ -164,12 +164,13 @@ func (g *Gateway) serveWebSocket(w http.ResponseWriter, r *http.Request, userID,
 	releasePending() // authenticated: no longer a pre-auth socket
 
 	// Only now, after authentication, may a container be started.
-	inst, err := g.mgr.ensure(r.Context(), userID, sessionID, policyName, pol)
+	inst, release, err := g.mgr.acquire(r.Context(), userID, sessionID, policyName, pol)
 	if err != nil {
 		log.Printf("ws ensure %q/%q: %q", userID, policyName, err)
 		writeClose(conn, 1011, wsUnavailable(err))
 		return
 	}
+	defer release() // covers the dial, before the session itself counts
 
 	headers := r.Header.Clone()
 	if headerAuth {

@@ -31,7 +31,7 @@ The gateway runs unprivileged and never touches iptables. It only renders files.
 
 ## If you change this
 
-- **Hits:** the netpolicy file paths (`NETPOLICY_*` in `cmd/gateway/main.go:51-53` and `deploy/docker-compose.netpolicy.yml:55-57`), the file format shared by `internal/netpolicy/render.go` and `firewall.sh`, `internal/netpolicy/*_test.go`. `firewall.sh` and the deny list are security boundaries ([AGENTS.md](../../AGENTS.md)).
+- **Hits:** the netpolicy file paths (`NETPOLICY_*` in `cmd/gateway/main.go:53-55` and `deploy/docker-compose.netpolicy.yml:55-57`), the file format shared by `internal/netpolicy/render.go` and `firewall.sh`, `internal/netpolicy/*_test.go`. `firewall.sh` and the deny list are security boundaries ([AGENTS.md](../../AGENTS.md)).
 - **Does not hit:** the terminal API path, sockproxy, the container create.
 
 ## Surfaces

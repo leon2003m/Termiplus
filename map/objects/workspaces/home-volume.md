@@ -18,11 +18,11 @@ The container is disposable (it is recreated on any config change); the volume i
 ## Shape
 
 - Name from `naming.Volume`. Labels include `termiplus.user`.
-- Optional disk quota `HOME_VOLUME_SIZE`, applied by the sockproxy (needs XFS with prjquota, otherwise the create fails).
+- Optional disk quota `HOME_VOLUME_SIZE`, applied by the sockproxy (needs XFS with prjquota, otherwise the create fails). A home without a quota, or with a larger one, is refused at the next container create; `internal/gateway/images.go` (createError, homeQuotaError) turns that refusal into a message with the cause (`home_quota_test.go`). README "Homes from before the quota" has the migration.
 - Ephemeral policies have no volume.
 - Operations: reset, snapshot, restore, export, import, remove. All go through the [archive helper](archive-helper.md).
 
-Citations: `internal/naming/naming.go:55`, `internal/gateway/lifecycle.go:552-563` (ownership check), `internal/gateway/homes.go` (homeOf, exportHome, importHome, putHome, removeHome), `internal/gateway/userhomes.go` (reset, snapshot), `internal/sockproxy/validate.go:268` (ValidateVolume)
+Citations: `internal/naming/naming.go:55`, `internal/gateway/lifecycle.go:682-693` (ownership check), `internal/gateway/homes.go` (homeOf, exportHome, importHome, putHome, removeHome), `internal/gateway/userhomes.go` (reset, snapshot), `internal/sockproxy/validate.go:268` (ValidateVolume)
 
 ## Connected to
 

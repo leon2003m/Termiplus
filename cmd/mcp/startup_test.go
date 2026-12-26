@@ -81,11 +81,17 @@ func TestMCPStartupRefusals(t *testing.T) {
 	if err := os.WriteFile(badJSON, []byte(`{"default":"maybe"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	retired := filepath.Join(dir, "retired.json")
+	if err := os.WriteFile(retired, []byte(`{"default":"deny","workspaces":{"desk":["g"],"sysbox":["g"],"tempdesk":["g"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name string
 		over map[string]string
 		want string
 	}{
+		// The stub backend has a workspace "desk", but not the other two.
+		{"entitlements for retired workspaces", map[string]string{"MCP_ENTITLEMENTS_FILE": retired}, retired + `: unknown workspaces "sysbox", "tempdesk"`},
 		{"no control key and no stub", map[string]string{"CONTROL_API_KEY": "", "MCP_STUB_BACKEND": ""}, "CONTROL_API_KEY is required"},
 		{"dev token with proxy", map[string]string{"MCP_DEV_TOKEN": mcpTestKey}, "MCP_DEV_TOKEN must not be set with MCP_AUTH=proxy"},
 		{"owui key missing", map[string]string{"MCP_OWUI_PLUGIN_KEY": ""}, "MCP_OWUI_PLUGIN_KEY is required with MCP_AUTH=proxy"},

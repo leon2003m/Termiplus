@@ -22,6 +22,14 @@ var ErrNotFound = errors.New("not found")
 // proxy's allowlist refused the call. The error text is unchanged.
 var ErrForbidden = errors.New("forbidden by the socket proxy")
 
+// ErrHomeQuota is what a create matches (errors.Is) that the socket proxy
+// refused because the home volume has no disk quota or a larger one than
+// HOME_VOLUME_SIZE. It matches ErrForbidden too.
+var ErrHomeQuota = errors.New("home volume without the configured quota")
+
+// quotaRefusal is the proxy's text for it (internal/sockproxy, checkHome).
+const quotaRefusal = "does not carry the configured quota"
+
 // statusError is a Docker API (or proxy) answer with status >= 300.
 type statusError struct {
 	method, path string
@@ -34,7 +42,10 @@ func (e *statusError) Error() string {
 }
 
 func (e *statusError) Is(target error) bool {
-	return target == ErrForbidden && e.status == http.StatusForbidden
+	if e.status != http.StatusForbidden {
+		return false
+	}
+	return target == ErrForbidden || (target == ErrHomeQuota && strings.Contains(e.body, quotaRefusal))
 }
 
 type Client struct {
@@ -163,8 +174,9 @@ func (c *Client) CreateVolume(ctx context.Context, name string, labels map[strin
 }
 
 type Volume struct {
-	Name   string            `json:"Name"`
-	Labels map[string]string `json:"Labels"`
+	Name    string            `json:"Name"`
+	Labels  map[string]string `json:"Labels"`
+	Options map[string]string `json:"Options"` // "size": the disk quota, if any
 }
 
 // InspectVolume returns an existing volume, or ErrNotFound if there is none.

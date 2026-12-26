@@ -1,10 +1,13 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseEntitlementsRejectsUnsafeConfig(t *testing.T) {
@@ -135,5 +138,91 @@ func TestRevokedWorkspaceHidesExistingSessions(t *testing.T) {
 	}
 	if err := s.entitledSession(t.Context(), Principal{UserID: "alice"}, session.ID); err == nil {
 		t.Fatal("revoked session remains usable")
+	}
+}
+
+// policyBackend offers the workspaces of the shipped 1.4.0 policies.
+type policyBackend struct{ *StubBackend }
+
+func (policyBackend) ListWorkspaces(context.Context, Principal) ([]Workspace, error) {
+	return []Workspace{{Name: "default"}, {Name: "scratch"}}, nil
+}
+
+// An entitlements file of an older release can still grant workspaces that no
+// longer exist. The start fails and names the file and every such workspace.
+// Without these grants the same file loads.
+func TestEntitlementsFileNamesRetiredWorkspaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "entitlements.json")
+	load := func(content string) error {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewServer(NewStaticAuthenticator(nil), policyBackend{NewStubBackend("https://gw.example")}, "test").WithEntitlementsFile(path)
+		return err
+	}
+	err := load(`{"default":"deny","workspaces":{"default":["a"],"tempdesk":["a"],"sysbox":["a"],"desk":["a"]}}`)
+	if err == nil {
+		t.Fatal("retired workspaces were accepted")
+	}
+	for _, want := range []string{path, `"desk", "sysbox", "tempdesk"`, "remove"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not contain %s: %v", want, err)
+		}
+	}
+	if err := load(`{"default":"deny","workspaces":{"default":["a"]}}`); err != nil {
+		t.Errorf("the migrated file was refused: %v", err)
+	}
+	if err := load(`{"default":"maybe"}`); err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("an invalid file is not named: %v", err)
+	}
+}
+
+// slowBackend reports each validation and holds it until it is released.
+type slowBackend struct {
+	*StubBackend
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b slowBackend) ListWorkspaces(ctx context.Context, p Principal) ([]Workspace, error) {
+	b.entered <- struct{}{}
+	<-b.release
+	return b.StubBackend.ListWorkspaces(ctx, p)
+}
+
+// Two changes at the same time run one after the other, so the policy in
+// memory is the one on disk, also after a restart.
+func TestSetEntitlementsIsSerialized(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "entitlements.json")
+	b := slowBackend{NewStubBackend("https://gw.example"), make(chan struct{}, 2), make(chan struct{})}
+	s := NewServer(NewStaticAuthenticator(nil), b, "test")
+	s.entPath = path
+
+	done := make(chan error, 2)
+	set := func(group string) {
+		_, err := s.setEntitlements([]byte(`{"default":"deny","workspaces":{"desk":["` + group + `"]}}`))
+		done <- err
+	}
+	go set("first")
+	<-b.entered
+	go set("second")
+	select {
+	case <-b.entered:
+		t.Error("a second change started while the first was in progress")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(b.release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restarted, err := NewServer(NewStaticAuthenticator(nil), NewStubBackend("https://gw.example"), "test").WithEntitlementsFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mem, disk := string(s.entitlements().marshal()), string(restarted.entitlements().marshal()); mem != disk || !strings.Contains(mem, "second") {
+		t.Errorf("memory and disk differ, or the last change was lost:\n%s\n%s", mem, disk)
 	}
 }

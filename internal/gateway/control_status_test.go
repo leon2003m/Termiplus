@@ -7,7 +7,7 @@ import (
 
 func TestSessionStatusUsesObservedTimesAndPausesConnectedExpiry(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	inst := &instance{startedAt: now.Add(-time.Hour), lastUsed: now, ephemeral: true, idle: 15 * time.Minute}
+	inst := &instance{startedAt: now.Add(-time.Hour), activity: &activity{lastUsed: now}, ephemeral: true, idle: 15 * time.Minute}
 	m := &manager{instances: map[string]*instance{"test": inst}, idle: 15 * time.Minute}
 	status := m.withActivity(sessionInfo{ID: "test", Running: true}, Policy{})
 	if status.StartedAt != inst.startedAt.UTC().Format(time.RFC3339) || status.LastActivity != now.UTC().Format(time.RFC3339) || status.IdleExpiresAt != now.Add(15*time.Minute).UTC().Format(time.RFC3339) {

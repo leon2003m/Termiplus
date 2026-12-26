@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -136,16 +138,35 @@ func main() {
 		Handler:           g,
 		ReadHeaderTimeout: 15 * time.Second,
 	}
-	go func() {
-		<-ctx.Done()
-		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shut)
-	}()
 	log.Printf("termiplus gateway %s listening on %s with %d policies", version, srv.Addr, len(policies))
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := serve(ctx, srv, shutdownTimeout); err != nil {
 		log.Fatal(err)
 	}
+	log.Print("shutdown complete: no request was interrupted")
+}
+
+// shutdownTimeout is how long a stopping gateway waits for requests in
+// progress. stop_grace_period in deploy/docker-compose.yml must be longer.
+const shutdownTimeout = 10 * time.Second
+
+// serve runs srv until ctx ends and then waits up to timeout for the requests
+// in progress. ListenAndServe returns as soon as the shutdown begins, so the
+// result comes from Shutdown. WebSockets are not waited for.
+func serve(ctx context.Context, srv *http.Server, timeout time.Duration) error {
+	done := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		shut, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		done <- srv.Shutdown(shut)
+	}()
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	if err := <-done; err != nil {
+		return fmt.Errorf("shutdown: requests still running after %s are cut off: %w", timeout, err)
+	}
+	return nil
 }
 
 // exportMaxBytes is EXPORT_MAX_BYTES (e.g. "25G", "0" for no cap) or, when it

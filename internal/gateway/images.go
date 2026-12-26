@@ -19,9 +19,28 @@ func (e missingImageError) Error() string {
 	return fmt.Sprintf("workspace image %s is missing on the server; pull or build it again", e.image)
 }
 
+// homeQuotaError means that the socket proxy refused the home of a workspace:
+// Docker sets a quota only when it creates a volume, so a home from before
+// HOME_VOLUME_SIZE was set or lowered does not fit the setting.
+type homeQuotaError struct{ size string } // the quota of the home, "" for none
+
+func (e homeQuotaError) Error() string {
+	has := "has no disk quota, but this server requires one"
+	if e.size != "" {
+		has = fmt.Sprintf("has a disk quota of %s, which is larger than this server allows", e.size)
+	}
+	return "the home of this workspace " + has + "; the files are kept, and an administrator must move them to a new home (README, \"Disk quota for home volumes\")"
+}
+
 // createError explains a failed container create. Docker answers 404 for a
-// missing image, but not only for that, so the image is looked up.
-func (m *manager) createError(ctx context.Context, pol Policy, err error) error {
+// missing image, but not only for that, so the image is looked up. volume is
+// the home, "" without one.
+func (m *manager) createError(ctx context.Context, pol Policy, volume string, err error) error {
+	if errors.Is(err, dockerapi.ErrHomeQuota) {
+		if v, verr := m.docker.InspectVolume(ctx, volume); verr == nil {
+			return homeQuotaError{v.Options["size"]}
+		}
+	}
 	image := m.imageFor(pol)
 	if errors.Is(err, dockerapi.ErrNotFound) && m.imageMissing(ctx, image) {
 		return missingImageError{image}
@@ -35,11 +54,15 @@ func (m *manager) imageMissing(ctx context.Context, image string) bool {
 }
 
 // unavailable is the message for a terminal that did not start. Only a missing
-// image is named; other causes stay in the log.
+// image and an unsuitable home are named; other causes stay in the log.
 func unavailable(err error) string {
 	var missing missingImageError
 	if errors.As(err, &missing) {
 		return "terminal unavailable: " + missing.Error()
+	}
+	var quota homeQuotaError
+	if errors.As(err, &quota) {
+		return "terminal unavailable: " + quota.Error()
 	}
 	return "terminal unavailable"
 }
@@ -48,6 +71,9 @@ func unavailable(err error) string {
 func wsUnavailable(err error) string {
 	if errors.As(err, new(missingImageError)) {
 		return "Terminal unavailable: the workspace image is missing on the server"
+	}
+	if errors.As(err, new(homeQuotaError)) {
+		return "Terminal unavailable: the disk quota of the home does not fit; ask an administrator"
 	}
 	return "Terminal unavailable"
 }

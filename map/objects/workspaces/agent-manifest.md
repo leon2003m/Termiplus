@@ -23,7 +23,7 @@ Open WebUI already injects `~/AGENTS.md` and lists skills, so the image only has
 - Desktop image adds the `desktop` skill; see [docs/agents.md](../../../docs/agents.md).
 - `locale` becomes `LANG` in `start`. `keyboard` and `record` (desktop policies only) are re-validated by `start`, written to `/etc/termiplus/desktop.conf`, and applied by the desktop image's `startxfce4` wrapper, because Open Terminal strips `OPEN_TERMINAL_*` from the desktop's environment and starts the display on demand. The wrapper runs `setxkbmap` and starts `record-desktop` (ffmpeg x11grab, 2 fps, hourly `.mkv` in `~/recordings`, pruned after 2 days) as a child of the session, so it ends with the display.
 
-Citations: `image/agent/agent-setup`, `image/agent/bin/tp-status`, `image/start` (locale, desktop.conf, agent-setup), `image/desktop/files/usr/local/bin/startxfce4`, `image/desktop/record-desktop`, `internal/gateway/lifecycle.go:24-77` (Locale, Keyboard, Record), `internal/gateway/gateway.go:192-197` (localeRe, keyboardRe)
+Citations: `image/agent/agent-setup`, `image/agent/bin/tp-status`, `image/start` (locale, desktop.conf, agent-setup), `image/desktop/files/usr/local/bin/startxfce4`, `image/desktop/record-desktop`, `internal/gateway/lifecycle.go:25-78` (Locale, Keyboard, Record), `internal/gateway/gateway.go:192-197` (localeRe, keyboardRe)
 
 ## Connected to
 

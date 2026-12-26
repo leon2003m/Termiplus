@@ -19,19 +19,19 @@ Each hop has its own blast radius. Open WebUI may start terminals but not read h
 
 | Key | Env / secret | Held by | Proves | Checked at |
 |---|---|---|---|---|
-| gateway API key | `GATEWAY_API_KEY` / `gateway_api_key` | Open WebUI | may use `/p/<policy>/` | `internal/gateway/gateway.go:453` (checkBearer), `internal/gateway/ws.go:91` (first WS message) |
+| gateway API key | `GATEWAY_API_KEY` / `gateway_api_key` | Open WebUI | may use `/p/<policy>/` | `internal/gateway/gateway.go:455` (checkBearer), `internal/gateway/ws.go:91` (first WS message) |
 | control key | `CONTROL_API_KEY` | MCP server | may use `/control/v1/` and name any user | `internal/gateway/control.go:105` (serveControl), `:455` (keyMatches) |
 | admin key | `ADMIN_API_KEY` | MCP server (admin tools) | may set network policy, manage homes | `internal/gateway/admin.go:96` (checkAdminKey) |
 | proxy token | `PROXY_TOKEN` / `proxy_token` | gateway | may talk to the sockproxy | `internal/sockproxy/proxy.go:104` (`X-Proxy-Token`) |
-| key secret | `KEY_SECRET` / `key_secret` | gateway | derives each container's API key (HMAC over the name)  | `internal/gateway/lifecycle.go:168` (containerKey), `:208` (configHash) |
+| key secret | `KEY_SECRET` / `key_secret` | gateway | derives each container's API key (HMAC over the name)  | `internal/gateway/lifecycle.go:188` (containerKey), `:228` (configHash) |
 | plugin key | `MCP_OWUI_PLUGIN_KEY` | Open WebUI tool (valve `plugin_key`) | may name the Open WebUI user to the MCP server | `internal/mcp/auth.go:21-23`, `:49` |
 | Keycloak admin client secret | `MCP_KC_CLIENT_SECRET` | MCP server | may read users and change group membership in Keycloak (departed-user cleanup, directory) | `cmd/mcp/main.go:105` |
-| MQTT password | `MQTT_PASSWORD` | gateway | logs in to the MQTT broker for counters | `cmd/gateway/main.go:109` |
+| MQTT password | `MQTT_PASSWORD` | gateway | logs in to the MQTT broker for counters | `cmd/gateway/main.go:111` |
 | MCP dev token | `MCP_DEV_TOKEN` | local trials with `MCP_AUTH=dev` | acts as `MCP_DEV_USER`; refused with `MCP_AUTH=proxy` | `cmd/mcp/main.go:59`, `:76` |
 
 Every key header must arrive exactly once; two copies are 401 even if one matches (`control.go:keyMatches`, `duplicate_headers_test.go`).
 
-Rotating the key secret changes every container's config hash (`lifecycle.go:208-232`), so running terminals are recreated on their next request.
+Rotating the key secret changes every container's config hash (`lifecycle.go:228-252`), so running terminals are recreated on their next request.
 
 ## Connected to
 
@@ -54,7 +54,7 @@ Rotating the key secret changes every container's config hash (`lifecycle.go:208
 
 ## See
 
-- Source: `cmd/gateway/main.go:46-74`, `cmd/mcp/main.go:33-68`
+- Source: `cmd/gateway/main.go:48-76`, `cmd/mcp/main.go:33-68`
 - Tests: `internal/gateway/security_test.go` (`TestKeyMatrix`: each key opens only its own API in its own header; `TestKeysMustDiffer`; no gateway key, cookie or proxy token reaches a workspace)
 - Never read or commit `deploy/secrets/`.
 

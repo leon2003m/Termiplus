@@ -19,10 +19,11 @@ The gateway has no roles, so the check lives in the MCP server and the gateway t
 
 - `workspaces`: workspace → groups (any one is enough); `default`: `allow` | `deny` for unlisted workspaces.
 - A nil `*Entitlements` allows everything, but only without a file under `MCP_AUTH=dev`. With `MCP_AUTH=proxy` a missing file is fatal at startup (`cmd/mcp/main.go:80-86`).
+- A file with workspaces that have no policy (any more) stops the start; the error names the file and every such workspace (`TestEntitlementsFileNamesRetiredWorkspaces`).
 - `setup-alpha.sh` writes a deny-all file. `deploy/entitlements.example.json` is the example.
-- Changed at runtime with the admin tool `set_entitlements` (unknown workspace names are refused, and a failed lookup refuses too: `server.go:78`).
+- Changed at runtime with the admin tool `set_entitlements` (unknown workspace names are refused, and a failed lookup refuses too). Changes are serialized (`entMu`), so memory and file cannot differ.
 
-Citations: `internal/mcp/entitlements.go:1-26` (doc comment), `internal/mcp/entitlements.go:62` (Allowed), `internal/mcp/server.go:92-183` (WithEntitlementsFile, validateEntitlements, filterSessions, setEntitlements)
+Citations: `internal/mcp/entitlements.go:1-26` (doc comment), `internal/mcp/entitlements.go:62` (Allowed), `internal/mcp/server.go:95-194` (WithEntitlementsFile, validateEntitlements, filterSessions, setEntitlements)
 
 ## Connected to
 
