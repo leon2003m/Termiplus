@@ -147,8 +147,8 @@ func (g *Gateway) serveHomes(w http.ResponseWriter, r *http.Request, rest string
 	}
 }
 
-// exportHome streams the home as a tar. Errors after the first byte can only
-// end the stream early; tar's missing end marker makes that detectable.
+// exportHome streams the home as a tar. An error after the first byte aborts
+// the connection: the client sees a failed download, not a short archive.
 func (g *Gateway) exportHome(w http.ResponseWriter, r *http.Request, userID, home string) {
 	sw := &startWriter{w: w, header: func() {
 		w.Header().Set("Content-Type", "application/x-tar")
@@ -159,9 +159,6 @@ func (g *Gateway) exportHome(w http.ResponseWriter, r *http.Request, userID, hom
 	err := g.mgr.exportHome(r.Context(), userID, home, sw)
 	_ = sw.SetWriteDeadline(time.Time{}) // the error response may still need writing
 	switch {
-	case err == nil && !sw.started:
-		sw.header()
-		w.WriteHeader(http.StatusOK)
 	case errors.Is(err, errNoHome) && !sw.started:
 		httpError(w, http.StatusNotFound, "no such home")
 	case errors.Is(err, errExportTooLarge) && !sw.started:
@@ -172,7 +169,11 @@ func (g *Gateway) exportHome(w http.ResponseWriter, r *http.Request, userID, hom
 		log.Printf("export home %q of %q: %q", home, userID, err)
 		httpError(w, http.StatusBadGateway, "could not read the home")
 	case err != nil:
-		log.Printf("export home %q of %q: %q (stream cut)", home, userID, err)
+		log.Printf("export home %q of %q: %q (connection aborted)", home, userID, err)
+		// Without a flush a short answer is lost whole, and some clients
+		// then repeat the request.
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
 	}
 }
 

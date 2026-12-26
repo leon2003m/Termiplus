@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"path"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"termiplus/internal/dockerapi"
+	"termiplus/internal/hometar"
 	"termiplus/internal/naming"
 )
 
@@ -29,6 +31,9 @@ const storageArchive = "archive" // LabelStorage of archive helpers
 var (
 	errNoHome      = errors.New("no such home")
 	errForeignHome = errors.New("belongs to another user")
+	errHomeExists  = errors.New("the home exists already")
+	// errPartialRestore: an extraction began and failed.
+	errPartialRestore = errors.New("the home may hold a mix of old and restored files")
 )
 
 // homeOf returns the home volume name part of a persistent policy.
@@ -135,6 +140,16 @@ func (m *manager) withHelper(ctx context.Context, userID, home string, fn func(h
 // archive), has the gateway's deadline, waits for one of a few global slots
 // and stops at the byte cap (exportLimits).
 func (m *manager) exportHome(ctx context.Context, userID, home string, w io.Writer) error {
+	return m.export(ctx, userID, home, w, copyHomeArchive, m.exportLimits.maxBytes)
+}
+
+// exportBackup is exportHome for a backup that is stored: it refuses a home
+// that restoreBackup could not put back (copyBackup, snapshotStreamMax).
+func (m *manager) exportBackup(ctx context.Context, userID, home string, w io.Writer) error {
+	return m.export(ctx, userID, home, w, copyBackup, m.snapshotStreamMax())
+}
+
+func (m *manager) export(ctx context.Context, userID, home string, w io.Writer, copyTar func(io.Writer, io.Reader, int64) error, maxBytes int64) error {
 	lim := &m.exportLimits
 	if lim.timeout > 0 {
 		var cancel context.CancelFunc
@@ -186,21 +201,53 @@ func (m *manager) exportHome(ctx context.Context, userID, home string, w io.Writ
 				dst = &idleDeadlineWriter{w: w, dw: dw, idle: lim.idle, max: absD, hasMax: hasAbs}
 			}
 		}
-		return copyHomeArchive(dst, rc, lim.maxBytes)
+		return copyTar(dst, rc, maxBytes)
 	})
 }
 
-// copyHomeArchive keeps Docker's tar byte-for-byte, but rejects an oversized
-// member at its header, before Docker streams a sparse file's expanded holes.
-// The writer also counts headers, padding and trailing bytes against the cap.
+// errTruncated: a tar ended without its end marker (two zero blocks where a
+// header is due), so entries may be missing. archive/tar takes such an end for
+// a normal one.
+var errTruncated = errors.New("the home archive is incomplete: it has no end marker")
+
+// needMore reports the end of r as errTruncated. tar.Reader returns io.EOF
+// itself after a complete end marker, without reading on; every io.EOF that
+// comes from the stream is therefore too early.
+type needMore struct{ r io.Reader }
+
+func (n needMore) Read(p []byte) (int, error) {
+	k, err := n.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		err = errTruncated
+		if k > 0 {
+			err = nil // the next read reports it, if there is one
+		}
+	}
+	return k, err
+}
+
+// copyHomeArchive keeps Docker's tar byte-for-byte, but refuses one that is
+// incomplete, and rejects an oversized member at its header, before Docker
+// streams a sparse file's expanded holes. The writer also counts headers,
+// padding and trailing bytes against the cap (0: none).
 // No Docker exec endpoint or running privileged backup helper is needed.
 func copyHomeArchive(w io.Writer, r io.Reader, maxBytes int64) error {
+	return copyArchive(w, r, maxBytes, func(*tar.Header) error { return nil })
+}
+
+// copyBackup is copyHomeArchive that also refuses entries that a restore
+// cannot write back.
+func copyBackup(w io.Writer, r io.Reader, maxBytes int64) error {
+	var rules hometar.Checker
+	return copyArchive(w, r, maxBytes, func(h *tar.Header) error { return checkRestorable(&rules, *h) })
+}
+
+func copyArchive(w io.Writer, r io.Reader, maxBytes int64, check func(*tar.Header) error) error {
 	if maxBytes <= 0 {
-		_, err := io.Copy(w, r)
-		return err
+		maxBytes = math.MaxInt64
 	}
 	cw := &archiveLimitWriter{w: w, remaining: maxBytes}
-	tr := tar.NewReader(io.TeeReader(r, cw))
+	tr := tar.NewReader(needMore{io.TeeReader(r, cw)})
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -211,6 +258,9 @@ func copyHomeArchive(w io.Writer, r io.Reader, maxBytes int64) error {
 		}
 		if err != nil {
 			return fmt.Errorf("read home archive header: %w", err)
+		}
+		if err := check(h); err != nil {
+			return err
 		}
 		if h.Size > cw.remaining {
 			return fmt.Errorf("%w: member exceeds remaining archive budget", errExportTooLarge)
@@ -226,6 +276,42 @@ func copyHomeArchive(w io.Writer, r io.Reader, maxBytes int64) error {
 			cw.remaining -= h.Size - encoded
 		}
 	}
+}
+
+// unrestorableError names an entry that a restore could not write back.
+type unrestorableError struct {
+	entry string // path in the archive, "user/..."
+	err   error
+}
+
+func (e *unrestorableError) Error() string {
+	return fmt.Sprintf("backups cannot hold %q (only files, folders and links with plain names): %v", e.entry, e.err)
+}
+
+func (e *unrestorableError) Unwrap() error { return e.err }
+
+// checkRestorable applies to one entry what a restore does to it: the new root
+// (rerootEntry), the socket proxy's rules (hometar) and both tar writers.
+func checkRestorable(rules *hometar.Checker, h tar.Header) error {
+	entry := h.Name
+	skip, err := rerootEntry(&h)
+	if skip {
+		return nil
+	}
+	if err == nil {
+		err = tar.NewWriter(io.Discard).WriteHeader(&h)
+	}
+	var clean *tar.Header
+	if err == nil {
+		clean, err = rules.Check(&h)
+	}
+	if err == nil {
+		err = tar.NewWriter(io.Discard).WriteHeader(clean)
+	}
+	if err != nil {
+		return &unrestorableError{entry: entry, err: err}
+	}
+	return nil
 }
 
 type archiveLimitWriter struct {
@@ -335,47 +421,55 @@ var errExportTooLarge = errors.New("the home is larger than the export limit")
 
 var errExportBusy = errors.New("a home export for this user is already in progress")
 
-// lockHome takes the locks of every container of the user that uses home, so
-// none of them is started while the home is rewritten, and stops the running
-// ones. The returned function releases the locks.
-func (m *manager) lockHome(ctx context.Context, userID, home string) (func(), error) {
-	unlock, _, err := m.lockHomeTracked(ctx, userID, home)
-	return unlock, err
-}
-
-// lockHomeTracked is lockHome that also reports the policies whose container
-// it stopped because it was running, so a caller that then refuses its
-// operation can start them again (restartPolicies). On error the locks are
-// already released, and the policies stopped so far are still returned.
-func (m *manager) lockHomeTracked(ctx context.Context, userID, home string) (func(), []string, error) {
-	pols := m.policiesForHome(home)
-	var held []func()
-	var stopped []string
-	unlock := func() {
+// holdHome takes the locks of every container of the user that uses home, so
+// none of them is started or changed meanwhile. It touches no container. The
+// returned function releases the locks.
+func (m *manager) holdHome(userID, home string) func() {
+	var held []*sync.Mutex
+	for _, p := range m.policiesForHome(home) { // sorted: no lock-order inversion between callers
+		l := m.lockFor(naming.Container(userID, p))
+		l.Lock()
+		held = append(held, l)
+	}
+	return func() {
 		for i := len(held) - 1; i >= 0; i-- {
-			held[i]()
+			held[i].Unlock()
 		}
 	}
-	for _, p := range pols { // sorted: no lock-order inversion between callers
+}
+
+// stopHome stops the user's containers that use home. The caller holds their
+// locks (holdHome). It returns the policies whose container was running, also
+// with an error, so the caller can start them again (restartPolicies).
+func (m *manager) stopHome(ctx context.Context, userID, home string) ([]string, error) {
+	var stopped []string
+	for _, p := range m.policiesForHome(home) {
 		name := naming.Container(userID, p)
-		l := m.lockFor(name)
-		l.Lock()
-		held = append(held, l.Unlock)
 		m.mu.Lock()
 		delete(m.instances, name)
 		m.mu.Unlock()
 		ct, err := m.docker.Inspect(ctx, name)
 		if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
-			unlock()
-			return nil, stopped, fmt.Errorf("inspect %s: %w", name, err)
+			return stopped, fmt.Errorf("inspect %s: %w", name, err)
 		}
 		if err == nil && ct.State.Running {
 			stopped = append(stopped, p)
 		}
 		if err := m.docker.Stop(ctx, name, 10); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
-			unlock()
-			return nil, stopped, fmt.Errorf("stop %s: %w", name, err)
+			return stopped, fmt.Errorf("stop %s: %w", name, err)
 		}
+	}
+	return stopped, nil
+}
+
+// lockHomeTracked is holdHome and stopHome in one. On error the locks are
+// already released.
+func (m *manager) lockHomeTracked(ctx context.Context, userID, home string) (func(), []string, error) {
+	unlock := m.holdHome(userID, home)
+	stopped, err := m.stopHome(ctx, userID, home)
+	if err != nil {
+		unlock()
+		return nil, stopped, err
 	}
 	return unlock, stopped, nil
 }
@@ -414,33 +508,65 @@ func (m *manager) gone(ctx context.Context, userID, policy string) bool {
 // container was running are returned, also with an error: the caller may start
 // them again (restartPolicies), else they start on their next use.
 func (m *manager) importHome(ctx context.Context, userID, home string, r io.Reader) ([]string, error) {
-	if len(m.policiesForHome(home)) == 0 {
+	return m.putHome(ctx, userID, home, r, false)
+}
+
+// putHome is importHome. With onlyAbsent it refuses with errHomeExists, before
+// it stops or writes anything, if the home exists. That check and the import
+// are under the same locks, so no workspace creates the home in between.
+func (m *manager) putHome(ctx context.Context, userID, home string, r io.Reader, onlyAbsent bool) ([]string, error) {
+	pols := m.policiesForHome(home)
+	if len(pols) == 0 {
 		return nil, fmt.Errorf("no persistent policy uses home %q", home)
 	}
-	volume := naming.Volume(userID, home)
-	if _, err := m.ownedVolume(ctx, userID, home); errors.Is(err, errNoHome) {
-		if err := m.docker.CreateVolume(ctx, volume, map[string]string{naming.LabelUser: userID, naming.LabelPolicy: m.policiesForHome(home)[0]}); err != nil {
-			return nil, fmt.Errorf("create volume: %w", err)
-		}
-	} else if err != nil {
+	defer m.holdHome(userID, home)()
+	_, err := m.ownedVolume(ctx, userID, home)
+	absent := errors.Is(err, errNoHome)
+	switch {
+	case err != nil && !absent:
 		return nil, err
+	case onlyAbsent && !absent:
+		return nil, errHomeExists
 	}
-	unlock, stopped, err := m.lockHomeTracked(ctx, userID, home)
+	stopped, err := m.stopHome(ctx, userID, home)
 	if err != nil {
 		return stopped, err
 	}
-	defer unlock()
+	if absent {
+		if err := m.docker.CreateVolume(ctx, naming.Volume(userID, home), map[string]string{naming.LabelUser: userID, naming.LabelPolicy: pols[0]}); err != nil {
+			return stopped, fmt.Errorf("create volume: %w", err)
+		}
+	}
 	return stopped, m.withHelper(ctx, userID, home, func(helper string) error {
 		pr, pw := io.Pipe()
 		go func() { pw.CloseWithError(rerootHomeTar(r, pw)) }()
 		defer pr.Close()
-		return m.docker.PutHomeArchive(ctx, helper, pr)
+		if err := m.docker.PutHomeArchive(ctx, helper, pr); err != nil {
+			return fmt.Errorf("%w: %w", errPartialRestore, err)
+		}
+		return nil
 	})
 }
 
 // removeHome deletes all of the user's containers that use home and then the
 // home volume itself. The socket proxy must allow it (ALLOW_HOME_REMOVE=1).
 func (m *manager) removeHome(ctx context.Context, userID, home string) error {
+	if _, err := m.ownedVolume(ctx, userID, home); errors.Is(err, errNoHome) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	unlock, _, err := m.lockHomeTracked(ctx, userID, home)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return m.removeHomeLocked(ctx, userID, home)
+}
+
+// removeHomeLocked is removeHome for a caller that holds the locks of the home
+// and has stopped its containers (lockHomeTracked).
+func (m *manager) removeHomeLocked(ctx context.Context, userID, home string) error {
 	volume, err := m.ownedVolume(ctx, userID, home)
 	if errors.Is(err, errNoHome) {
 		return nil
@@ -448,11 +574,6 @@ func (m *manager) removeHome(ctx context.Context, userID, home string) error {
 	if err != nil {
 		return err
 	}
-	unlock, err := m.lockHome(ctx, userID, home)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	for _, p := range m.policiesForHome(home) {
 		if err := m.docker.Remove(ctx, naming.Container(userID, p)); err != nil {
 			return err
@@ -478,12 +599,6 @@ func (m *manager) removeHome(ctx context.Context, userID, home string) error {
 func rerootHomeTar(in io.Reader, out io.Writer) error {
 	tr := tar.NewReader(in)
 	tw := tar.NewWriter(out)
-	strip := func(name string) (string, bool) {
-		rest, ok := strings.CutPrefix(strings.TrimPrefix(name, "./"), "user/")
-		rest = strings.TrimSuffix(rest, "/")
-		clean := path.Clean(rest) == rest && rest != ".." && !strings.HasPrefix(rest, "../") && !strings.HasPrefix(rest, "/")
-		return rest, ok && rest != "" && clean
-	}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -492,18 +607,12 @@ func rerootHomeTar(in io.Reader, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("archive: %w", err)
 		}
-		if n := strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"); n == "user" {
+		skip, err := rerootEntry(h)
+		if err != nil {
+			return err
+		}
+		if skip {
 			continue
-		}
-		name, ok := strip(h.Name)
-		if !ok {
-			return fmt.Errorf("archive entry %q is not below user/", h.Name)
-		}
-		h.Name = name
-		if h.Typeflag == tar.TypeLink {
-			if h.Linkname, ok = strip(h.Linkname); !ok {
-				return fmt.Errorf("archive hard link %q points outside user/", name)
-			}
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			return err
@@ -512,6 +621,31 @@ func rerootHomeTar(in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
+}
+
+// rerootEntry changes the names in h for rerootHomeTar. skip marks the entry
+// of the home directory itself.
+func rerootEntry(h *tar.Header) (skip bool, err error) {
+	strip := func(name string) (string, bool) {
+		rest, ok := strings.CutPrefix(strings.TrimPrefix(name, "./"), "user/")
+		rest = strings.TrimSuffix(rest, "/")
+		clean := path.Clean(rest) == rest && rest != ".." && !strings.HasPrefix(rest, "../") && !strings.HasPrefix(rest, "/")
+		return rest, ok && rest != "" && clean
+	}
+	if n := strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"); n == "user" {
+		return true, nil
+	}
+	name, ok := strip(h.Name)
+	if !ok {
+		return false, fmt.Errorf("archive entry %q is not below user/", h.Name)
+	}
+	h.Name = name
+	if h.Typeflag == tar.TypeLink {
+		if h.Linkname, ok = strip(h.Linkname); !ok {
+			return false, fmt.Errorf("archive hard link %q points outside user/", name)
+		}
+	}
+	return false, nil
 }
 
 // lockHelper takes the per-home helper lock, giving up when ctx ends: an

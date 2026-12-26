@@ -578,7 +578,7 @@ curl -X PUT --data-binary @home.tar -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-
 curl -X DELETE -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" http://gateway:8080/admin/homes/default
 ```
 
-The gateway reads and writes the home through a short-lived archive helper container. The helper mounts only that volume. The gateway only creates the helper and never starts it. Docker copies the files of the stopped helper. So a process in the running workspace cannot interfere with the copy. A running workspace keeps running during a backup. Files that change meanwhile can be caught half-written. A restore adds and overwrites files. Files that are not in the archive stay. The proxy checks a tar that does not come from a backup (see the table above).
+The gateway reads and writes the home through a short-lived archive helper container. The helper mounts only that volume. The gateway only creates the helper and never starts it. Docker copies the files of the stopped helper. So a process in the running workspace cannot interfere with the copy. A running workspace keeps running during a backup. Files that change meanwhile can be caught half-written. A restore adds and overwrites files. Files that are not in the archive stay. The proxy checks every uploaded tar (see the table above). If a download breaks off, the gateway aborts the connection, so `curl` reports an error.
 
 ## Metrics and MQTT
 
@@ -621,7 +621,7 @@ There are two ways to read the counts:
 | `CONTAINER_ROOTFS_SIZE` | sockproxy | Empty (no limit). A cap on the container layer of each terminal, for example `10G` |
 | `ALLOW_HOME_REMOVE` | sockproxy, gateway, mcp | Empty (off). `1` lets the gateway delete home volumes. The factory reset (`wipe_home`) needs it. Deleting the homes of departed users needs it too. Set it once in `deploy/.env`. Compose passes it to all three services. If it is off, the factory reset is refused up front with a clear error (no workspace stopped, no snapshot taken). The panel does not offer the reset |
 | `EXPORT_TIMEOUT` | gateway | `2h`. The upper bound for one home export (download, snapshot, archive) |
-| `EXPORT_MAX_BYTES` | gateway | Derived from `HOME_VOLUME_SIZE` (quota + 1/8 + 64M). Otherwise `0` (no cap). It caps the raw tar bytes and the cumulative logical member sizes, for example `25G`. The gateway refuses oversized members at their header. Sparse holes count at full size. They barely charge the home quota |
+| `EXPORT_MAX_BYTES` | gateway | Derived from `HOME_VOLUME_SIZE` (quota + 1/8 + 64M). Otherwise `0` (no cap for downloads, 64 GiB for backups). It caps the raw tar bytes and the cumulative logical member sizes, for example `25G`. The gateway refuses oversized members at their header. Sparse holes count at full size. They barely charge the home quota |
 | `EXPORT_CONCURRENCY` | gateway | `4`. The number of home exports that run at once across all users. Further users wait within their deadline. Each user can have only one running or queued export. Overlapping requests return 429 |
 | `METRICS_LISTEN_ADDR` | gateway | Empty (off). The Prometheus `/metrics` listener, for example `:9100` |
 | `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` / `_FILE`, `MQTT_CLIENT_ID`, `MQTT_TOPIC_PREFIX`, `MQTT_DISCOVERY_PREFIX`, `MQTT_INTERVAL`, `MQTT_CA_FILE` | gateway | MQTT is off unless `MQTT_URL` is set. The defaults are `termiplus-gateway`, `termiplus`, empty (no discovery) and `30s` |

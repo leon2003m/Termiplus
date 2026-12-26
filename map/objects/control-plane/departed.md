@@ -9,20 +9,22 @@ entity: internal/mcp/departed.go
 
 # Departed
 
-A user who is disabled in Keycloak, or who was known here and has since been deleted there. After `MCP_DEPARTED_AFTER`, their homes are archived and their containers (and, where allowed, homes) are removed. A re-enabled user gets their archives back. In code: `DepartedEntry`, `DepartedStore` (`MCP_DEPARTED_FILE`).
+A user who is disabled in Keycloak, or who was known here and has since been deleted there. After `MCP_DEPARTED_AFTER`, their homes are archived and their containers (and, where allowed, homes) are removed. A re-enabled user gets the removed homes back, from the archives in the record. In code: `DepartedEntry`, `DepartedStore` (`MCP_DEPARTED_FILE`).
 
 ## Why this shape
 
-Homes of people who left must not live forever, and they must not be deleted the moment someone is briefly disabled. So departure starts a timer instead of a deletion. Archiving runs before removal. The check **never concludes anything from a partial or empty user listing**: a Keycloak outage must not look like everyone leaving.
+Homes of people who left must not live forever, and they must not be deleted the moment someone is briefly disabled. So departure starts a timer instead of a deletion. Archiving runs before removal. The check **never concludes anything from a partial or empty user listing**: it ends with an error before any change, because a Keycloak outage must not look like everyone leaving, and it would hide who is enabled again. The record is the only place that says which home exists only as an archive, so it is closed only when every such home is reported restored, or by an admin (`resolve`).
 
 ## Shape
 
-- Entry: subject, reason (`disabled` | `deleted` | `admin` when forced by `manage_departed`), first seen, gateway result per user id, last error.
+- Entry: subject, reason (`disabled` | `deleted` | `admin` when forced by `manage_departed`), first seen, `returned_at` (enabled again, restore still open), last error, and `result`: per gateway user id the homes with archive id and `removed` / `restored`. Receipts of removed homes are merged over all attempts and never dropped.
+- `unconfirmed` in a result: an archive call ended without a usable answer. It is written to disk before each call, so a crash leaves it behind. It keeps the record open after the return.
+- A user who is enabled is never archived. One who leaves again with an open record starts a new grace period and keeps the receipts.
 - `RunDeparted` runs `CheckDeparted` every `MCP_DEPARTED_INTERVAL` (default 6 h). One run at a time.
 - Requires `MCP_KC_ADMIN_URL` ([Directory](../identity/directory.md)) and the [IdentityStore](../identity/identity-store.md).
 - Actions go to the gateway's `/control/v1/user/archive` and `user/restore`, and are audited with actor `termiplus`. Admins drive them with `manage_departed`.
 
-Citations: `internal/mcp/departed.go:16-24` (doc comment), `:26` (DepartedEntry), `:37` (DepartedStore), `:104` (RunDeparted), `:134` (CheckDeparted), `:234` (archiveDeparted), `:310` (tool), `cmd/mcp/main.go:140-149`, `internal/gateway/userhomes.go:215` (archiveUser), `:261` (restoreUser)
+Citations: `internal/mcp/departed.go` (DepartedEntry, departedResult, DepartedStore, RunDeparted, CheckDeparted, archiveDeparted, restoreDeparted, resolveDeparted, departedTools), `cmd/mcp/main.go`, `internal/gateway/userhomes.go` (archiveUser, restoreUser); tests `internal/mcp/departed_test.go`, `internal/mcp/departed_return_test.go`
 
 ## Connected to
 
@@ -41,7 +43,8 @@ Citations: `internal/mcp/departed.go:16-24` (doc comment), `:26` (DepartedEntry)
 | Surface | Role |
 |---|---|
 | timer in MCP | runs it |
-| admin `manage_departed` | inspects, forces, restores |
+| admin `manage_departed` | inspects, forces, restores, resolves |
+| console, "Homes that were not restored" | lists open returns; restore again, mark as resolved |
 
 ## See
 

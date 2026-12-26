@@ -329,8 +329,8 @@ func TestDepartedUsers(t *testing.T) {
 	// Neither does an empty one (a misconfigured realm is not everyone leaving).
 	saved := dir.users
 	dir.users = nil
-	if err := c.srv.CheckDeparted(ctx); err != nil {
-		t.Fatal(err)
+	if err := c.srv.CheckDeparted(ctx); err == nil {
+		t.Fatal("empty listing accepted")
 	}
 	var none struct {
 		Departed []mcp.DepartedEntry `json:"departed"`
@@ -372,6 +372,16 @@ func TestDepartedUsers(t *testing.T) {
 	}
 
 	time.Sleep(30 * time.Millisecond)
+	// Bob is overdue now. An empty listing must not archive him: it would also
+	// hide that he is enabled again.
+	dir.users = nil
+	if err := c.srv.CheckDeparted(ctx); err == nil {
+		t.Fatal("empty listing accepted")
+	}
+	if c.h.ctr(s.ID) == nil || c.files(vol)["thesis.tex"] != "chapter 1" {
+		t.Fatal("an empty listing archived an overdue user")
+	}
+	dir.users = saved
 	if err := c.srv.CheckDeparted(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -814,5 +824,73 @@ func TestFinishPostSkipsUserArchive(t *testing.T) {
 			t.Errorf("%s: detached %v, want %v", path, got, detached)
 		}
 		done()
+	}
+}
+
+// A departure that fails between two homes loses nothing: the first home is
+// removed, the second fails, the next attempt finishes, and the return restores
+// both from the archives recorded in the two attempts.
+func TestDepartedPartialArchiveRestoresEverything(t *testing.T) {
+	base := withBackups(t, 3, true)
+	c := newHomesChain(t, func(o *harnessOpts) {
+		base(o)
+		inner := o.gateway
+		o.gateway = func(c *Config) {
+			inner(c)
+			c.Policies["work"] = Policy{Runtime: "runsc", MemoryMB: 1024, CPUs: 1, Pids: 256}
+		}
+	})
+	dir := &fakeDir{users: []mcp.DirUser{{ID: "kc-bob", Username: "bob"}, {ID: "kc-root", Username: "root", Enabled: true}}}
+	ids, _ := mcp.OpenIdentityStore(filepath.Join(t.TempDir(), "ids.json"))
+	_ = ids.Record("kc-bob", "bob")
+	path := filepath.Join(t.TempDir(), "departed.json")
+	open := func() { // an MCP restart: the state comes from the file
+		store, err := mcp.OpenDepartedStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.srv.WithDirectory(dir, "").WithIdentities(ids).WithDeparted(store, 0)
+	}
+	open()
+	vols := map[string]string{}
+	for _, home := range []string{"default", "work"} {
+		if code, b := c.h.get(t, "/p/"+home+"/files/cwd", "bob", testAPIKey); code != http.StatusOK {
+			t.Fatalf("start %s: %d %s", home, code, b)
+		}
+		vols[home] = naming.Volume("bob", home)
+		c.setFiles(vols[home], map[string]string{"file": home})
+	}
+	exists := func(home string) bool {
+		c.h.docker.mu.Lock()
+		defer c.h.docker.mu.Unlock()
+		return c.h.docker.volumes[vols[home]] != nil
+	}
+	ctx := context.Background()
+	c.h.failNext("GET /containers/"+naming.Archive("bob", "work")+"/archive", 1)
+	if err := c.srv.CheckDeparted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists("default") || !exists("work") {
+		t.Fatalf("setup: default exists %v, work exists %v", exists("default"), exists("work"))
+	}
+	open()
+	if err := c.srv.CheckDeparted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists("work") {
+		t.Fatal("the second attempt did not finish")
+	}
+	open()
+	dir.set("kc-bob", true)
+	if err := c.srv.CheckDeparted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for home, vol := range vols {
+		if got := c.files(vol)["file"]; got != home {
+			t.Errorf("home %s after the return: %q", home, got)
+		}
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "kc-bob") {
+		t.Errorf("the record must be closed: %s", data)
 	}
 }

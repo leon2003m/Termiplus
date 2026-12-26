@@ -80,12 +80,12 @@ fail-closed and ordered (at the backup limit the control API answers 409, and
 is stopped (`Config.AllowHomeRemove`, the gateway's copy of `ALLOW_HOME_REMOVE`, else `errHomeRemoveOff` -> 403 "factory reset is disabled"; backups configured, home exists, snapshot limit not reached via
 `backupStore.wouldPrune`); (1) mandatory `g.snapshot(..., prune="")` of the
 home; any error (backups not configured, snapshot limit reached, no home)
-aborts and nothing is removed; (2) `manager.removeHome` (the already-allowed
+aborts and nothing is removed; (2) `manager.removeHomeLocked` under the same locks as the snapshot (the already-allowed
 home-remove, `ALLOW_HOME_REMOVE=1`; sockproxy is not widened; a proxy 403 despite the gateway flag becomes `errHomeRemoveDenied`, the snapshot is kept; the MCP server's `WithHomeRemove` makes the panel hide the action via `home_remove` in the panel state); (3) `ensure`
 starts a fresh container on a new empty volume. Only persistent workspaces
 qualify (temporary ones: `errNotPersistent`). `lockHomeTracked`
 (`internal/gateway/homes.go`) stops the home's containers and reports which were
-running; if the snapshot or `removeHome` then fails, `restartPolicies` starts
+running; if the snapshot or the removal then fails, `restartPolicies` starts
 them again, so a refused wipe does not leave workspaces stopped. The result carries the snapshot
 id in the panel note and `snapshot` field. The console route
 `POST /ui/api/sessions/<id>/wipe-home` (`internal/mcp/ui.go`) runs `wipe_home`
@@ -102,7 +102,7 @@ Source: `internal/mcp/server.go:callTool`, `internal/mcp/server.go:invoke`,
 `integrations/openwebui/update_tool.py` (updates it in a running Open WebUI),
 `internal/mcp/server_test.go:TestModelCannotInvokeConsoleToolsEvenAsAdmin`,
 `internal/mcp/app_test.go`.
-Destructive home and departed-user tools: `internal/mcp/homes_test.go`, `internal/mcp/departed_test.go`.
+Destructive home and departed-user tools: `internal/mcp/homes_test.go`, `internal/mcp/departed_test.go`, `internal/mcp/departed_return_test.go`.
 
 See [tool call](../../processes/mcp-tool-call.md).
 

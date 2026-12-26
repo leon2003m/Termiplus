@@ -93,7 +93,7 @@ var (
 // finishPost lets a started change (wipe, restore, reset, backup) finish when
 // the client goes away. Stopping a workspace removes a network interface, and a
 // browser on the same host then drops its open requests. user/archive
-// stays cancellable: the MCP server retries it. It does not retry user/restore.
+// stays cancellable: the MCP server retries it.
 func finishPost(r *http.Request) (*http.Request, context.CancelFunc) {
 	if r.Method != http.MethodPost || r.URL.Path == controlPrefix+"user/archive" {
 		return r, func() {}
@@ -167,13 +167,28 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		log.Printf("archived user %q: %d home(s)", userID, len(res))
 		writeJSON(w, http.StatusOK, map[string]any{"homes": res})
 	case rest == "user/restore" && r.Method == http.MethodPost:
-		res, err := g.restoreUser(r.Context(), userID)
+		if g.backups == nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not restore all homes: " + errNoBackups.Error(), "homes": []RestoredHome{}})
+			return true
+		}
+		// The caller names the archives, from the answers to user/archive.
+		// The gateway never picks one: an old archive may be stale.
+		var req struct {
+			Homes []ArchiveRef `json:"homes"`
+		}
+		dec := json.NewDecoder(io.LimitReader(r.Body, maxControlBody))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || req.Homes == nil {
+			httpError(w, http.StatusBadRequest, "a JSON body with the homes and backups to restore is required")
+			return true
+		}
+		res, err := g.restoreUser(r.Context(), userID, req.Homes)
 		if err != nil {
 			log.Printf("restore user %q: %q", userID, err)
 			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": "could not restore all homes: " + homesErrorText(err), "homes": res})
 			return true
 		}
-		log.Printf("restored user %q: %d home(s)", userID, len(res))
+		log.Printf("restore user %q: %q", userID, fmt.Sprint(res))
 		writeJSON(w, http.StatusOK, map[string]any{"homes": res})
 	case rest == "user/archives" && r.Method == http.MethodGet:
 		if g.backups == nil {
@@ -224,6 +239,10 @@ func (g *Gateway) serveControl(w http.ResponseWriter, r *http.Request) bool {
 		case errors.Is(err, errWouldPrune):
 			// A wipe cannot replace a backup, so only deleting one helps.
 			httpError(w, http.StatusConflict, "home not wiped: the backup limit is reached: delete a backup first")
+		case errors.Is(err, errExportTooLarge), errors.As(err, new(*unrestorableError)):
+			// The mandatory snapshot would not be restorable.
+			log.Printf("wipe home of %q: %q", userID, err)
+			httpError(w, http.StatusConflict, "home not wiped: "+homesErrorText(err))
 		case err != nil:
 			g.ensureError(w, userID, name, err)
 		default:
@@ -269,8 +288,14 @@ const errInternalText = "internal error, see the gateway log"
 // Deliberate refusals (sentinel errors) keep their text; anything else is
 // replaced by errInternalText.
 func homesErrorText(err error) string {
-	if errors.Is(err, errNoBackups) {
+	var ue *unrestorableError
+	switch {
+	case errors.Is(err, errNoBackups):
 		return errNoBackups.Error()
+	case errors.Is(err, errExportTooLarge):
+		return errExportTooLarge.Error()
+	case errors.As(err, &ue):
+		return ue.Error()
 	}
 	return errInternalText
 }

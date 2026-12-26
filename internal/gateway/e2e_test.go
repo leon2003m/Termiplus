@@ -172,6 +172,12 @@ type fakeDocker struct {
 	files   map[string]map[string]string // volume -> path below the home -> content
 	tarPuts []string                     // entry names of extracted tars, as received
 	fail    map[string]int               // "METHOD /path" (container by name) -> requests to answer with 500
+
+	reqLog    []string                 // every request as in fail's keys, in order
+	rawTar    map[string][]byte        // volume -> the exact answer to an archive GET
+	abortTar  bool                     // break the connection after rawTar
+	failPut   bool                     // an archive PUT fails after its first file
+	onArchive func(method, vol string) // called at the start of an archive call, with mu held
 }
 
 // mountedVolume returns the volume a fake container mounts, or "".
@@ -194,6 +200,17 @@ func (d *fakeDocker) archive(w http.ResponseWriter, r *http.Request, c *fakeCtr)
 	}
 	if d.files[vol] == nil {
 		d.files[vol] = map[string]string{}
+	}
+	if d.onArchive != nil {
+		d.onArchive(r.Method, vol)
+	}
+	if raw, ok := d.rawTar[vol]; ok && r.Method == http.MethodGet {
+		_, _ = w.Write(raw)
+		if d.abortTar {
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		return
 	}
 	if r.Method == http.MethodGet {
 		tw := tar.NewWriter(w)
@@ -224,6 +241,11 @@ func (d *fakeDocker) archive(w http.ResponseWriter, r *http.Request, c *fakeCtr)
 		if h.Typeflag == tar.TypeReg {
 			b, _ := io.ReadAll(tr)
 			d.files[vol][h.Name] = string(b)
+			if d.failPut {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"message":"no space left on device"}`)
+				return
+			}
 		}
 	}
 	w.WriteHeader(http.StatusOK)
@@ -270,6 +292,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			k = r.Method + " /containers/" + c.name + strings.TrimSuffix("/"+tail, "/")
 		}
 	}
+	d.reqLog = append(d.reqLog, k)
 	if d.fail[k] > 0 {
 		d.fail[k]--
 		w.WriteHeader(http.StatusInternalServerError)

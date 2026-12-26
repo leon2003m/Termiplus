@@ -150,6 +150,6 @@ func (b *StubDevBackend) HomeDownload(context.Context, Principal, string, string
 	return nil, errors.New("downloads are not available with the stub backend")
 }
 
-func (b *StubDevBackend) UserHomes(context.Context, string, string) (json.RawMessage, error) {
+func (b *StubDevBackend) UserHomes(context.Context, string, string, ...ArchiveRef) (json.RawMessage, error) {
 	return nil, errors.New("user homes are not available with the stub backend")
 }
