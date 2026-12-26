@@ -2,10 +2,7 @@
 # tuple before bridge learning, including ARP sender IP/MAC. Unknown ports
 # drop immediately. Also keeps port learning off with static locked MACs.
 # deploy/firewall.sh --watch-ports; needs Linux and iproute2 >= 6.2.
-#
-#   sudo cp deploy/termiplus-portlock.service /etc/systemd/system/
-#   sudo systemctl edit termiplus-portlock   # only if the path below differs
-#   sudo systemctl enable --now termiplus-portlock.service
+# Installed by deploy/install-firewall.sh, with the settings in a drop-in.
 [Unit]
 Description=termiplus bridge source identity and port lock watcher
 # Wants, not Requires: a Docker stop must not stop the watcher (systemd would

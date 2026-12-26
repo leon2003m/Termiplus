@@ -15,11 +15,18 @@
 # unchanged tracked file of LIVE_DIR is read at <commit>. The compose files of
 # <commit> are not rendered.
 #
-# Steps: tag the current images :pre-<stamp> (a missing image stops the run before
-# anything changes), back up config files, check out
-# <commit> in LIVE_DIR (detached), build images, compose up, firewall
-# --if-needed, health checks. On any failure: retag the pre images, check out
+# Only one update runs per LIVE_DIR: a second one stops with exit 64.
+#
+# Steps: back up config files, tag the images that the services run now
+# :pre-<stamp> (a missing image stops the run), check out <commit> in LIVE_DIR
+# (detached), build images, compose up, firewall --if-needed, health checks. A
+# failed backup or tag step stops the run: the stack was not touched, so there is
+# no rollback. On any later failure: retag the pre images, check out
 # the previous commit, restore BACKUP_FILES from the backup, compose up, firewall, health checks again.
+#
+# The health checks also want a container of every service of the compose
+# configuration, and compare the image IDs of the termiplus services with the
+# images of this build (after a rollback: with the images that ran before).
 #
 # The health checks also ask the sign-in proxies from the Docker host, at their
 # containers' own addresses (no published port, needs curl): without a token
@@ -49,9 +56,10 @@
 #   AUTH_PROBE      1 (default) asks mcp-auth and desk-auth as described above;
 #                   0 = skip, for hosts that cannot reach container addresses
 #                   (rootless Docker, Docker Desktop)
-#   FIREWALL_INSTALL  path of an installed copy of firewall.sh, for example
-#                   /opt/termiplus/deploy/firewall.sh (default: none, root runs
-#                   LIVE_DIR/deploy/firewall.sh). The script of the deployed commit
+#   FIREWALL_INSTALL  path of the installed copy of firewall.sh. Set it to
+#                   /opt/termiplus/deploy/firewall.sh, the path that
+#                   deploy/install-firewall.sh uses (default: none, a warning, and root
+#                   runs LIVE_DIR/deploy/firewall.sh). The script of the deployed commit
 #                   is installed there as root:root 0755 when it differs, its sha256
 #                   is printed, and that copy runs. The rollback installs the
 #                   previous commit's script. Its directory and all parents must be
@@ -71,7 +79,8 @@
 #
 # Exit codes: 0 deployed and healthy; 1 failed, rolled back, healthy again;
 # 2 failed or interrupted, and still unhealthy after the rollback; 3 interrupted
-# by a signal, rolled back, healthy again; 64 usage or config error.
+# by a signal, rolled back, healthy again; 64 refused (usage, config, another
+# update runs, a failed check, backup or :pre tag): the stack was not changed.
 set -euo pipefail
 
 DRY=0
@@ -112,8 +121,11 @@ FIREWALL_INSTALL="${FIREWALL_INSTALL:-}"
 FIREWALL_REV=""
 FIREWALL_ENV=()
 
-STAMP="$(date +%Y%m%d-%H%M%S)"
+# The PID keeps two runs in the same second apart.
+STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 IMAGES=(gateway sockproxy mcp dns-forwarder terminal desktop)
+# Image IDs by short image name: PRE_ID ran before the update, WANT_ID must run now.
+declare -A PRE_ID=() WANT_ID=()
 PREV_COMMIT=""
 FAILED_STEP=""
 HEALTH_CALLS=0
@@ -136,6 +148,72 @@ compose() {
 }
 
 image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
+image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true; }
+
+# compose_read: a compose command that only reads. Not for dry runs.
+compose_read() {
+  local args=() f
+  for f in $COMPOSE_FILES; do args+=(-f "$f"); done
+  docker compose -p "$PROJECT" --project-directory "$PROJECT_DIR" "${args[@]}" "$@"
+}
+
+# One line "service name" for each service that the compose configuration wants to
+# run. The name is the short name of a termiplus image (see IMAGES), else "-".
+service_list() {
+  # The rendered configuration can hold secrets: never print it.
+  compose_read config --format json 2>/dev/null | python3 -I -c '
+import json, sys
+prefix, names = sys.argv[1] + "/termiplus-", sys.argv[2:]
+for name, s in (json.load(sys.stdin).get("services") or {}).items():
+    if s.get("scale") == 0 or (s.get("deploy") or {}).get("replicas") == 0:
+        continue
+    path, slash, last = (s.get("image") or "").split("@")[0].rpartition("/")
+    repo = path + slash + last.split(":")[0]
+    short = repo[len(prefix):] if repo.startswith(prefix) else ""
+    print(name, short if short in names else "-")
+' "$REGISTRY" "${IMAGES[@]}"
+}
+
+# Read the image ID that each termiplus service runs. A tag can have moved since
+# the last deploy, so the tag does not tell what a rollback must restore.
+read_deployed() {
+  local list svc name ids c id
+  if [ "$DRY" = 1 ]; then log "dry run: the images of the running services are not read"; return 0; fi
+  list="$(service_list)" || { log "ERROR: cannot read the compose services. Nothing was changed."; return 1; }
+  while read -r svc name <&3; do
+    if [ -z "$svc" ] || [ "$name" = - ]; then continue; fi
+    ids="$(compose_read ps -a -q "$svc")" || { log "ERROR: cannot list the containers of $svc. Nothing was changed."; return 1; }
+    for c in $ids; do
+      id="$(docker inspect --format '{{.Image}}' "$c" || true)"
+      if [ -z "$id" ]; then log "ERROR: cannot read the image of $svc. Nothing was changed."; return 1; fi
+      if [ "${PRE_ID[$name]:-$id}" != "$id" ]; then
+        log "ERROR: the services run two different termiplus-$name images, so a rollback could not restore both. Nothing was changed. Run docker compose up for this stack first."
+        return 1
+      fi
+      PRE_ID[$name]="$id"
+    done
+  done 3<<<"$list"
+}
+
+# Every service has a container, and the termiplus services run the images in
+# WANT_ID. $1: output of service_list.
+check_services() {
+  local svc name ids c id want bad=0
+  while read -r svc name <&3; do
+    [ -n "$svc" ] || continue
+    ids="$(compose_read ps -a -q "$svc" 2>/dev/null || true)"
+    if [ -z "$ids" ]; then log "health: service $svc has no container"; bad=1; continue; fi
+    [ "$name" != - ] || continue
+    want="${WANT_ID[$name]:-$(image_id "$REGISTRY/termiplus-$name:$TAG")}"
+    for c in $ids; do
+      id="$(docker inspect --format '{{.Image}}' "$c" 2>/dev/null || true)"
+      if [ -z "$id" ] || [ "$id" != "$want" ]; then
+        log "health: service $svc runs image '${id}', expected '${want}'"; bad=1
+      fi
+    done
+  done 3<<<"$1"
+  return "$bad"
+}
 
 # Docker refuses a container with more CPUs than the host has. Check the policies
 # file that the gateway will read after this update, before anything changes.
@@ -313,7 +391,13 @@ step_backup() {
     if [ "$DRY" = 1 ] || [ -e "$f" ]; then
       dest="$BACKUP_DIR/$STAMP/${f#/}"
       run mkdir -p "$(dirname "$dest")" || { umask "$old_umask"; return 1; }
-      run cp -a "$f" "$dest" || { umask "$old_umask"; return 1; }
+      # Under its final name a backup is always complete.
+      if ! { run cp -a "$f" "$dest.part" && run mv -T "$dest.part" "$dest"; }; then
+        log "ERROR: cannot back up $f. The stack was not changed."
+        run rm -rf "$dest.part"
+        umask "$old_umask"
+        return 1
+      fi
     else
       log "backup: $f does not exist, skipped"
     fi
@@ -322,16 +406,22 @@ step_backup() {
 }
 
 step_tag_pre() {
-  # Fail closed: every image that is rebuilt needs a current image to tag as :pre,
-  # or the rollback could not restore it. Nothing has changed yet at this point.
+  # Fail closed: every image that is rebuilt needs an image to tag as :pre, or the
+  # rollback could not restore it. Tagged is the image that the service runs; the
+  # current tag only when no service runs the image (terminal and desktop).
   local i src
   for i in "${IMAGES[@]}"; do
-    if [ "$i" = dns-forwarder ] && ! dns_changed; then continue; fi
-    src="$REGISTRY/termiplus-$i:$TAG"
+    src="${PRE_ID[$i]:-}"
+    if [ -z "$src" ]; then
+      if [ "$i" = dns-forwarder ] && ! dns_changed; then continue; fi
+      src="$REGISTRY/termiplus-$i:$TAG"
+    fi
     if [ "$DRY" = 1 ] || image_exists "$src"; then
-      run docker tag "$src" "$REGISTRY/termiplus-$i:pre-$STAMP" || return 1
+      run docker tag "$src" "$REGISTRY/termiplus-$i:pre-$STAMP" ||
+        { log "ERROR: cannot tag image $src. The stack was not changed."; return 1; }
+      [ "$DRY" = 1 ] || PRE_ID[$i]="${PRE_ID[$i]:-$(image_id "$src")}"
     else
-      log "ERROR: image $src is not present, so no :pre image can be made and a rollback is impossible. Nothing was changed. Build or pull that image first."
+      log "ERROR: image $src (termiplus-$i) is not present, so no :pre image can be made and a rollback is impossible. The stack was not changed. Build or pull that image first."
       return 1
     fi
   done
@@ -362,13 +452,20 @@ step_build() {
       -t "$REGISTRY/termiplus-$t:$TAG" "$LIVE_DIR" || return 1
   done
   run docker build -t "$REGISTRY/termiplus-terminal:$TAG" "$LIVE_DIR/image" || return 1
-  run docker build --build-arg "BASE=$REGISTRY/termiplus-terminal:$TAG" \
-    -t "$REGISTRY/termiplus-desktop:$TAG" "$LIVE_DIR/image/desktop" || return 1
+  # The builder of the repository: it selects deploy/workspace-packages.lock and
+  # refuses a stale or missing one. Its own DRY_RUN would build nothing.
+  run env -u DRY_RUN "$LIVE_DIR/image/build-desktop.sh" "$REGISTRY/termiplus-desktop:$TAG" \
+    "$REGISTRY/termiplus-terminal:$TAG" || return 1
   if dns_changed; then
     run docker build -t "$REGISTRY/termiplus-dns-forwarder:$TAG" "$LIVE_DIR/deploy/dns-forwarder" || return 1
   else
     log "deploy/dns-forwarder unchanged, image not rebuilt"
+    # Keep the image that runs, also when the tag has moved.
+    if [ -n "${PRE_ID[dns-forwarder]:-}" ]; then
+      run docker tag "$REGISTRY/termiplus-dns-forwarder:pre-$STAMP" "$REGISTRY/termiplus-dns-forwarder:$TAG" || return 1
+    fi
   fi
+  [ "$DRY" = 1 ] || for t in "${IMAGES[@]}"; do WANT_ID[$t]="$(image_id "$REGISTRY/termiplus-$t:$TAG")"; done
 }
 
 step_up() {
@@ -422,6 +519,7 @@ probe_auth() {
 }
 
 # One health pass. Prints the reason and returns 1 when something is wrong.
+# $1: output of service_list.
 health_once() {
   local ids id name ec state health code bad=0 line
   HEALTH_CALLS=$((HEALTH_CALLS + 1))
@@ -452,6 +550,7 @@ health_once() {
     code="$(bash -c "$HEALTH_PROBE" 2>/dev/null || true)"
     if [ "$code" != "$HEALTH_EXPECT" ]; then log "health: probe returned '${code}', expected $HEALTH_EXPECT"; bad=1; fi
   fi
+  check_services "$1" || bad=1
   probe_auth || bad=1
   if [ -n "$FIREWALL_TIMER" ] && ! systemctl is-active --quiet "$FIREWALL_TIMER"; then
     log "health: $FIREWALL_TIMER is not active"; bad=1
@@ -460,9 +559,12 @@ health_once() {
 }
 
 health_wait() {
-  local n=1
+  local n=1 list=""
+  if [ "$DRY" = 0 ]; then
+    list="$(service_list)" || { log "health: cannot read the compose services"; return 1; }
+  fi
   while :; do
-    if health_once; then log "health OK"; return 0; fi
+    if health_once "$list"; then log "health OK"; return 0; fi
     # A dry run never waits: one simulated attempt is enough.
     if [ "$n" -ge "$HEALTH_RETRIES" ] || [ "$DRY" = 1 ]; then
       return 1
@@ -515,6 +617,8 @@ restore_backup() {
 
 rollback() {
   local i pre rc=0
+  WANT_ID=()
+  for i in "${!PRE_ID[@]}"; do WANT_ID[$i]="${PRE_ID[$i]}"; done
   log "ROLLBACK to ${PREV_COMMIT:-unknown} (images :pre-$STAMP)"
   for i in "${IMAGES[@]}"; do
     pre="$REGISTRY/termiplus-$i:pre-$STAMP"
@@ -546,14 +650,24 @@ update_owui_tool() {
 
 # -------------------------------------------------------------------- main
 
-if [ "$DRY" = 1 ]; then log "DRY RUN, nothing is executed"; fi
+if [ "$DRY" = 1 ]; then log "DRY RUN, nothing is executed"; else
+  # One update at a time for this checkout, scheduled or by hand. The lock is on the
+  # directory itself, needs no file, and ends with this process.
+  [ -d "$LIVE_DIR" ] || { log "ERROR: LIVE_DIR is not a directory"; exit 64; }
+  exec {LOCK_FD}<"$LIVE_DIR"
+  flock -n "$LOCK_FD" || { log "ERROR: another update of $LIVE_DIR runs (or flock is missing). Nothing was changed."; exit 64; }
+fi
 PREV_COMMIT="$(git -C "$LIVE_DIR" rev-parse HEAD 2>/dev/null || true)"
 log "target $COMMIT, previous ${PREV_COMMIT:-unknown}, stamp $STAMP"
 check_cpus || exit 64
 check_auth_tools || exit 64
+if [ -z "$FIREWALL_INSTALL" ]; then
+  log "WARNING: FIREWALL_INSTALL is not set, so root runs firewall.sh from the checkout $LIVE_DIR. Who can write there can become root. Run deploy/install-firewall.sh once and set FIREWALL_INSTALL=/opt/termiplus/deploy/firewall.sh. See docs/admin-hardening.md."
+fi
 if [ -n "$FIREWALL_INSTALL" ] && [ "$DRY" = 0 ]; then
   firewall_target_ok || { log "Nothing was changed."; exit 64; }
 fi
+read_deployed || exit 64
 
 if deploy; then
   trap - TERM INT HUP
@@ -571,6 +685,12 @@ fi
 
 trap '' TERM INT HUP   # nothing may interrupt the rollback
 log "FAILED at step: $FAILED_STEP"
+case "$FAILED_STEP" in
+  backup|tag_pre)
+    # Nothing live has changed. A rollback would only add risk.
+    log "SUMMARY: update to $COMMIT stopped at $FAILED_STEP, the running stack was not changed"
+    exit 64 ;;
+esac
 if rollback; then
   log "rolled back to ${PREV_COMMIT:-unknown}, health OK. SUMMARY: update to $COMMIT failed at $FAILED_STEP, old version restored"
   exit 1

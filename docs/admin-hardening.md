@@ -72,7 +72,7 @@ Follow these rules for confidential data:
 
 1. Give the workspace `"egress": "offline"`.
 2. Add `deploy/docker-compose.offline.yml`. If you use `docker-compose.separate-vm.yml`, add it after that file.
-3. Run `deploy/firewall.sh` again.
+3. Apply the firewall again: `sudo systemctl restart termiplus-firewall.service`.
 4. Build the packages that the workspace needs into an image (policy field `image`). Package installation does not work offline.
 
 Offline workspaces need Docker Engine 26.0 or newer. Older engines forward DNS queries from an internal network to the resolvers of the host (CVE-2024-29018). A workspace could then send data out in DNS names. `deploy/setup-alpha.sh` refuses an older engine. `deploy/firewall.sh` refuses it while the `ot-offline` network exists. Both scripts also refuse a version that they cannot read. There is no override. Check the version with `docker version --format '{{.Server.Version}}'`.
@@ -163,40 +163,37 @@ Two limits apply to the isolation itself:
 
 Root runs `firewall.sh`: the systemd units do, and `deploy/live-update.sh` does through `sudo`. If the script lies in a git checkout that a normal user can write, that user can make root run anything. Install a copy in a directory that only root can write, and keep the state outside the checkout.
 
-1. Create the directory. The units already use this path:
+1. Put the state in one directory outside the checkout, for example `/srv/termiplus`: `policies.json`, `.env`, `netpolicy/`, `mcp-data/`, and also `backups/` and `secrets/` (or set `TERMIPLUS_SECRETS_DIR`). Use it as the compose project directory (`--project-directory /srv/termiplus`, `PROJECT_DIR` of `live-update.sh`). Compose resolves the relative paths of all compose files against it. Keep the owners and modes. A deploy no longer changes `policies.json` there: take over changes from the repository by hand. The relative build contexts no longer point into the checkout, so do not use `up --build` with this layout. `live-update.sh` builds from `LIVE_DIR` and is not affected. Change the paths in `BACKUP_FILES` too.
+
+2. Run the install command from the checkout, before the first start of the stack:
 
    ```sh
-   sudo install -d -o root -g root -m 0755 /opt/termiplus/deploy
-   sudo install -o root -g root -m 0755 deploy/firewall.sh /opt/termiplus/deploy/firewall.sh
+   sudo deploy/install-firewall.sh --project-dir /srv/termiplus
    ```
 
-   The checkout must not be `/opt/termiplus`. For another path, also change `ExecStart=` of each unit with a drop-in (an empty `ExecStart=` line first).
+   Without `--project-dir`, it uses the `deploy/` directory of the checkout. The checkout must not be in `/opt/termiplus`. The command runs as root and installs the `firewall.sh` of the checkout, so check out a commit that you trust first.
 
-2. Put the state in one directory outside the checkout, for example `/srv/termiplus`: `policies.json`, `.env`, `netpolicy/`, `mcp-data/`, and also `backups/` and `secrets/` (or set `TERMIPLUS_SECRETS_DIR`). Use it as the compose project directory (`--project-directory /srv/termiplus`, `PROJECT_DIR` of `live-update.sh`). Compose resolves the relative paths of all compose files against it. Keep the owners and modes. A deploy no longer changes `policies.json` there: take over changes from the repository by hand. The relative build contexts no longer point into the checkout, so do not use `up --build` with this layout. `live-update.sh` builds from `LIVE_DIR` and is not affected. Change the paths in `BACKUP_FILES` too.
+3. Set `FIREWALL_INSTALL=/opt/termiplus/deploy/firewall.sh` in the config of `live-update.sh`. Each deploy then installs the script of the deployed commit (only when it differs, `root:root` 0755, by rename), prints its sha256 and runs that copy. A rollback installs the previous version. Without this key, `live-update.sh` prints a warning and root runs the script of the checkout.
 
-3. The installed script looks for `netpolicy/egress.rules` and `.env` next to itself. Tell the units where they are. Run `sudo systemctl edit <unit>` for `termiplus-firewall.service`, `termiplus-firewall-reload.service`, `termiplus-firewall-watch.service` and `termiplus-portlock.service`, each with:
+The install command does these steps:
 
-   ```ini
-   [Service]
-   Environment=EGRESS_RULES_FILE=/srv/termiplus/netpolicy/egress.rules
-   Environment=DNS_UPSTREAM=10.0.0.53
-   ```
+1. It checks everything first: the settings in `.env`, the tools, and the paths. It refuses a path whose directory, or one of its parents, is not owned by root or is group or world writable. It also refuses a drop-in of yours that sets `ExecStart` or `EnvironmentFile`, because that would win over its own settings. Then it stops and changes nothing.
+2. It installs `/opt/termiplus/deploy/firewall.sh` and starts the boot guard. From now on, workspaces have no network.
+3. It installs all units. It writes `EGRESS_RULES_FILE`, `DNS_UPSTREAM` and `FORWARDER_IP` as `Environment=` lines into the drop-in `termiplus-settings.conf` of each unit that runs the script. The path unit gets the path of the rules file.
+4. It applies the full rules, and starts the timer, the port watcher and the path unit. The boot guard goes away only after the rules are in place and the bridge ports are locked.
 
-   `DNS_UPSTREAM` must be the value of `.env`. It is only needed with the netpolicy overlay. If you set `FORWARDER_IP` in `.env`, add it too. Use `Environment=`, not `EnvironmentFile=`: `live-update.sh` cannot read the latter.
+If a step fails after the start of the guard, the guard stays. Correct the error and run the command again. You can repeat the command at any time. On a running stack, workspaces lose their network for some seconds.
 
-4. The path unit watches the rules file. Run `sudo systemctl edit termiplus-firewall.path`:
+Run the command again in these cases:
 
-   ```ini
-   [Path]
-   PathChanged=
-   PathChanged=/srv/termiplus/netpolicy/egress.rules
-   ```
+- You changed `DNS_UPSTREAM` or `FORWARDER_IP` in `.env`. Compose reads `.env` itself, but the units do not. Run the command before you start the stack with the new values.
+- A new version changed one of the units. `live-update.sh` installs only the script, not the units.
 
-5. Reload and apply: `sudo systemctl daemon-reload`, then restart `termiplus-portlock.service`, `termiplus-firewall.path` and `termiplus-firewall.service`.
+`FORWARDER_IP` must be an address from 172.30.0.3 to 172.30.0.127. The gateway has 172.30.0.2, and workspaces get their addresses from 172.30.0.128 and above. With another value, the firewall refuses to run.
 
-6. Set `FIREWALL_INSTALL=/opt/termiplus/deploy/firewall.sh` in the config of `live-update.sh`. Each deploy then installs the script of the deployed commit (only when it differs, `root:root` 0755, by rename), prints its sha256 and runs that copy. A rollback installs the previous version. The script refuses a path whose directory, or one of its parents, is not owned by root or is group or world writable.
+`live-update.sh` passes the same values to its own run as the units get: it reads the `Environment=` of `termiplus-firewall.service`. It cannot read an `EnvironmentFile=`. A key `EGRESS_RULES_FILE`, `DNS_UPSTREAM` or `FORWARDER_IP` in its config wins over that. Set one only if all units have the same value, or the two runs replace each other's rules.
 
-`live-update.sh` passes the same values to its own run as the units get: it reads the `Environment=` of `termiplus-firewall.service`. A key `EGRESS_RULES_FILE`, `DNS_UPSTREAM` or `FORWARDER_IP` in its config wins over that. Set one only if all units have the same value, or the two runs replace each other's rules.
+To apply the rules by hand, run `sudo systemctl restart termiplus-firewall.service`. Do not start the installed script directly: it then does not get the settings of the units.
 
 Limits: the account that runs `live-update.sh` needs `sudo` for `mktemp`, `cp`, `chown`, `chmod`, `mv`, `rm` and `env`. That is as good as root, so protect this account. The port watcher keeps the old code until `termiplus-portlock.service` restarts.
 

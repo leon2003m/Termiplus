@@ -1,10 +1,7 @@
 # Reapplies deploy/firewall.sh only when its rules are missing or a pinned MAC
 # is stale (after a reboot, a Docker restart or a recreated gateway, #13).
 # Run by termiplus-firewall-watch.timer.
-#
-#   sudo cp deploy/termiplus-firewall-watch.{service,timer} /etc/systemd/system/
-#   sudo systemctl edit termiplus-firewall-watch   # only if the path below differs
-#   sudo systemctl enable --now termiplus-firewall-watch.timer
+# Installed by deploy/install-firewall.sh, with the settings in a drop-in.
 [Unit]
 Description=termiplus sandbox firewall: reapply when missing or outdated
 After=docker.service

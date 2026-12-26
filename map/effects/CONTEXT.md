@@ -11,7 +11,7 @@ Find the row for what you are changing. Open the cards it names, read their **If
 | Container, volume or helper naming | [Terminal container](../objects/workspaces/terminal-container.md), [Home volume](../objects/workspaces/home-volume.md), [Archive helper](../objects/workspaces/archive-helper.md) | existing homes on live hosts keep their old names; a rename orphans them |
 | Gateway auth, API key, `X-User-Id` handling | [Service keys](../objects/identity/service-keys.md), [Principal](../objects/identity/principal.md), [request-to-terminal](../processes/request-to-terminal.md) | security boundary; never hand-write token checks, oauth2-proxy does that |
 | Network policy format, deny list | [Network policy](../objects/sandbox/network-policy.md), [netpolicy-apply](../processes/netpolicy-apply.md), [Firewall chain](../objects/sandbox/firewall-chain.md) | Go renderer and `firewall.sh` parse the same file |
-| `deploy/firewall.sh`, systemd units | [Firewall chain](../objects/sandbox/firewall-chain.md), [DNS forwarder](../objects/sandbox/dns-forwarder.md) | installed hosts run the script from their checkout (below) |
+| `deploy/firewall.sh`, systemd units | [Firewall chain](../objects/sandbox/firewall-chain.md), [DNS forwarder](../objects/sandbox/dns-forwarder.md) | installed hosts run a root-owned copy (below); `deploy/install-firewall.sh` lists every unit |
 | DNS forwarder | [DNS forwarder](../objects/sandbox/dns-forwarder.md) | upstream is always the operator's own resolver, never a public one |
 | An MCP tool (add, gate, confirm) | [MCP tools](../objects/control-plane/mcp-tools.md), [mcp-tool-call](../processes/mcp-tool-call.md), [Audit log](../objects/control-plane/audit-log.md) | the Open WebUI plugin and the console list tools by name |
 | Identity mapping, entitlements, roles | [IdentityStore](../objects/identity/identity-store.md), [Entitlements](../objects/identity/entitlements.md), [Principal](../objects/identity/principal.md), [Directory](../objects/identity/directory.md) | fail closed; Keycloak group names are referenced by live realms |
@@ -29,7 +29,7 @@ These are not in the tree, and a change can break them silently. Name the impact
 | Consumer | Depends on |
 |---|---|
 | A live compose project on the host | base `deploy/docker-compose.yml` plus overlays and a git-excluded local override; service, volume, network and secret names; env variable names |
-| Installed firewall units | `/opt/termiplus/deploy/firewall.sh` and the `termiplus-firewall*.{service,path,timer}` and `termiplus-portlock.service` units run straight from the checkout; script arguments (`--if-needed`, `--watch-ports`, `--boot-guard`), `egress.rules` path |
+| Installed firewall units | `/opt/termiplus/deploy/firewall.sh` and the `termiplus-firewall*.{service,path,timer}` and `termiplus-portlock.service` units, installed by `deploy/install-firewall.sh`; the drop-in name `termiplus-settings.conf` and its three keys; `live-update.sh` replaces only the script, not the units; script arguments (`--if-needed`, `--watch-ports`, `--boot-guard`), `egress.rules` path |
 | Open WebUI terminal connections | the gateway URL shape `/p/<policy>/…`, the gateway API key, `X-User-Id` / `X-Session-Id` headers, policy names |
 | The Open WebUI MCP tool (plugin) | its valves `mcp_url`, `plugin_key`, `ui_url`; tool names and argument shapes; the `X-Termiplus-Confirmed` header (the panel uses `_meta["io.termiplus/confirmed"]`); `_` arguments are ignored |
 | Reverse proxy in front | the oauth2-proxy ports and paths for MCP and the console |

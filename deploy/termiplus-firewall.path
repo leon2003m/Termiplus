@@ -1,9 +1,6 @@
 # Reapplies the sandbox firewall whenever the admin network policy changes the
 # rendered egress rules. Uses a repeatable reload service, separate from boot.
-#
-#   sudo cp deploy/termiplus-firewall.path /etc/systemd/system/
-#   sudo systemctl edit termiplus-firewall.path   # only if the path below differs
-#   sudo systemctl enable --now termiplus-firewall.path
+# Installed by deploy/install-firewall.sh, with the settings in a drop-in.
 #
 # The gateway writes deploy/netpolicy/egress.rules via its admin API; this unit
 # notices the change and re-runs firewall.sh, which rebuilds the egress chain.
