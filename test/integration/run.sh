@@ -26,40 +26,28 @@ log() { printf '\n==> %s\n' "$*"; }
 FAILED=()
 failed() { echo "FAIL: $*"; FAILED+=("$*"); }
 
+down() {
+  docker rm -f tp-it-client || true
+  docker compose -p "$PROJECT" -f "$WORK/deploy/docker-compose.yml" -f "$WORK/deploy/it.override.yml" down -v || true
+  if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui || true; fi
+}
 cleanup() {
+  local rc=$?
   log "cleanup"
   if [ -n "${WATCH_PID:-}" ]; then kill "$WATCH_PID" >/dev/null 2>&1 || true; fi
-  docker rm -f tp-it-client >/dev/null 2>&1 || true
-  docker compose -p "$PROJECT" -f "$WORK/deploy/docker-compose.yml" -f "$WORK/deploy/it.override.yml" down -v >/dev/null 2>&1 || true
-  mapfile -t ctrs < <(docker ps -aq --filter label=termiplus.managed=true)
-  if [ "${#ctrs[@]}" -gt 0 ]; then docker rm -f "${ctrs[@]}" >/dev/null 2>&1 || true; fi
-  mapfile -t vols < <(docker volume ls -q --filter label=termiplus.managed=true)
-  if [ "${#vols[@]}" -gt 0 ]; then docker volume rm "${vols[@]}" >/dev/null 2>&1 || true; fi
-  # Sysbox removes containers slowly, so "compose down" can leave ot-sandbox
-  # behind (it did not exist before this run; see the guard below).
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    docker network inspect ot-sandbox >/dev/null 2>&1 || break
-    docker network rm ot-sandbox >/dev/null 2>&1 || sleep 3
-  done
-  if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui >/dev/null 2>&1 || true; fi
+  if ! own_cleanup down && [ "$rc" = 0 ]; then rc=1; fi
   rm -rf "$WORK"
+  exit "$rc"
 }
-trap cleanup EXIT
 
 # The test stack uses fixed names (network ot-sandbox, gateway 172.30.0.2,
-# container names derived from user ids) and its cleanup removes every
-# termiplus container and home volume. Refuse to run next to anything that
-# already exists, so a real deployment's homes can never be deleted.
-existing_ctrs="$(docker ps -aq --filter label=termiplus.managed=true | wc -l)"
-existing_vols="$(docker volume ls -q --filter label=termiplus.managed=true | wc -l)"
-if [ "$existing_ctrs" -gt 0 ] || [ "$existing_vols" -gt 0 ] || docker network inspect ot-sandbox >/dev/null 2>&1; then
-  echo "Refusing to run: found $existing_ctrs termiplus container(s), $existing_vols home volume(s)" >&2
-  echo "or the ot-sandbox network on this host. The integration test needs a host without a" >&2
-  echo "termiplus deployment, because its cleanup removes all of them." >&2
-  trap - EXIT
-  rm -rf "$WORK"
-  exit 1
-fi
+# container names derived from user ids), so it needs a host without a termiplus
+# deployment. A refused start removes nothing (owned.sh).
+OWN_DIR="$WORK/owned"
+# shellcheck source=test/integration/owned.sh
+. "$ROOT/test/integration/owned.sh"
+own_init ot-sandbox || { rm -rf "$WORK"; exit 1; }
+trap cleanup EXIT
 
 log "runtime: $RUNTIME"
 if [ "$RUNTIME" != runc ] && ! docker info --format '{{json .Runtimes}}' | grep -q "\"$RUNTIME\""; then

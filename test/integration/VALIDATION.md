@@ -93,7 +93,9 @@ The base harness (`run.sh` + `checks.py`) already covers these items:
 
 The scenarios below are the **security acceptance set**. The base harness does not yet exercise some of them. Each of these scenarios has the mark **(manual)** and the commands to run by hand. Run the commands from the host, or from a throwaway container on `ot-sandbox`.
 
-`validate.sh` automates the scenarios with the mark **(manual)**. It uses the base stack and the netpolicy overlay. It also uses an internal service at `10.99.0.5` in a network namespace, routed like a LAN host. `validate.sh` needs root and changes the host firewall. Run it on a throwaway host or VM, after `run.sh`:
+`validate.sh` automates the scenarios with the mark **(manual)**. It uses the base stack and the netpolicy overlay. It also uses an internal service at `10.99.0.5` in a network namespace, routed like a LAN host. `validate.sh` needs root and changes the host firewall. Run it on a throwaway host or VM, after `run.sh`. The commands are below.
+
+The test scripts refuse to start next to termiplus resources. At the end they remove only what their own run created (`test/integration/owned.sh`). If other termiplus containers or volumes are left, a script names them and ends with an error.
 
 ```sh
 sudo BUILD=0 RUNTIME=sysbox-runc test/integration/validate.sh

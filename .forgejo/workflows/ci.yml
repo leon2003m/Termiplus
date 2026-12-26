@@ -97,7 +97,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Install packages
-        run: apk add --no-cache -q bash coreutils findutils gawk gcc git grep make musl-dev python3 sed util-linux
+        run: apk add --no-cache -q bash coreutils curl findutils gawk gcc git grep jq make musl-dev openssl python3 sed tar util-linux
       - name: Checkout
         env:
           TOKEN: ${{ github.token }}
@@ -110,8 +110,8 @@ jobs:
           git -c http.extraHeader="Authorization: token $TOKEN" \
             fetch -q $depth "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - name: make test test-plugin test-firewall
-        run: make test test-plugin test-firewall
+      - name: make test-all
+        run: make test-all
 
   # Known vulnerabilities in the Go dependencies and the toolchain. The GitHub
   # mirror runs the same scan in security.yml; Forgejo is the primary

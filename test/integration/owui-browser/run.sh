@@ -8,7 +8,7 @@
 #   sudo test/integration/owui-browser/run.sh up                           # bring the stack up, leave it running
 #   sudo test/integration/owui-browser/run.sh test [check ...]             # run checks (names: see e2e.py)
 #   sudo test/integration/owui-browser/run.sh timing                       # cold-start timing of the spec sandbox
-#   sudo test/integration/owui-browser/run.sh down                         # remove everything (compose down -v)
+#   sudo test/integration/owui-browser/run.sh down                         # remove what "up" created
 #
 # From a developer machine with a VM, see remote.sh (copies the tree, runs this).
 #
@@ -56,36 +56,36 @@ compose() {
     -f "$WORK/deploy/e2e.override.yml" "$@"
 }
 
-teardown() {
+# The state is written by "up" and read by "down" and "op" (../owned.sh).
+OWN_DIR="$STATE/owned"
+# shellcheck source=test/integration/owned.sh
+. "$ROOT/test/integration/owned.sh"
+
+down() {
+  docker rm -f "$OWUI" "$STUB" "$EDGE" tp-owui-client || true
+  if [ -f "$WORK/deploy/.env" ]; then compose down -v || true; fi
+  docker volume rm tp-owui-data || true
+  if [ -f "$STATE/created-owui-network" ]; then docker network rm owui || true; fi
+}
+
+teardown() { # exit status of the run: a refused or incomplete cleanup makes it 1
+  local rc="$1"
   log "teardown"
+  own_verify || exit 1
   [ ! -f "$STATE/watch.pid" ] || kill -- "-$(cat "$STATE/watch.pid")" >/dev/null 2>&1 || true
   rm -f "$STATE/watch.pid"
-  docker rm -f "$OWUI" "$STUB" "$EDGE" tp-owui-client >/dev/null 2>&1 || true
-  if [ -f "$WORK/deploy/.env" ]; then compose down -v >/dev/null 2>&1 || true; fi
-  mapfile -t ctrs < <(docker ps -aq --filter label=termiplus.managed=true)
-  if [ "${#ctrs[@]}" -gt 0 ]; then docker rm -f "${ctrs[@]}" >/dev/null 2>&1 || true; fi
-  mapfile -t vols < <(docker volume ls -q --filter label=termiplus.managed=true)
-  if [ "${#vols[@]}" -gt 0 ]; then docker volume rm "${vols[@]}" >/dev/null 2>&1 || true; fi
-  docker volume rm tp-owui-data >/dev/null 2>&1 || true
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    docker network inspect ot-sandbox >/dev/null 2>&1 || break
-    docker network rm ot-sandbox >/dev/null 2>&1 || sleep 3
-  done
-  if [ -f "$STATE/created-owui-network" ]; then docker network rm owui >/dev/null 2>&1 || true; fi
-  rm -rf "$WORK" "$STATE/created-owui-network"
+  if ! own_cleanup down && [ "$rc" = 0 ]; then rc=1; fi
+  # The state stays only if a network could not be removed: "down" can run again.
+  [ -d "$OWN_DIR" ] || rm -rf "$WORK" "$STATE/created-owui-network"
+  exit "$rc"
 }
 
 kc() { docker exec "$PROJECT-keycloak-1" /opt/keycloak/bin/kcadm.sh "$@"; }
 
 do_up() {
-  if [ "$(docker ps -aq --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-    [ "$(docker volume ls -q --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-    docker network inspect ot-sandbox >/dev/null 2>&1; then
-    echo "Refusing to run: this host has termiplus containers, home volumes or ot-sandbox." >&2
-    exit 1
-  fi
+  own_init ot-sandbox || exit 1
   # Armed only here: a refused start must never tear down what it refused for.
-  if [ "${AUTO_TEARDOWN:-0}" = 1 ]; then trap teardown EXIT; fi
+  if [ "${AUTO_TEARDOWN:-0}" = 1 ]; then trap 'teardown $?' EXIT; fi
   rm -rf "$ARTIFACTS"; mkdir -p "$STATE" "$ARTIFACTS"
   rm -rf "$WORK"; mkdir -p "$WORK"
 
@@ -191,6 +191,7 @@ CADDY
 
   log "start the full stack"
   compose up -d --no-build --pull missing --wait --wait-timeout 300
+  own_record
   "$WORK/deploy/firewall.sh" >/dev/null
   # Own process group: the watcher forks a monitor and a worker.
   setsid "$WORK/deploy/firewall.sh" --watch-ports >/dev/null 2>&1 &
@@ -301,10 +302,13 @@ do_op() {
       start_owui ;;
     gateway-restart) compose restart gateway >/dev/null ;;
     stack-restart) # every service at once, as after a host reboot (Open WebUI included)
-      docker rm -f "$OWUI" >/dev/null 2>&1 || true
+      own_verify || exit 1
+      own_record || exit 1
       local c
-      mapfile -t c < <(docker ps -aq --filter label=termiplus.managed=true)
-      if [ "${#c[@]}" -gt 0 ]; then docker rm -f "${c[@]}" >/dev/null; fi
+      c="$(own_containers)" || exit 1
+      docker rm -f "$OWUI" >/dev/null 2>&1 || true
+      # shellcheck disable=SC2086 # one ID per word
+      if [ -n "$c" ]; then docker rm -f $c >/dev/null; fi
       if [ "${COLD_STRESS:-0}" = 1 ]; then
         # A host that has just booted: cold page cache and every CPU busy.
         docker run --rm --privileged alpine:3 sh -c 'sync; echo 3 >/proc/sys/vm/drop_caches'
@@ -337,7 +341,7 @@ case "${1:-all}" in
   up) do_up ;;
   test) shift; do_test "$@" ;;
   op) shift; do_op "$@" ;;
-  down) teardown ;;
+  down) teardown 0 ;;
   timing) do_timing ;;
   all)
     AUTO_TEARDOWN=1

@@ -19,7 +19,7 @@ check "unset: nothing is installed" [ ! -e "$T" ]
 update FIREWALL_INSTALL="$T"
 check "set: deployed ($RC)" [ "$RC" = 0 ]
 check "set: the deployed version is installed" installed_is "$NEW"
-check "set: mode 0755" [ "$(/usr/bin/stat -c %a "$T")" = 755 ]
+check "set: mode 0755" [ "$(PATH=/usr/bin:/bin stat -c %a "$T")" = 755 ]
 check "set: owner is set to root" grep -q '^sudo chown 0:0 ' "$W/calls"
 check "set: atomic rename in the same directory" grep -q "^sudo mv -fT -- $W/opt/deploy/.firewall\\..* $T\$" "$W/calls"
 check "set: the installed copy runs" ran "^v2 $T --if-needed"

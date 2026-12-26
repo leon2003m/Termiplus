@@ -53,6 +53,11 @@ compose() {
     -f "$WORK/deploy/a2e.override.yml" "$@"
 }
 
+down() {
+  docker rm -f tp-a2e-edge tp-a2e-client || true
+  compose down -v || true
+  if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui || true; fi
+}
 cleanup() {
   local rc=$?
   # Test-only secrets, gone with the host: the logs may go into the artifact.
@@ -63,29 +68,17 @@ cleanup() {
   fi
   log "cleanup"
   if [ -n "$WATCH_PID" ]; then kill -- "-$WATCH_PID" >/dev/null 2>&1 || true; fi
-  docker rm -f tp-a2e-edge tp-a2e-client >/dev/null 2>&1 || true
-  compose down -v >/dev/null 2>&1 || true
-  mapfile -t ctrs < <(docker ps -aq --filter label=termiplus.managed=true)
-  if [ "${#ctrs[@]}" -gt 0 ]; then docker rm -f "${ctrs[@]}" >/dev/null 2>&1 || true; fi
-  mapfile -t vols < <(docker volume ls -q --filter label=termiplus.managed=true)
-  if [ "${#vols[@]}" -gt 0 ]; then docker volume rm "${vols[@]}" >/dev/null 2>&1 || true; fi
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    docker network inspect ot-sandbox >/dev/null 2>&1 || break
-    docker network rm ot-sandbox >/dev/null 2>&1 || sleep 3
-  done
-  if [ "$CREATED_OWUI" = 1 ]; then docker network rm owui >/dev/null 2>&1 || true; fi
+  if ! own_cleanup down && [ "$rc" = 0 ]; then rc=1; fi
   rm -rf "$WORK"
+  exit "$rc"
 }
-trap cleanup EXIT
 
-if [ "$(docker ps -aq --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-  [ "$(docker volume ls -q --filter label=termiplus.managed=true | wc -l)" -gt 0 ] ||
-  docker network inspect ot-sandbox >/dev/null 2>&1; then
-  echo "Refusing to run: this host has termiplus containers, home volumes or ot-sandbox." >&2
-  trap - EXIT
-  rm -rf "$WORK"
-  exit 1
-fi
+# A refused start removes nothing (owned.sh).
+OWN_DIR="$WORK/owned"
+# shellcheck source=test/integration/owned.sh
+. "$ROOT/test/integration/owned.sh"
+own_init ot-sandbox || { rm -rf "$WORK"; exit 1; }
+trap cleanup EXIT
 
 if [ "${BUILD:-1}" = 1 ]; then
   log "build images"

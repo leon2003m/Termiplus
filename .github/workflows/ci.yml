@@ -6,6 +6,7 @@ on:
   pull_request:
     branches: [main, dev, alpha]
   workflow_dispatch:
+  workflow_call: # release.yml, before the maintainer approval
 
 permissions:
   contents: read
@@ -36,46 +37,12 @@ jobs:
           go-version: ${{ env.LINT_GO_VERSION }}
           cache: false
       - name: Install pinned linters
-        run: .github/scripts/install-tools.sh actionlint hadolint
-      - name: gofmt
         run: |
-          gofmt -d . > gofmt.diff || true
-          out="$(gofmt -l .)"
-          if [ -n "$out" ]; then
-            echo "::error::not gofmt-formatted:"
-            echo "$out"
-            cat gofmt.diff
-            exit 1
-          fi
-      - name: go vet
-        run: go vet ./...
-      - name: staticcheck
-        if: success() || failure()
-        run: |
-          set +e
-          go run "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}" -f json ./... > staticcheck.json 2> staticcheck.err
-          rc=$?
-          # Findings as annotations on the changed lines
-          jq -r --arg ws "$GITHUB_WORKSPACE/" \
-            '"::error file=\(.location.file | ltrimstr($ws)),line=\(.location.line),col=\(.location.column),title=staticcheck \(.code)::\(.message)"' \
-            staticcheck.json
-          while IFS= read -r line; do echo "::error title=staticcheck::$line"; done < staticcheck.err
-          exit "$rc"
-      - name: shellcheck
-        if: success() || failure()
-        run: shellcheck --format=gcc deploy/firewall.sh deploy/setup-alpha.sh deploy/keycloak/add-mcp-admin-client.sh deploy/dns-forwarder/entrypoint.sh test/integration/run.sh test/integration/alpha-e2e.sh test/integration/oidc/run.sh test/integration/oidc/desktop.sh image/lock-python.sh .github/scripts/*.sh
-      - name: hadolint
-        if: success() || failure()
-        run: hadolint --format tty Dockerfile image/Dockerfile deploy/dns-forwarder/Dockerfile image/desktop/Dockerfile docs/examples/workspace-derived.Dockerfile
-      - name: actionlint
-        if: success() || failure()
-        run: actionlint
-      - name: system map twins
-        if: success() || failure()
-        run: |
-          for f in map/AGENTS.md map/routing.md; do
-            cmp -s map/CLAUDE.md "$f" || { echo "::error file=$f::differs from map/CLAUDE.md (run make map)"; exit 1; }
-          done
+          .github/scripts/install-tools.sh actionlint hadolint shellcheck
+          go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"
+      # The same checks as on a developer machine and in .forgejo/workflows/ci.yml.
+      - name: make lint
+        run: PATH="$(go env GOPATH)/bin:$PATH" make lint
 
   test:
     name: test
@@ -89,14 +56,9 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - name: go test -race
-        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
-      - name: Open WebUI plugin tests (against the real mcp binary)
-        run: |
-          go build -o "$RUNNER_TEMP/mcp" ./cmd/mcp
-          TERMIPLUS_MCP_BIN="$RUNNER_TEMP/mcp" python3 -I -B integrations/openwebui/test_termiplus_workspaces.py -v
-      - name: Bridge source-identity regressions
-        run: make test-firewall
+      # Every suite of "make check". The mcp plugin tests build the real binary.
+      - name: make test-all
+        run: make test-all TESTFLAGS="-covermode=atomic -coverprofile=coverage.out"
       - name: Coverage report
         if: always()
         run: |
