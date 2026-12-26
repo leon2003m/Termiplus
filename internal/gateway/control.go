@@ -74,7 +74,7 @@ func (m *manager) withActivity(s sessionInfo, pol Policy) sessionInfo {
 		}
 		if !inst.lastUsed.IsZero() {
 			s.LastActivity = inst.lastUsed.UTC().Format(time.RFC3339)
-			if inst.ephemeral && inst.conns == 0 && inst.idle > 0 {
+			if inst.ephemeral && !inst.busy() && inst.idle > 0 {
 				s.IdleExpiresAt = inst.lastUsed.Add(inst.idle).UTC().Format(time.RFC3339)
 			}
 		}

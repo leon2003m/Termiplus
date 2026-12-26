@@ -47,6 +47,14 @@ type AuditLog struct {
 
 	mu sync.Mutex
 	f  *os.File
+	// moved: f is already <path>.1, because the rotation could not open a new
+	// file. Entries go there until opening path works again.
+	moved bool
+	open  func(string) (*os.File, error) // openAuditFile; tests replace it
+}
+
+func openAuditFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 }
 
 // OpenAuditLog opens (or creates) path for appending. maxBytes <= 0 selects
@@ -55,14 +63,16 @@ func OpenAuditLog(path string, maxBytes int64) (*AuditLog, error) {
 	if maxBytes <= 0 {
 		maxBytes = auditDefaultMax
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := openAuditFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
-	return &AuditLog{path: path, maxBytes: maxBytes, f: f}, nil
+	return &AuditLog{path: path, maxBytes: maxBytes, f: f, open: openAuditFile}, nil
 }
 
-// Append writes e as one line and syncs it to disk.
+// Append writes e as one line and syncs it to disk. When the rotation fails,
+// the entry goes to the old file, which then grows past its limit, and the
+// error is errAuditRotation. Every further entry tries the rotation again.
 func (a *AuditLog) Append(e AuditEntry) error {
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -71,29 +81,39 @@ func (a *AuditLog) Append(e AuditEntry) error {
 	line = append(line, '\n')
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if st, err := a.f.Stat(); err == nil && st.Size() > 0 && st.Size()+int64(len(line)) > a.maxBytes {
+	var rotateErr error
+	if st, err := a.f.Stat(); a.moved || (err == nil && st.Size() > 0 && st.Size()+int64(len(line)) > a.maxBytes) {
 		if err := a.rotate(); err != nil {
-			return err
+			rotateErr = fmt.Errorf("%w: %w", errAuditRotation, err)
 		}
 	}
 	if _, err := a.f.Write(line); err != nil {
 		return err
 	}
-	return a.f.Sync()
+	if err := a.f.Sync(); err != nil {
+		return err
+	}
+	return rotateErr
 }
 
+// errAuditRotation: the entry is recorded, but the file was not rotated.
+var errAuditRotation = errors.New("entry recorded, but the audit log could not be rotated")
+
+// rotate moves the file to <path>.1 and opens a new one. a.f stays usable
+// when a step fails, and the next call goes on with the step that failed.
 func (a *AuditLog) rotate() error {
-	if err := a.f.Close(); err != nil {
-		return err
+	if !a.moved {
+		if err := os.Rename(a.path, a.path+".1"); err != nil {
+			return err
+		}
+		a.moved = true
 	}
-	if err := os.Rename(a.path, a.path+".1"); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := a.open(a.path)
 	if err != nil {
 		return err
 	}
-	a.f = f
+	_ = a.f.Close() // every entry was synced
+	a.f, a.moved = f, false
 	return nil
 }
 
@@ -203,7 +223,9 @@ func (s *Server) audit(p Principal, t *tool, args map[string]any, outcome string
 	} else {
 		e.Args = auditArgs(args)
 	}
-	if werr := s.auditLog.Append(e); werr != nil {
+	if werr := s.auditLog.Append(e); errors.Is(werr, errAuditRotation) {
+		log.Printf("audit: %q", werr)
+	} else if werr != nil {
 		log.Printf("audit: could not record %q by %q: %q", t.name, p.UserID, werr)
 	}
 }

@@ -52,6 +52,20 @@ func fakeTerminal(t *testing.T, apiKey string) *httptest.Server {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"user": r.Header.Get("X-User-Id"), "key": apiKey[:8]})
 	})
+	// /hold is a transfer that stays open until /release, the client's exit or
+	// a limit, so a test that stops the container meanwhile cannot hang.
+	release := make(chan struct{}, 8)
+	mux.HandleFunc("/hold", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "start\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			_, _ = io.WriteString(w, "end\n")
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+	})
+	mux.HandleFunc("/release", func(http.ResponseWriter, *http.Request) { release <- struct{}{} })
 	mux.HandleFunc("/redir", func(w http.ResponseWriter, r *http.Request) {
 		for _, v := range r.URL.Query()["to"] {
 			w.Header().Add("Location", strings.ReplaceAll(v, "TERMINAL", r.Host))
@@ -157,21 +171,23 @@ func readAnyClientFrame(r io.Reader) ([]byte, error) {
 // --- fake dockerd -------------------------------------------------------------
 
 type fakeDocker struct {
-	t       *testing.T
-	mu      sync.Mutex
-	ctrs    map[string]*fakeCtr          // by name
-	volumes map[string]map[string]string // name -> labels
-	creates int
-	starts  int           // container start requests received
-	gate    chan struct{} // when set, a start request blocks until it is closed
-	inStart chan struct{} // when set, receives one value per blocked start request
-	stops   int           // container stop requests received
-	addrs   map[string]string
-	seen    []string                     // raw create bodies received from the proxy
-	image   string                       // ID testImage currently points to; "" = no such image
-	files   map[string]map[string]string // volume -> path below the home -> content
-	tarPuts []string                     // entry names of extracted tars, as received
-	fail    map[string]int               // "METHOD /path" (container by name) -> requests to answer with 500
+	t        *testing.T
+	mu       sync.Mutex
+	ctrs     map[string]*fakeCtr          // by name
+	volumes  map[string]map[string]string // name -> labels
+	volOpts  map[string]map[string]string // volume -> driver options
+	creates  int
+	starts   int           // container start requests received
+	gate     chan struct{} // when set, a start request blocks until it is closed
+	inStart  chan struct{} // when set, receives one value per blocked start request
+	stops    int           // container stop requests received
+	addrs    map[string]string
+	seen     []string                     // raw create bodies received from the proxy
+	image    string                       // ID testImage currently points to; "" = no such image
+	files    map[string]map[string]string // volume -> path below the home -> content
+	tarPuts  []string                     // entry names of extracted tars, as received
+	fail     map[string]int               // "METHOD /path" (container by name) -> requests to answer with failCode
+	failCode int                          // 0 means 500
 }
 
 // mountedVolume returns the volume a fake container mounts, or "".
@@ -272,7 +288,11 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.fail[k] > 0 {
 		d.fail[k]--
-		w.WriteHeader(http.StatusInternalServerError)
+		code := d.failCode
+		if code == 0 {
+			code = http.StatusInternalServerError
+		}
+		w.WriteHeader(code)
 		_, _ = io.WriteString(w, `{"message":"injected failure"}`)
 		return
 	}
@@ -286,7 +306,17 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				labels[k], _ = val.(string)
 			}
 		}
-		d.volumes[v["Name"].(string)] = labels
+		// Like Docker: creating an existing volume changes nothing.
+		name := v["Name"].(string)
+		if _, exists := d.volumes[name]; !exists {
+			opts := map[string]string{}
+			if o, ok := v["DriverOpts"].(map[string]any); ok {
+				for k, val := range o {
+					opts[k], _ = val.(string)
+				}
+			}
+			d.volumes[name], d.volOpts[name] = labels, opts
+		}
 		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, "{}")
 	case strings.HasPrefix(p, "/volumes/") && r.Method == http.MethodDelete:
@@ -313,8 +343,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"message":"no such volume"}`)
 			return
 		}
-		// Like Docker: the default driver, and no options (no test sets a quota).
-		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "Labels": labels})
+		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Driver": "local", "Labels": labels, "Options": d.volOpts[name]})
 	case p == "/containers/create" && d.image == "":
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"message":"No such image"}`)
@@ -443,7 +472,7 @@ func newHarness(t *testing.T, opts ...func(*harnessOpts)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fd := &fakeDocker{t: t, image: imageV1, ctrs: map[string]*fakeCtr{}, volumes: map[string]map[string]string{}, addrs: map[string]string{}, files: map[string]map[string]string{}}
+	fd := &fakeDocker{t: t, image: imageV1, ctrs: map[string]*fakeCtr{}, volumes: map[string]map[string]string{}, volOpts: map[string]map[string]string{}, addrs: map[string]string{}, files: map[string]map[string]string{}}
 	dsrv := &http.Server{Handler: fd}
 	go dsrv.Serve(l)
 	t.Cleanup(func() {

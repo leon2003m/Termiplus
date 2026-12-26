@@ -28,7 +28,7 @@ Homes are Docker volumes, so a reset or a departure would otherwise destroy data
 - `<BACKUP_DIR>/settings/` holds the users' desktop sizes ([Policy](../workspaces/policy.md)). It is not a backup: the store reads only `snapshots/` and `archived/`.
 - Without `BACKUP_DIR`, snapshots, user archives and departed handling answer "not configured". The MCP overlay sets it to `/data/backups`.
 
-Citations: `internal/gateway/backups.go:20-27` (doc comment), `:36` (id regexp), `:46` (Backup), `:52` (backupStore), `:59` (newBackupStore), `:71` (homeDir), `:134` (create), `internal/gateway/gateway.go:57-59`, `:200-201`, `cmd/gateway/main.go:76-77`, `internal/gateway/userhomes.go`: `restoreBackup`, `archiveUser`, `restoreUser`, `:294` (serveHomeControl), `:309` + `:394` (snapshotOwnerOK); `internal/gateway/homes.go`: `exportHome`, `copyHomeArchive`, `snapshotStreamMax` (the cap for a snapshot download and for a restore after gunzip: `EXPORT_MAX_BYTES`, else 64 GiB), `limitedReader`, `:55` (ownedVolume), `:74` (checkHomeOwner); `deploy/docker-compose.mcp.yml:118`.
+Citations: `internal/gateway/backups.go:20-27` (doc comment), `:36` (id regexp), `:46` (Backup), `:52` (backupStore), `:59` (newBackupStore), `:71` (homeDir), `:134` (create), `internal/gateway/gateway.go:57-59`, `:200-201`, `cmd/gateway/main.go:78-79`, `internal/gateway/userhomes.go`: `restoreBackup`, `archiveUser`, `restoreUser`, `:294` (serveHomeControl), `:309` + `:394` (snapshotOwnerOK); `internal/gateway/homes.go`: `exportHome`, `copyHomeArchive`, `snapshotStreamMax` (the cap for a snapshot download and for a restore after gunzip: `EXPORT_MAX_BYTES`, else 64 GiB), `limitedReader`, `:55` (ownedVolume), `:74` (checkHomeOwner); `deploy/docker-compose.mcp.yml:118`.
 
 ## Connected to
 

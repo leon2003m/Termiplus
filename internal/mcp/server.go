@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"termiplus/internal/denylog"
@@ -28,7 +30,8 @@ type Server struct {
 	version string
 	tools   []tool
 	ent     atomic.Pointer[Entitlements]
-	entPath string // where set_entitlements persists; "" makes them read-only
+	entMu   sync.Mutex // one setEntitlements at a time
+	entPath string     // where set_entitlements persists; "" makes them read-only
 	ids     *IdentityStore
 	// dir backs manage_user / manage_group; nil leaves them unconfigured.
 	dir         Directory
@@ -97,11 +100,11 @@ func (s *Server) WithEntitlementsFile(path string) (*Server, error) {
 		return nil, fmt.Errorf("read entitlements %s: %w", path, err)
 	}
 	e, err := ParseEntitlements(data)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = s.validateEntitlements(context.Background(), e)
 	}
-	if err := s.validateEntitlements(context.Background(), e); err != nil {
-		return nil, err
+	if err != nil {
+		return nil, fmt.Errorf("file %s: %w", path, err)
 	}
 	s.ent.Store(e)
 	s.entPath = path
@@ -121,12 +124,17 @@ func (s *Server) validateEntitlements(ctx context.Context, e *Entitlements) erro
 	for _, w := range all {
 		known[w.Name] = true
 	}
+	var unknown []string
 	for name := range e.Workspaces {
 		if !known[name] {
-			return fmt.Errorf("entitlements: unknown workspace %q", name)
+			unknown = append(unknown, strconv.Quote(name))
 		}
 	}
-	return nil
+	if len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	return fmt.Errorf("unknown workspaces %s: the gateway has no policy with that name; remove these entries or correct the names", strings.Join(unknown, ", "))
 }
 
 var errSessionNotFound = errors.New("session not found")
@@ -162,11 +170,14 @@ func (s *Server) filterSessions(p Principal, sessions []Session) []Session {
 }
 
 // setEntitlements validates raw like the file, persists it atomically and
-// only then applies it.
+// only then applies it. Changes run one after the other: otherwise the policy
+// in memory could be another one than the last one on disk.
 func (s *Server) setEntitlements(raw []byte) (*Entitlements, error) {
 	if s.entPath == "" {
 		return nil, errors.New("entitlements are not editable on this server (no MCP_ENTITLEMENTS_FILE)")
 	}
+	s.entMu.Lock()
+	defer s.entMu.Unlock()
 	e, err := ParseEntitlements(raw)
 	if err != nil {
 		return nil, err

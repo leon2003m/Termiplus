@@ -672,3 +672,23 @@ func TestRemoveWaitsForSlowKill(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+func TestHomeQuotaRefusal(t *testing.T) {
+	const refusal = `{"message":"termiplus-sockproxy: home volume \"ot-home-x\" does not carry the configured quota 20G"}`
+	for _, tc := range []struct {
+		name             string
+		status           int
+		body             string
+		quota, forbidden bool
+	}{
+		{"quota", 403, refusal, true, true},
+		{"other refusal", 403, `{"message":"termiplus-sockproxy: image not allowed"}`, false, true},
+		{"not from the allowlist", 500, refusal, false, false},
+	} {
+		c, _ := fake(t, tc.status, tc.body)
+		err := c.Create(bg(), "x", map[string]any{})
+		if errors.Is(err, ErrHomeQuota) != tc.quota || errors.Is(err, ErrForbidden) != tc.forbidden {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,4 +198,73 @@ func TestAuditDenialsCannotRotateOutChanges(t *testing.T) {
 			t.Fatalf("denied entry keeps caller data: args=%d error=%d bytes", len(e.Args), len(e.Error))
 		}
 	}
+}
+
+// A failed rotation must not lose entries: the log goes on in the old file
+// and rotates when the cause is gone.
+func TestAuditSurvivesFailedRotation(t *testing.T) {
+	entry := func(actor string) AuditEntry {
+		return AuditEntry{Time: time.Now(), Actor: actor, Tool: "request_session", Outcome: "ok"}
+	}
+	open := func(t *testing.T) (*AuditLog, string) {
+		path := filepath.Join(t.TempDir(), "audit.log")
+		a, err := OpenAuditLog(path, 100) // one entry per file
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, path
+	}
+	add := func(t *testing.T, a *AuditLog, actor string, want error) {
+		t.Helper()
+		if err := a.Append(entry(actor)); !errors.Is(err, want) {
+			t.Fatalf("entry of %s: %v, want %v", actor, err, want)
+		}
+	}
+	check := func(t *testing.T, path string, want ...string) {
+		t.Helper()
+		entries, err := readAuditFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Actor)
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%s holds %q, want %q", filepath.Base(path), got, want)
+		}
+	}
+
+	t.Run("rename fails", func(t *testing.T) {
+		a, path := open(t)
+		// A directory with content at the target makes the rename fail.
+		if err := os.MkdirAll(filepath.Join(path+".1", "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		add(t, a, "one", nil)
+		add(t, a, "two", errAuditRotation)
+		add(t, a, "three", errAuditRotation)
+		check(t, path, "one", "two", "three")
+		if err := os.RemoveAll(path + ".1"); err != nil {
+			t.Fatal(err)
+		}
+		add(t, a, "four", nil)
+		check(t, path+".1", "one", "two", "three")
+		check(t, path, "four")
+	})
+	t.Run("open fails", func(t *testing.T) {
+		a, path := open(t)
+		add(t, a, "one", nil)
+		a.open = func(string) (*os.File, error) { return nil, os.ErrPermission }
+		add(t, a, "two", errAuditRotation)
+		add(t, a, "three", errAuditRotation)
+		check(t, path+".1", "one", "two", "three")
+		a.open = openAuditFile
+		add(t, a, "four", nil)
+		check(t, path+".1", "one", "two", "three")
+		check(t, path, "four")
+		add(t, a, "five", nil)
+		check(t, path+".1", "four")
+		check(t, path, "five")
+	})
 }

@@ -369,7 +369,7 @@ The shipped desktop policies use 4 CPUs. Docker refuses a container with more CP
 - The files live in the container. They disappear with the container.
 - Docker deletes the container as soon as it stops (`AutoRemove`, forced by the proxy).
 - The same chat keeps its sandbox until the sandbox goes idle. Then the chat gets a fresh sandbox.
-- At `max_per_user`, the gateway deletes the least recently used sandbox of the user that has no open terminal. If all sandboxes are in use, the request fails with HTTP 429 (too many requests).
+- At `max_per_user`, the gateway deletes the least recently used sandbox of the user that has no open terminal and no request in progress. If all sandboxes are in use, the request fails with HTTP 429 (too many requests). If `MAX_RUNNING` does not allow the new sandbox either, the request fails with HTTP 503 and the gateway deletes nothing.
 - Requests without a chat id share one `nochat` sandbox for each user.
 - The file browser of Open WebUI sends the chat id only after the chat is saved (after the first message). In a new chat, the file browser shows the `nochat` sandbox. The first tool call of the model already gets the own sandbox of the chat.
 
@@ -445,9 +445,56 @@ This moves **all** Docker volumes on the host, not only termiplus volumes. Remov
 
 Limits:
 
-- Existing volumes keep no limit. Docker sets the quota only when it creates a volume. To limit an existing home, copy its contents into a new volume. First remove the workspace container. Then remove the old volume.
+- Docker sets the quota only when it creates a volume. An existing home does not get one. See *Homes from before the quota* below.
 - The limit does not cover ephemeral sandboxes. It does not cover the container layer of persistent workspaces (everything outside `/home/user`).
 - `df` inside the workspace shows the whole filesystem, not the quota.
+
+#### Homes from before the quota
+
+If you set or lower `HOME_VOLUME_SIZE` later, some homes do not fit the new value:
+
+| Home volume | What happens |
+|---|---|
+| It has no quota | The socket proxy refuses a new workspace container on it. The user sees "the home of this workspace has no disk quota" |
+| Its quota is larger than `HOME_VOLUME_SIZE` | The proxy refuses it too. The user sees both facts: the quota of the home, and that it is too large |
+| Its quota is smaller or equal | The workspace works. The home keeps its own quota, also when you raise `HOME_VOLUME_SIZE` |
+
+The files are not lost. An existing container still starts, so the error can appear later, when the gateway creates the container again (for example after an update). To make such homes work again at once, set `HOME_VOLUME_SIZE` back to its old value and run `docker compose up -d` with your compose files.
+
+To move a refused home to a volume with the quota, do these steps for each user and home. They need the admin API (see *Back up, restore and delete homes*). `default` is the name of the home here.
+
+1. Tell the user not to open the workspace until you are done. Run `docker system df -v` and compare the size of the home volume with `HOME_VOLUME_SIZE`. If the home is larger, it does not fit. Choose a larger quota or delete files first.
+2. Keep `HOME_VOLUME_SIZE` set. Set `ALLOW_HOME_REMOVE=1` in `deploy/.env`. Run `docker compose up -d` with your compose files.
+3. Stop all writers. Remove the persistent workspace containers of the user. The homes stay. The proxy refuses a new container on the old home, so nothing can write to it now:
+
+   ```sh
+   docker ps -aq --filter label=termiplus.user=<id> --filter label=termiplus.storage=persistent | xargs -r docker rm -f
+   ```
+
+4. Export the home and check the copy. Continue only if this prints `export ok`:
+
+   ```sh
+   code=$(curl -sS -o home.tar.part -w '%{http_code}' -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
+          http://gateway:8080/admin/homes/default/archive) &&
+     [ "$code" = 200 ] && tar -tf home.tar.part >home.list && mv home.tar.part home.tar && echo "export ok"
+   ```
+
+   Read `home.list` and make sure that the files of the user are in it. Keep `home.tar` until the last step. It is the only copy after step 5.
+5. Delete the old home. This cannot be undone:
+
+   ```sh
+   curl --fail-with-body -X DELETE -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" http://gateway:8080/admin/homes/default
+   ```
+
+6. Import the copy. The gateway creates the new home, and the proxy adds the quota:
+
+   ```sh
+   curl --fail-with-body -X PUT --data-binary @home.tar -H "X-Admin-Key: $ADMIN_API_KEY" -H "X-User-Id: <id>" \
+        http://gateway:8080/admin/homes/default/archive
+   ```
+
+   If this fails, the new home is not complete. Correct the cause (often the quota is too small). Then do steps 5 and 6 again with the same `home.tar`.
+7. Run `docker volume ls --filter label=termiplus.user=<id>`. Then run `docker volume inspect` on the home volume. `Options` must show the `size`. Open the workspace and check the files. Only then delete `home.tar`. Set `ALLOW_HOME_REMOVE` back to its old value.
 
 ### Disk quota for everything else (container layer)
 
@@ -631,7 +678,7 @@ There are two ways to read the counts:
 | `KEY_SECRET` / `_FILE` | gateway | Required, at least 32 characters |
 | `POLICIES_FILE` | gateway | One `default` gVisor policy |
 | `DOCKER_API` | gateway | `http://sockproxy:2375` |
-| `IDLE_TIMEOUT` | gateway | `30m`. Set it in `deploy/.env`, for example `IDLE_TIMEOUT=2h`. After this time without use, the gateway stops a persistent workspace (it keeps the container and the home) and deletes a temporary one. An open terminal, desktop or events connection counts as use |
+| `IDLE_TIMEOUT` | gateway | `30m`. Set it in `deploy/.env`, for example `IDLE_TIMEOUT=2h`. After this time without use, the gateway stops a persistent workspace (it keeps the container and the home) and deletes a temporary one. An open terminal, desktop or events connection counts as use. A request in progress, for example a long download, counts too |
 | `MAX_RUNNING` | gateway | `50` running containers in total. `0` means no limit. Set it in `deploy/.env` |
 | `START_TIMEOUT` | gateway | `90s` |
 | `TERMINAL_PORT` | gateway | `8000` |

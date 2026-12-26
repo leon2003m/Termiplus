@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +95,23 @@ const (
 	egressOffline  = "offline"
 )
 
+// activity is the use of one running container. Every instance that describes
+// the same running container shares it, so a request that began before a
+// refresh of the cached instance still counts, and ends, in the right place.
+// A container that was started or created again gets a new one. Guarded by
+// manager.mu.
+type activity struct {
+	lastUsed time.Time
+	requests int // requests in progress (see acquire)
+	conns    int // open WebSocket sessions (terminal and desktop stream)
+}
+
+// busy reports whether the container is in use and must be neither stopped as
+// idle nor evicted.
+func (a *activity) busy() bool { return a.requests > 0 || a.conns > 0 }
+
 type instance struct {
+	*activity
 	previewMu   sync.Mutex
 	previewData []byte
 	previewAt   time.Time
@@ -106,9 +123,7 @@ type instance struct {
 	addr        string // host:port reachable from the gateway
 	key         string // per-container Open Terminal API key
 	ready       bool
-	lastUsed    time.Time
 	startedAt   time.Time
-	conns       int // open WebSocket sessions (terminal and desktop stream)
 	desktop     bool
 	desktopSize string // of the policy the container was checked against
 	// controlSession is the session id of an ephemeral sandbox created through
@@ -155,6 +170,11 @@ type manager struct {
 func (m *manager) lockFor(name string) *sync.Mutex {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.lockForLocked(name)
+}
+
+// lockForLocked is lockFor for a caller that holds m.mu.
+func (m *manager) lockForLocked(name string) *sync.Mutex {
 	l, ok := m.locks[name]
 	if !ok {
 		l = &sync.Mutex{}
@@ -235,6 +255,45 @@ func (m *manager) ensure(ctx context.Context, userID, sessionID, policyName stri
 	return m.detached(ctx, func(dctx context.Context) (*instance, error) {
 		return m.doEnsure(dctx, userID, sessionID, policyName, pol)
 	})
+}
+
+// acquire is ensure for a request that uses the workspace: until release is
+// called, the workspace is neither stopped as idle nor evicted.
+func (m *manager) acquire(ctx context.Context, userID, sessionID, policyName string, pol Policy) (*instance, func(), error) {
+	var gone string
+	for range 5 {
+		inst, err := m.ensure(ctx, userID, sessionID, policyName, pol)
+		if err != nil {
+			return nil, nil, err
+		}
+		if m.reserve(inst) {
+			return inst, func() { m.unreserve(inst) }, nil
+		}
+		// Stopped or evicted right after ensure returned: start it again.
+		gone = inst.name
+	}
+	return nil, nil, fmt.Errorf("container %s was stopped again after each start", gone)
+}
+
+// reserve counts one more request on the container of inst, unless the
+// gateway has given that container up since. Whoever stops or removes an idle
+// container takes it out of m.instances first, under the same mutex.
+func (m *manager) reserve(inst *instance) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur := m.instances[inst.name]; cur == nil || cur.activity != inst.activity {
+		return false
+	}
+	inst.requests++
+	inst.lastUsed = time.Now()
+	return true
+}
+
+func (m *manager) unreserve(inst *instance) {
+	m.mu.Lock()
+	inst.requests--
+	inst.lastUsed = time.Now()
+	m.mu.Unlock()
 }
 
 // detached runs a start with the context and timeout described at ensure.
@@ -335,6 +394,11 @@ func (m *manager) ensureLocked(ctx context.Context, name, userID, sessionID, pol
 	}
 
 	if ct == nil || !ct.State.Running {
+		// The container of the cached instance is gone: what still counts on it
+		// must not count for the new one.
+		m.mu.Lock()
+		delete(m.instances, name)
+		m.mu.Unlock()
 		release, err := m.admit(ctx, name, pol)
 		if err != nil {
 			return nil, err
@@ -374,9 +438,9 @@ func (m *manager) ensureLocked(ctx context.Context, name, userID, sessionID, pol
 		return nil, err
 	}
 	inst.ready = true
-	inst.lastUsed = time.Now()
+	now := time.Now()
 	if ct == nil || !ct.State.Running {
-		inst.startedAt = inst.lastUsed
+		inst.startedAt = now
 	} else {
 		// Adopted after a gateway restart: Docker knows when it started.
 		inst.startedAt = dockerStarted(ct)
@@ -384,8 +448,11 @@ func (m *manager) ensureLocked(ctx context.Context, name, userID, sessionID, pol
 
 	m.mu.Lock()
 	if old := m.instances[name]; old != nil {
-		inst.conns = old.conns
+		inst.activity = old.activity // the same running container
+	} else {
+		inst.activity = &activity{}
 	}
+	inst.lastUsed = now
 	m.instances[name] = inst
 	m.mu.Unlock()
 	return inst, nil
@@ -417,12 +484,12 @@ func (m *manager) admit(ctx context.Context, name string, pol Policy) (func(), e
 	if err != nil {
 		return nil, err
 	}
-	if pol.ephemeral() {
-		if err := m.makeRoomForEphemeral(ctx, list, naming.UserHash(name), pol, name); err != nil {
-			return nil, err
-		}
+	victims, err := m.planRoom(list, name, pol)
+	if err != nil {
+		return nil, err
 	}
-	if err := m.checkCapacity(list, name); err != nil {
+	defer unlockAll(victims)
+	if err := m.evict(ctx, victims); err != nil {
 		return nil, err
 	}
 	if m.pending == nil {
@@ -437,19 +504,29 @@ func (m *manager) admit(ctx context.Context, name string, pol Policy) (func(), e
 }
 
 // checkCapacity counts running containers plus starts in progress (pending,
-// not yet running). Call with admitMu held.
-func (m *manager) checkCapacity(list []dockerapi.ListItem, self string) error {
+// not yet running), without the victims that are about to be removed. A
+// victim that does not run frees no slot. Call with admitMu held.
+func (m *manager) checkCapacity(list []dockerapi.ListItem, self string, victims []victim) error {
 	if m.maxRunning <= 0 {
 		return nil
+	}
+	leaving := map[string]bool{}
+	for _, v := range victims {
+		leaving[v.name] = true
 	}
 	running := 0
 	isRunning := map[string]bool{}
 	for _, c := range list {
-		if c.State == "running" {
+		if c.State != "running" {
+			continue
+		}
+		name := ""
+		if len(c.Names) > 0 {
+			name = strings.TrimPrefix(c.Names[0], "/")
+			isRunning[name] = true
+		}
+		if !leaving[name] {
 			running++
-			if len(c.Names) > 0 {
-				isRunning[strings.TrimPrefix(c.Names[0], "/")] = true
-			}
 		}
 	}
 	for n := range m.pending {
@@ -475,70 +552,122 @@ func (m *manager) idleFor(pol Policy) time.Duration {
 	return m.idle
 }
 
-// makeRoomForEphemeral enforces the per-user cap on ephemeral sandboxes. If
-// the cap is reached, the user's least recently used sandbox without an open
-// terminal session is deleted; if every sandbox is in use, it refuses.
-func (m *manager) makeRoomForEphemeral(ctx context.Context, list []dockerapi.ListItem, userHash string, pol Policy, self string) error {
+// victim is a sandbox that admit deletes to make room. Its name lock is held.
+type victim struct {
+	name   string
+	inst   *instance // nil when this gateway does not know it
+	unlock func()
+}
+
+// planRoom chooses what to delete so that name can start, and refuses when
+// that is not enough. A refusal changes nothing. The chosen sandboxes are the
+// user's least recently used ones without a request or open session; one whose
+// lock is held is in use too. On success they are locked and no longer
+// routable, and the caller removes them. Call with admitMu held.
+func (m *manager) planRoom(list []dockerapi.ListItem, name string, pol Policy) ([]victim, error) {
+	// Under m.mu no request can reserve a sandbox between the choice and the
+	// decision. TryLock never waits, so holding m.mu and admitMu is safe.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var victims []victim
+	var err error
+	if pol.ephemeral() {
+		victims, err = m.pickVictims(list, name, pol)
+	}
+	if err == nil {
+		err = m.checkCapacity(list, name, victims)
+	}
+	if err != nil {
+		unlockAll(victims)
+		return nil, err
+	}
+	for _, v := range victims {
+		delete(m.instances, v.name)
+	}
+	return victims, nil
+}
+
+func unlockAll(victims []victim) {
+	for _, v := range victims {
+		v.unlock()
+	}
+}
+
+// pickVictims enforces the per-user cap on ephemeral sandboxes: it locks and
+// returns those that must go before self can start. Call with admitMu and
+// m.mu held. The caller unlocks them, also with an error.
+func (m *manager) pickVictims(list []dockerapi.ListItem, self string, pol Policy) ([]victim, error) {
 	max := pol.MaxPerUser
 	if max <= 0 {
 		max = 3
 	}
-	var mine []string
+	userHash := naming.UserHash(self)
+	mine := func(n string) bool {
+		return n != self && naming.EphemeralName.MatchString(n) && naming.UserHash(n) == userHash
+	}
+	excess := 1 - max // self needs one place
+	// Sandboxes of this user still being started count too; they are never
+	// evicted (they are in use by the request starting them).
+	for n := range m.pending {
+		if mine(n) {
+			excess++
+		}
+	}
+	var idle []victim
 	for _, c := range list {
 		if len(c.Names) == 0 {
 			continue
 		}
 		n := strings.TrimPrefix(c.Names[0], "/")
-		if n != self && naming.EphemeralName.MatchString(n) && naming.UserHash(n) == userHash && !m.pending[n] {
-			mine = append(mine, n)
+		if !mine(n) || m.pending[n] {
+			continue
+		}
+		excess++
+		if inst := m.instances[n]; inst == nil || !inst.busy() {
+			idle = append(idle, victim{name: n, inst: inst})
 		}
 	}
-	// Sandboxes of this user still being started count too; they are never
-	// evicted (they are in use by the request starting them).
-	starting := 0
-	for n := range m.pending {
-		if n != self && naming.EphemeralName.MatchString(n) && naming.UserHash(n) == userHash {
-			starting++
+	lastUsed := func(v victim) time.Time {
+		if v.inst == nil {
+			return time.Time{} // unknown to this gateway: treat as oldest
+		}
+		return v.inst.lastUsed
+	}
+	sort.SliceStable(idle, func(i, j int) bool { return lastUsed(idle[i]).Before(lastUsed(idle[j])) })
+	var victims []victim
+	for _, v := range idle {
+		if len(victims) >= excess {
+			break
+		}
+		if l := m.lockForLocked(v.name); l.TryLock() {
+			v.unlock = l.Unlock
+			victims = append(victims, v)
 		}
 	}
-	for len(mine)+starting >= max {
-		if len(mine) == 0 {
-			return errUserLimit
-		}
-		victim := ""
-		var oldest time.Time
-		m.mu.Lock()
-		for _, n := range mine {
-			inst := m.instances[n]
-			if inst != nil && inst.conns > 0 {
-				continue
+	if len(victims) < excess {
+		return victims, errUserLimit
+	}
+	return victims, nil
+}
+
+// evict removes the planned victims. When Docker does not confirm a removal,
+// that sandbox and the remaining ones may still exist, so they are registered
+// again and the start fails.
+func (m *manager) evict(ctx context.Context, victims []victim) error {
+	for i, v := range victims {
+		if err := m.docker.Remove(ctx, v.name); err != nil {
+			m.mu.Lock()
+			for _, kept := range victims[i:] {
+				if kept.inst != nil {
+					kept.inst.ready = false // check the container before the next use
+					m.instances[kept.name] = kept.inst
+				}
 			}
-			var used time.Time // unknown to this gateway: treat as oldest
-			if inst != nil {
-				used = inst.lastUsed
-			}
-			if victim == "" || used.Before(oldest) {
-				victim, oldest = n, used
-			}
+			m.mu.Unlock()
+			return fmt.Errorf("make room for a new sandbox: %w", err)
 		}
-		if victim != "" {
-			delete(m.instances, victim)
-		}
-		m.mu.Unlock()
-		if victim == "" {
-			return errUserLimit
-		}
-		if err := m.docker.Remove(ctx, victim); err != nil {
-			return err
-		}
-		log.Printf("deleted %q to make room for a new sandbox", victim)
+		log.Printf("deleted %q to make room for a new sandbox", v.name)
 		m.stats.sandboxesDeleted.Add(1)
-		for i, n := range mine {
-			if n == victim {
-				mine = append(mine[:i], mine[i+1:]...)
-				break
-			}
-		}
 	}
 	return nil
 }
@@ -546,6 +675,7 @@ func (m *manager) makeRoomForEphemeral(ctx context.Context, list []dockerapi.Lis
 func (m *manager) create(ctx context.Context, name, userID, policyName string, pol Policy, cfg string) error {
 	labels := map[string]string{naming.LabelUser: userID, naming.LabelPolicy: policyName}
 	mounts := []map[string]any{}
+	volume := "" // the home; none for an ephemeral sandbox
 	if pol.ephemeral() {
 		labels[naming.LabelStorage] = storageEphemeral
 	} else {
@@ -553,7 +683,7 @@ func (m *manager) create(ctx context.Context, name, userID, policyName string, p
 		if home == "" {
 			home = policyName
 		}
-		volume := naming.Volume(userID, home)
+		volume = naming.Volume(userID, home)
 		// Defense in depth, mirroring the container ownership check above: if a
 		// volume of this name already exists, confirm it belongs to this user
 		// before reusing it. Guards against a 64-bit user-hash collision handing
@@ -611,7 +741,7 @@ func (m *manager) create(ctx context.Context, name, userID, policyName string, p
 		"HostConfig": hostConfig,
 	}
 	if err := m.docker.Create(ctx, name, spec); err != nil {
-		return m.createError(ctx, pol, err)
+		return m.createError(ctx, pol, volume, err)
 	}
 	log.Printf("created %q (policy %q, runtime %q, storage %q)", name, policyName, pol.Runtime, labels[naming.LabelStorage])
 	return nil
@@ -731,7 +861,7 @@ func (m *manager) checkNetwork(ctx context.Context, name string) {
 			userID:    ct.Config.Labels[naming.LabelUser],
 			ephemeral: naming.EphemeralName.MatchString(name),
 			idle:      m.idleFor(pol),
-			lastUsed:  time.Now(),
+			activity:  &activity{lastUsed: time.Now()},
 			startedAt: dockerStarted(ct),
 			desktop:   pol.Desktop,
 		}
@@ -754,7 +884,7 @@ func (m *manager) reap(ctx context.Context) {
 	var victims []string
 	m.mu.Lock()
 	for name, inst := range m.instances {
-		if inst.conns == 0 && now.Sub(inst.lastUsed) > inst.idle {
+		if !inst.busy() && now.Sub(inst.lastUsed) > inst.idle {
 			victims = append(victims, name)
 		}
 	}
@@ -764,7 +894,7 @@ func (m *manager) reap(ctx context.Context) {
 		l.Lock()
 		m.mu.Lock()
 		inst := m.instances[name]
-		still := inst != nil && inst.conns == 0 && time.Since(inst.lastUsed) > inst.idle
+		still := inst != nil && !inst.busy() && time.Since(inst.lastUsed) > inst.idle
 		if still {
 			delete(m.instances, name)
 		}

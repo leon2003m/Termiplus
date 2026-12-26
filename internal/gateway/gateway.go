@@ -429,11 +429,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	inst, err := g.mgr.ensure(r.Context(), userID, sessionID, policyName, pol)
+	inst, release, err := g.mgr.acquire(r.Context(), userID, sessionID, policyName, pol)
 	if err != nil {
 		g.ensureError(w, userID, policyName, err)
 		return
 	}
+	// Deferred: the proxy panics when a transfer breaks off.
+	defer release()
 	g.proxyHTTP(w, r, inst, rest, anySize)
 }
 
@@ -521,9 +523,7 @@ func (g *Gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, inst *instan
 			httpError(w, http.StatusBadGateway, "terminal unavailable")
 		},
 	}
-	g.mgr.touch(inst, 0)
 	rp.ServeHTTP(w, r)
-	g.mgr.touch(inst, 0)
 }
 
 // confineLocation keeps a terminal's redirect inside the terminal. A Location
