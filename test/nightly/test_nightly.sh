@@ -302,6 +302,15 @@ grep -q "test reason" "$T/notified" && ok "notify names the reason" || bad "noti
 # =====================================================================
 # Behaviour tests for the audit fixes
 # =====================================================================
+# running PID: true while the process runs. A zombie is dead: in a CI container
+# PID 1 does not always collect the exit status of orphans, and kill -0 still
+# finds them.
+running() {
+  local stat
+  stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+  stat="${stat##*) }"
+  [ "${stat%% *}" != Z ]
+}
 # --- F1: run_timed kills the whole process group (no --foreground); F14: no lock fd in the child
 rm -f "$T/orphan.pid"
 nightly_fn 'run_timed 1 1 bash -c "sleep 311 & echo \$! >\"$T/orphan.pid\"; wait"' >/dev/null 2>&1
@@ -309,7 +318,7 @@ rc=$?
 sleep 1
 orphan="$(cat "$T/orphan.pid" 2>/dev/null || true)"
 chk "F1 timeout returns 124" 124 "$rc"
-if [ -n "$orphan" ] && ! kill -0 "$orphan" 2>/dev/null; then ok "F1 the child of the command is killed too"
+if [ -n "$orphan" ] && ! running "$orphan"; then ok "F1 the child of the command is killed too"
 else bad "F1 orphan process $orphan survived"; [ -z "$orphan" ] || kill "$orphan" 2>/dev/null; fi
 chk "F14 the child does not inherit lock fd 9" closed \
   "$(nightly_fn 'exec 9>"$T/fd9"; run_timed 5 1 bash -c "[ -e /proc/self/fd/9 ] && echo open || echo closed"')"
@@ -775,7 +784,7 @@ kill "$apipid" 2>/dev/null; wait "$apipid" 2>/dev/null
 chk "SIGTERM: exit 143" 143 "$rc"
 [ "$elapsed" -le 10 ] && ok "SIGTERM: the script ends promptly (${elapsed}s)" || bad "SIGTERM: took ${elapsed}s"
 kid="$(cat "$FR/check.pid" 2>/dev/null || true)"
-if [ -n "$kid" ] && ! kill -0 "$kid" 2>/dev/null; then ok "SIGTERM: the CHECK_CMD child is gone"
+if [ -n "$kid" ] && ! running "$kid"; then ok "SIGTERM: the CHECK_CMD child is gone"
 else bad "SIGTERM: CHECK_CMD child $kid still runs"; [ -z "$kid" ] || kill "$kid" 2>/dev/null; fi
 grep -q 'terminated by a signal' "$T/notified" && ok "SIGTERM notifies" || bad "SIGTERM notification ($(cat "$T/notified" 2>/dev/null))"
 [ ! -e "$FR/work" ] && ok "SIGTERM: worktree cleaned up" || bad "SIGTERM: worktree left"
