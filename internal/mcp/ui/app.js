@@ -750,8 +750,50 @@ async function loadNetpolicy() {
 async function loadAdmin() {
   await loadEntitlements();
   await loadNetpolicy();
+  await loadDeparted();
   await loadAudit();
   $("admin-section").hidden = false;
+}
+
+// loadDeparted lists returned users whose homes are not all restored. The
+// section stays hidden when there are none or the cleanup is not configured.
+async function loadDeparted() {
+  let open = [];
+  try {
+    open = (await api("admin/departed")).departed.filter((e) => e.returned_at);
+  } catch (e) {
+    if (e.status !== 400) status("departed users: " + e.message, true);
+  }
+  $("departed-section").hidden = !open.length;
+  $("departed").replaceChildren(...open.map((e) => {
+    const name = e.username || e.subject;
+    const retry = el("button", { type: "button", text: "Restore again" });
+    const resolve = el("button", { type: "button", text: "Mark as resolved" });
+    const buttons = [retry, resolve];
+    retry.addEventListener("click", () => departedAction("restore", name, buttons));
+    resolve.addEventListener("click", async () => {
+      if (!await confirmAction("Mark the record of " + name + " as resolved? termiplus stops trying to restore these homes. The archived backups stay on the server. Check first that " + name + " has all files.",
+        { title: "Mark as resolved?", accept: "Mark as resolved", danger: true })) return;
+      await departedAction("resolve", name, buttons);
+    });
+    return el("li", {}, [
+      el("strong", { text: name }),
+      el("p", { class: "np-warn", text: e.error || "The restore has not finished." }),
+      el("div", { class: "action-row" }, buttons),
+    ]);
+  }));
+}
+
+async function departedAction(action, name, buttons) {
+  for (const b of buttons) b.disabled = true;
+  status(action === "resolve" ? "Closing the record of " + name + " …" : "Restoring the homes of " + name + " …");
+  try {
+    await api("admin/departed", { method: "POST", body: JSON.stringify({ action: action, username: name }) });
+    done(action === "resolve" ? "Marked the record of " + name + " as resolved." : "Restored the homes of " + name + ".");
+  } catch (e) {
+    status(e.message, true);
+  }
+  await Promise.all([loadDeparted(), loadAudit()]);
 }
 
 async function loadAudit() {

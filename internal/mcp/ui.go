@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -365,14 +366,21 @@ func (u *UI) download(w http.ResponseWriter, r *http.Request, p Principal, rest 
 	}
 	w.WriteHeader(http.StatusOK)
 	// The gateway caps what it sends (EXPORT_MAX_BYTES). This is a second
-	// cap in case that one is off or the gateway misbehaves. When it hits,
-	// the connection is aborted, not ended cleanly, so the client sees a
-	// failed download and not a short archive that looks complete.
-	n, _ := io.Copy(w, io.LimitReader(resp.Body, maxDownloadBytes))
-	if n >= maxDownloadBytes {
-		if _, err := resp.Body.Read(make([]byte, 1)); err == nil {
-			panic(http.ErrAbortHandler)
+	// cap in case that one is off or the gateway misbehaves. When it hits, or
+	// when the gateway's answer breaks off, the connection is aborted, not
+	// ended cleanly, so the client sees a failed download and not a short
+	// archive that looks complete.
+	n, err := io.Copy(w, io.LimitReader(resp.Body, maxDownloadBytes))
+	if err == nil && n >= maxDownloadBytes {
+		if _, err = io.ReadFull(resp.Body, make([]byte, 1)); err == nil {
+			err = errors.New("larger than the download limit")
+		} else if err == io.EOF {
+			err = nil
 		}
+	}
+	if err != nil {
+		log.Printf("home download by %q: %q (connection aborted)", p.UserID, err)
+		panic(http.ErrAbortHandler)
 	}
 }
 

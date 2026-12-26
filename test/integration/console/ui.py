@@ -32,6 +32,7 @@ admin = {
     'entitlements': dict(editable=True, entitlements=dict(default='allow', workspaces=dict(docker=['devs'], gone=['ops']))),
     'netpolicy': dict(dns_entries=[dict(name='files.internal', ip='10.0.0.5')], egress_allow=[]),
     'audit': dict(entries=[]),
+    'departed': dict(departed=[]),
 }
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -254,6 +255,20 @@ for dark in (False,True):
         js('document.querySelector("dialog button[type=submit]").click(); return true')
         wait('return document.querySelector("#status").textContent === "Saved the workspace entitlements."')
         assert posted==[('/ui/api/admin/entitlements',dict(default='allow',workspaces=dict(docker=['devs'],gone=['ops'],shell=['staff'])))], posted
+
+        # A returned user whose homes are not all restored is listed; closing the
+        # record asks first.
+        assert js('return document.querySelector("#departed-section").hidden')
+        posted.clear();admin['departed']=dict(departed=[dict(subject='s1',username='erin',reason='disabled',returned_at=NOW,error='home default exists'),dict(subject='s2',username='zoe',reason='disabled')]);load()
+        wait('return !document.querySelector("#departed-section").hidden && !document.querySelector("#admin-section").hidden')
+        assert js('return document.querySelectorAll("#departed > li").length')==1
+        js('Array.from(document.querySelectorAll("#departed button")).find(b => b.textContent === "Mark as resolved").click(); return true')
+        wait('return !!document.querySelector("dialog[open]")')
+        assert posted==[], posted
+        admin['departed']=dict(departed=[])
+        js('document.querySelector("dialog button[type=submit]").click(); return true')
+        wait('return document.querySelector("#departed-section").hidden')
+        assert posted==[('/ui/api/admin/departed',dict(action='resolve',username='erin'))], posted
 
         # A DNS entry without a rule offers one; the port is left to the admin.
         button='Array.from(document.querySelectorAll("#np-dns button")).find(b => b.textContent === "Allow access")'

@@ -42,7 +42,7 @@ func (h *homeRecorder) WipeHome(context.Context, Principal, string) (json.RawMes
 func (h *homeRecorder) Snapshots(context.Context, Principal, string, string, string, string) (json.RawMessage, error) {
 	return nil, errors.New("not used")
 }
-func (h *homeRecorder) UserHomes(context.Context, string, string) (json.RawMessage, error) {
+func (h *homeRecorder) UserHomes(context.Context, string, string, ...ArchiveRef) (json.RawMessage, error) {
 	return nil, errors.New("not used")
 }
 func (h *homeRecorder) HomeDownload(_ context.Context, p Principal, ws, id string) (*http.Response, error) {

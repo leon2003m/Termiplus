@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,8 +35,17 @@ type HomeBackend interface {
 	Snapshots(ctx context.Context, p Principal, workspace, action, id, prune string) (json.RawMessage, error)
 	// HomeDownload streams the current home (id "") or a snapshot.
 	HomeDownload(ctx context.Context, p Principal, workspace, id string) (*http.Response, error)
-	// UserHomes archives, restores or lists the archived homes of userID.
-	UserHomes(ctx context.Context, userID, action string) (json.RawMessage, error)
+	// UserHomes archives, restores or lists the archived homes of userID. A
+	// restore writes back exactly the given archives, and only where the home
+	// does not exist. With an error, the answer is still returned if there was
+	// one: it says which homes were done.
+	UserHomes(ctx context.Context, userID, action string, restore ...ArchiveRef) (json.RawMessage, error)
+}
+
+// ArchiveRef names one archived backup of one home.
+type ArchiveRef struct {
+	Home   string `json:"home"`
+	Backup string `json:"backup"`
 }
 
 var snapshotIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(-[0-9]{3})?$`)
@@ -48,17 +58,24 @@ func pathSeg(s string) (string, error) {
 }
 
 func (b *GatewayBackend) raw(ctx context.Context, slow bool, method, path, userID string) (json.RawMessage, error) {
+	return b.rawBody(ctx, slow, method, path, userID, nil)
+}
+
+func (b *GatewayBackend) rawBody(ctx context.Context, slow bool, method, path, userID string, body []byte) (json.RawMessage, error) {
 	if slow {
 		ctx2, cancel := context.WithTimeout(ctx, time.Hour)
 		defer cancel()
 		ctx = ctx2
 	}
-	req, err := http.NewRequestWithContext(ctx, method, b.base+"/control/v1/"+path, nil)
+	req, err := http.NewRequestWithContext(ctx, method, b.base+"/control/v1/"+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("X-Control-Key", b.controlKey)
 	req.Header.Set("X-User-Id", userID)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	var out json.RawMessage
 	client := b.client
 	if slow {
@@ -148,16 +165,28 @@ func (b *GatewayBackend) HomeDownload(ctx context.Context, p Principal, workspac
 	return resp, nil
 }
 
-func (b *GatewayBackend) UserHomes(ctx context.Context, userID, action string) (json.RawMessage, error) {
+func (b *GatewayBackend) UserHomes(ctx context.Context, userID, action string, restore ...ArchiveRef) (json.RawMessage, error) {
+	var raw json.RawMessage
+	var err error
 	switch action {
 	case "archive":
-		return b.raw(ctx, true, http.MethodPost, "user/archive", userID)
+		raw, err = b.raw(ctx, true, http.MethodPost, "user/archive", userID)
 	case "restore":
-		return b.raw(ctx, true, http.MethodPost, "user/restore", userID)
+		body, merr := json.Marshal(map[string][]ArchiveRef{"homes": append([]ArchiveRef{}, restore...)})
+		if merr != nil {
+			return nil, merr
+		}
+		raw, err = b.rawBody(ctx, true, http.MethodPost, "user/restore", userID, body)
 	case "list":
-		return b.raw(ctx, false, http.MethodGet, "user/archives", userID)
+		raw, err = b.raw(ctx, false, http.MethodGet, "user/archives", userID)
+	default:
+		return nil, fmt.Errorf("unknown action %q", action)
 	}
-	return nil, fmt.Errorf("unknown action %q", action)
+	var ge *gatewayError
+	if errors.As(err, &ge) {
+		raw = ge.body
+	}
+	return raw, err
 }
 
 // homeBackend returns the backend's HomeBackend side, if it has one.

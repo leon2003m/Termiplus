@@ -210,13 +210,36 @@ Persistent homes are volumes. Termiplus derives them from the user id and the ho
 
 Snapshots and departed-user archives live under the gateway `BACKUP_DIR`. They are not in the MCP data. `make check` covers lifecycle, archives, ownership, role checks and the human/model boundary.
 
+A backup holds only files, folders and links with plain names. If a home has another entry, for example a named pipe or a name with a backslash, the backup is refused. The message names the entry. Remove or rename it and try again. A backup is also refused if the home is larger than `EXPORT_MAX_BYTES` (64 GiB if this is not set).
+
+A restore first checks the whole backup. A damaged backup changes nothing. If the restore itself stops partway, the home can hold a mix of old and restored files. The message then names the backup. The backup stays. Restore it again.
+
+### Departed users who come back
+
+When a departed user is enabled again, termiplus restores the homes that it removed. It uses the archives in the record of that user. It never writes over a home that exists. The record stays open until all these homes are restored. termiplus tries again at every check.
+
+An open record appears in the console under **Homes that were not restored**. The usual cause is that the user started a workspace before the check ran. The user then has a new, almost empty home. Do these steps:
+
+1. Read the message in the record. It names the home and the backup ID.
+2. Ask the user which files they need.
+3. Find the archive. Run this command in the checkout: `sudo find deploy/backups/archived -name '<backup ID>.tar.gz'`. The folder name is the name of the home volume. Two users can have the same backup ID. To see the owner of a volume, run `docker volume inspect <volume name>` and read the label `termiplus.user`.
+4. Download the current home with the [admin API](../README.md#back-up-restore-and-delete-homes-admin-api) before you change it.
+5. Do one of these:
+   - **The user needs only the archived files.** Delete the current home with the admin API. Then select **Restore again**.
+   - **The user needs both.** Unpack the archive with `gunzip -c <file> > home.tar`. Then send `home.tar` with `PUT` in the admin API. Files with the same name are replaced. Then select **Mark as resolved**.
+   - **The user needs only the current files.** Select **Mark as resolved**.
+
+"An archive attempt ended without an answer" means that termiplus does not know if a home was removed. Compare the homes of the user with the archives. Then select **Mark as resolved**.
+
+**Mark as resolved** closes the record. It changes no home and deletes no archive. termiplus then stops its attempts to restore these homes. The audit log records the action.
+
 The human console supports these functions:
 
 - session lifecycle
 - home downloads
 - snapshots
 
-Admins manage entitlements and network policy in the console.
+Admins manage entitlements and network policy in the console. They also see departed users whose homes were not restored.
 
 A user can choose the size of a persistent desktop in the session card. The choice needs a click and, when the workspace runs, a restart, so the pixel coordinates of the agent match the screen. Open programs close and programs installed outside the home folder are lost. Home files stay. A larger size needs a faster connection. When a departed user's homes are archived, the stored sizes are removed.
 

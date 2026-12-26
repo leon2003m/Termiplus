@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"termiplus/internal/hometar"
 	"termiplus/internal/naming"
 )
 
@@ -131,7 +132,7 @@ func FuzzFilterHomeTar(f *testing.F) {
 			if err != nil {
 				t.Fatalf("filter output unreadable: %v", err)
 			}
-			if n, ok := cleanTarName(h.Name); !ok || n != h.Name {
+			if n, ok := hometar.CleanName(h.Name); !ok || n != h.Name {
 				t.Fatalf("unclean name %q", h.Name)
 			}
 			if h.Mode&0o6000 != 0 {
@@ -151,7 +152,7 @@ func FuzzFilterHomeTar(f *testing.F) {
 			case tar.TypeSymlink:
 				symlinks[h.Name] = true
 			case tar.TypeLink:
-				if n, ok := cleanTarName(h.Linkname); !ok || n != h.Linkname || below(h.Linkname) {
+				if n, ok := hometar.CleanName(h.Linkname); !ok || n != h.Linkname || below(h.Linkname) {
 					t.Fatalf("hard link %q -> %q", h.Name, h.Linkname)
 				}
 			default:

@@ -220,6 +220,7 @@ type gatewayError struct {
 	method string
 	status int
 	detail string
+	body   json.RawMessage // the whole answer, if it was JSON; not for callers
 }
 
 func (e *gatewayError) Error() string {
@@ -235,10 +236,14 @@ func decodeGateway(req *http.Request, resp *http.Response, out any) error {
 		// Only the gateway's own JSON detail goes back to the caller. Any
 		// other body (a router or proxy page) is replaced by the status text.
 		msg := http.StatusText(resp.StatusCode)
+		var body json.RawMessage
+		if json.Valid(data) {
+			body = data
+		}
 		if json.Unmarshal(data, &e) == nil && e.Detail != "" {
 			msg = e.Detail
 		}
-		return &gatewayError{method: req.Method, status: resp.StatusCode, detail: msg}
+		return &gatewayError{method: req.Method, status: resp.StatusCode, detail: msg, body: body}
 	}
 	if out != nil && len(data) > 0 {
 		return json.Unmarshal(data, out)

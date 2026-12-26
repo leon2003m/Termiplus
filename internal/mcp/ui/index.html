@@ -70,6 +70,11 @@
       <button id="np-discard" type="button" disabled>Discard changes</button>
       <span id="np-dirty" class="np-warn" role="status"></span>
     </div>
+    <div id="departed-section" hidden>
+      <h3>Homes that were not restored</h3>
+      <p class="hint">These users are back, but termiplus could not restore all their homes. termiplus never writes over a home that exists. It tries again at every check. Check the homes and the archived backups before you mark a record as resolved.</p>
+      <ul id="departed"></ul>
+    </div>
     <h3>Audit log</h3>
     <p class="hint">The newest changes made through chat or this console: sessions, entitlements, network policy and group membership.</p>
     <div class="audit-wrap"><table id="audit"><thead><tr><th>Time (UTC)</th><th>Who</th><th>Action</th><th>Result</th></tr></thead><tbody></tbody></table></div>

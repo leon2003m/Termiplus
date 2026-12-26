@@ -3,9 +3,17 @@ package sockproxy
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/json"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"termiplus/internal/naming"
 )
 
 type entry struct {
@@ -104,5 +112,45 @@ func TestFilterHomeTarRefuses(t *testing.T) {
 		if _, ok := err.(*denial); !ok {
 			t.Errorf("%s: want a denial, got %T %v", name, err, err)
 		}
+	}
+}
+
+// The daemon answers 200 and then breaks off: the proxy must abort its own
+// answer too, or the gateway takes the part for the whole home.
+func TestArchiveStreamAbortsWithTheDaemon(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sp") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ln, err := net.Listen("unix", filepath.Join(dir, "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := naming.Archive("u1", "default")
+	daemon := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/json") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": helperID, "Name": "/" + name, "Config": map[string]any{"Labels": managed}})
+			return
+		}
+		_, _ = w.Write(mkTar(t, reg("user/a", "1")).Bytes()[:1024])
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	})}
+	go daemon.Serve(ln)
+	defer daemon.Close()
+	p := New(testRules, filepath.Join(dir, "d.sock"), "")
+	srv := httptest.NewServer(p)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/containers/" + name + "/archive?path=/home/user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if b, err := io.ReadAll(resp.Body); err == nil {
+		t.Fatalf("the cut archive ended cleanly after %d bytes", len(b))
+	}
+	if n := p.failed.Load(); n != 1 {
+		t.Fatalf("failed calls counted: %d", n)
 	}
 }

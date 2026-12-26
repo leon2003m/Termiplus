@@ -12,26 +12,48 @@ import (
 )
 
 // fakeHomes is a HomeBackend that records the user-home calls and can fail
-// them. It reuses the stub backend for everything else.
+// them. By default it archives and removes the one home "default" and restores
+// what it is asked to. It reuses the stub backend for everything else.
 type fakeHomes struct {
 	*StubDevBackend
 	mu    sync.Mutex
 	calls []string        // "<user id>:<action>"
 	fail  map[string]bool // user ids whose UserHomes call fails
+	// answer, when set, replaces the default behaviour.
+	answer func(userID, action string, refs []ArchiveRef) (json.RawMessage, error)
+	refs   [][]ArchiveRef // of the restore calls
 }
 
 func newFakeHomes() *fakeHomes {
 	return &fakeHomes{StubDevBackend: NewStubDevBackend("https://gw.example"), fail: map[string]bool{}}
 }
 
-func (f *fakeHomes) UserHomes(_ context.Context, userID, action string) (json.RawMessage, error) {
+func (f *fakeHomes) UserHomes(_ context.Context, userID, action string, refs ...ArchiveRef) (json.RawMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, userID+":"+action)
 	if f.fail[userID] {
 		return nil, errors.New("gateway refused " + userID)
 	}
-	return json.RawMessage(`{"ok":true}`), nil
+	if action == "restore" {
+		f.refs = append(f.refs, refs)
+	}
+	if f.answer != nil {
+		return f.answer(userID, action, refs)
+	}
+	if action == "restore" {
+		return restoreAnswer("restored", refs...), nil
+	}
+	return json.RawMessage(`{"homes":[{"home":"default","backup":"20261101T120000Z","removed":true}]}`), nil
+}
+
+func restoreAnswer(status string, refs ...ArchiveRef) json.RawMessage {
+	homes := []map[string]string{}
+	for _, r := range refs {
+		homes = append(homes, map[string]string{"home": r.Home, "backup": r.Backup, "status": status})
+	}
+	raw, _ := json.Marshal(map[string]any{"homes": homes})
+	return raw
 }
 
 func (f *fakeHomes) called() []string {
@@ -173,7 +195,9 @@ func TestCheckDepartedEmptyListingKeepsKnownSubjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.dir.users = nil
-	f.check(t)
+	if err := f.s.CheckDeparted(context.Background()); err == nil {
+		t.Fatal("an empty listing must be an error")
+	}
 	if got := f.store.list(); len(got) != 0 {
 		t.Fatalf("an empty listing must not mark anyone as deleted: %+v", got)
 	}
@@ -344,7 +368,7 @@ func TestDepartedStoreCorruptFile(t *testing.T) {
 func TestManageDepartedGates(t *testing.T) {
 	f := newDepartedFixture(t)
 	// Non-admin: denied for every action, nothing reaches the backend.
-	for _, action := range []string{"list", "archive", "restore"} {
+	for _, action := range []string{"list", "archive", "restore", "resolve"} {
 		resp := consoleToolCall(t, f.s, "user-tok", "manage_departed", map[string]any{"action": action, "username": "erin", "_confirmed": true})
 		if resp.Error == nil || resp.Error.Code != codeForbidden {
 			t.Fatalf("%s as non-admin: %+v", action, resp.Error)
@@ -360,7 +384,7 @@ func TestManageDepartedGates(t *testing.T) {
 		t.Fatalf("archive_after = %q", list.ArchiveAfter)
 	}
 	// Archive and restore need confirmation.
-	for _, action := range []string{"archive", "restore"} {
+	for _, action := range []string{"archive", "restore", "resolve"} {
 		resp := consoleToolCall(t, f.s, "admin-tok", "manage_departed", map[string]any{"action": action, "username": "erin"})
 		if resp.Error == nil || resp.Error.Code != codeConfirmRequired {
 			t.Fatalf("%s without confirmation: %+v", action, resp.Error)

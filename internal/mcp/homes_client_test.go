@@ -255,7 +255,7 @@ func (h *homeStub) Snapshots(_ context.Context, _ Principal, _, action, _, prune
 func (h *homeStub) HomeDownload(context.Context, Principal, string, string) (*http.Response, error) {
 	return nil, nil
 }
-func (h *homeStub) UserHomes(context.Context, string, string) (json.RawMessage, error) {
+func (h *homeStub) UserHomes(context.Context, string, string, ...ArchiveRef) (json.RawMessage, error) {
 	return nil, nil
 }
 

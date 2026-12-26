@@ -321,7 +321,11 @@ func (p *Proxy) forwardStream(w http.ResponseWriter, r *http.Request, method, p2
 	}
 	w.WriteHeader(resp.StatusCode)
 	if _, err := io.Copy(w, resp.Body); err != nil {
-		log.Printf("copy archive: %q", err)
+		// The status is already sent. A normal return would end the response
+		// cleanly, and the gateway would take a cut archive for a whole one.
+		log.Printf("copy archive: %q (connection aborted)", err)
+		p.failed.Add(1)
+		panic(http.ErrAbortHandler)
 	}
 	return nil
 }

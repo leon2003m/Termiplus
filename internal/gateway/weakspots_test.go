@@ -240,7 +240,10 @@ func TestAdminExportStreamCutAtCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err == nil {
+		t.Fatal("the cut stream ended cleanly")
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("export status %d, want a 200 stream that is cut", resp.StatusCode)
 	}
@@ -266,8 +269,8 @@ func TestAdminExportStreamCutAtCap(t *testing.T) {
 	h.noHelpersLeft(t)
 }
 
-// If Docker sends an empty archive, the handler still answers 200 with the tar
-// headers and no body. (Docker always sends a tar, so this is a defensive path.)
+// An empty answer from Docker is not a tar: the download fails and does not
+// pass for an empty home.
 func TestAdminExportEmptyArchive(t *testing.T) {
 	h := homesHarness(t, false)
 	vol := naming.Volume("alice", "default")
@@ -296,8 +299,7 @@ func TestAdminExportEmptyArchive(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/admin/homes/default/archive", nil)
 	h.g.exportHome(rec, req, "alice", "default")
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/x-tar" ||
-		rec.Header().Get("Content-Disposition") != `attachment; filename="home-default.tar"` || rec.Body.Len() != 0 {
+	if rec.Code != http.StatusBadGateway || rec.Header().Get("Content-Disposition") != "" || !strings.Contains(rec.Body.String(), "could not read the home") {
 		t.Fatalf("empty export: %d %v %q", rec.Code, rec.Header(), rec.Body.String())
 	}
 	mu.Lock()

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"termiplus/internal/dockerapi"
 	"termiplus/internal/naming"
@@ -23,6 +24,8 @@ import (
 var (
 	errNoBackups     = errors.New("backups are not configured on this gateway (no BACKUP_DIR)")
 	errNotPersistent = errors.New("temporary workspaces have no home")
+	// errBadBackup: a stored backup failed the check before a restore.
+	errBadBackup = errors.New("damaged or unreadable backup")
 	// errHomeRemoveOff: the factory reset needs the socket proxy to allow
 	// deleting a home volume, which is off unless ALLOW_HOME_REMOVE=1.
 	errHomeRemoveOff = errors.New("factory reset is disabled on this deployment (ALLOW_HOME_REMOVE is not set to 1); nothing was changed")
@@ -136,23 +139,25 @@ func (g *Gateway) wipeHome(ctx context.Context, userID, name string) (*sessionIn
 	}
 	// The mandatory snapshot must be a CONSISTENT recovery point, since the
 	// home is about to be destroyed: a half-written export is worse than none.
-	// lockHome stops every container on the home and holds their locks across
-	// the export, so nothing writes while it is taken. Writes made after the
-	// snapshot are discarded by the wipe anyway, so releasing before removeHome
-	// (which re-locks) is safe and avoids re-entrant locking. If anything
-	// fails from here on, the workspaces that were running are started again.
+	// lockHomeTracked stops every container on the home, and its locks are held
+	// until the home is gone, so nothing starts and writes between the snapshot
+	// and the removal. If anything fails from here on, the workspaces that were
+	// running are started again.
 	unlock, stopped, err := g.mgr.lockHomeTracked(ctx, userID, home)
 	if err != nil {
 		g.mgr.restartPolicies(ctx, userID, stopped)
 		return nil, Backup{}, err
 	}
 	snap, serr := g.snapshot(ctx, userID, ws, "")
-	unlock()
+	if serr == nil {
+		err = g.mgr.removeHomeLocked(ctx, userID, home)
+	}
+	unlock() // restartPolicies and ensure take the locks themselves
 	if serr != nil {
 		g.mgr.restartPolicies(ctx, userID, stopped)
 		return nil, Backup{}, fmt.Errorf("home not wiped, the mandatory snapshot failed: %w", serr)
 	}
-	if err := g.mgr.removeHome(ctx, userID, home); err != nil {
+	if err != nil {
 		g.mgr.restartPolicies(ctx, userID, stopped)
 		if errors.Is(err, dockerapi.ErrForbidden) {
 			// The proxy's setting differs from the gateway's. The snapshot
@@ -183,13 +188,16 @@ func (g *Gateway) snapshot(ctx context.Context, userID, ws, prune string) (Backu
 		return Backup{}, err
 	}
 	return g.backups.create(kindSnapshot, naming.Volume(userID, home), prune, func(w io.Writer) error {
-		return g.mgr.exportHome(ctx, userID, home, w)
+		return g.mgr.exportBackup(ctx, userID, home, w)
 	})
 }
 
 // restoreBackup extracts one stored backup into the user's home. It returns the
-// policies whose running workspace it stopped (see importHome).
-func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id string) ([]string, error) {
+// policies whose running workspace it stopped (see importHome). The whole file
+// is checked first: a backup that is damaged, too large or holds an entry that
+// cannot be restored changes nothing and stops no workspace. onlyAbsent: see
+// putHome.
+func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id string, onlyAbsent bool) ([]string, error) {
 	f, err := g.backups.open(kind, naming.Volume(userID, home), id)
 	if err != nil {
 		return nil, err
@@ -197,14 +205,50 @@ func (g *Gateway) restoreBackup(ctx context.Context, userID, home, kind, id stri
 	defer f.Close()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		return nil, fmt.Errorf("backup %s: %w", id, err)
+		return nil, fmt.Errorf("%w: %w", errBadBackup, err)
+	}
+	limit := g.mgr.snapshotStreamMax()
+	var ue *unrestorableError
+	// This reads to the end of the file, where gzip checks its checksum.
+	switch err := copyBackup(io.Discard, zr, limit); {
+	case errors.Is(err, errExportTooLarge):
+		return nil, errSnapshotTooLarge
+	case errors.As(err, &ue):
+		return nil, err
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", errBadBackup, err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	if err := zr.Reset(f); err != nil {
+		return nil, fmt.Errorf("%w: %w", errBadBackup, err)
 	}
 	// A gzip bomb must not fill the home volume or hold the helper for long:
 	// the decompressed stream has the same cap as an export.
-	return g.mgr.importHome(ctx, userID, home, &limitedReader{r: zr, n: g.mgr.snapshotStreamMax()})
+	return g.mgr.putHome(ctx, userID, home, &limitedReader{r: zr, n: limit}, onlyAbsent)
 }
 
-// ArchivedHome is the outcome for one home in archiveUser / restoreUser.
+// restoreErrorText is the user-safe text for a failed restore of backup id.
+func restoreErrorText(err error, id string) string {
+	var ue *unrestorableError
+	switch {
+	case errors.Is(err, errPartialRestore):
+		return fmt.Sprintf("the restore of backup %s stopped partway: %s. The backup is kept; restore it again", id, errPartialRestore)
+	case errors.Is(err, errNoBackup):
+		return "backup " + id + " does not exist"
+	case errors.Is(err, errSnapshotTooLarge):
+		return errSnapshotTooLarge.Error() + "; the home was not changed"
+	case errors.As(err, &ue):
+		return ue.Error() + "; the home was not changed"
+	case errors.Is(err, errBadBackup):
+		return "backup " + id + " is damaged or cannot be read; the home was not changed"
+	}
+	return errInternalText
+}
+
+// ArchivedHome is the outcome for one home in archiveUser. The MCP server keeps
+// those with Removed as receipts and sends them back to restore the homes.
 type ArchivedHome struct {
 	Home    string `json:"home"`
 	Backup  string `json:"backup,omitempty"`
@@ -215,29 +259,21 @@ type ArchivedHome struct {
 // archiveUser stores every home of the user as an archived backup, then
 // deletes all their containers and, where the socket proxy allows it
 // (ALLOW_HOME_REMOVE=1), the homes. A home whose backup fails is left alone.
+// The result is never nil, also with an error: it lists what was done so far.
 func (g *Gateway) archiveUser(ctx context.Context, userID string) ([]ArchivedHome, error) {
-	if g.backups == nil {
-		return nil, errNoBackups
-	}
 	out := []ArchivedHome{}
+	if g.backups == nil {
+		return out, errNoBackups
+	}
 	for _, home := range g.mgr.homeNames() {
 		if _, err := g.mgr.ownedVolume(ctx, userID, home); errors.Is(err, errNoHome) {
 			continue
 		} else if err != nil {
 			return out, err
 		}
-		b, err := g.backups.create(kindArchived, naming.Volume(userID, home), "", func(w io.Writer) error {
-			return g.mgr.exportHome(ctx, userID, home, w)
-		})
+		res, err := g.archiveHome(ctx, userID, home)
 		if err != nil {
 			return out, fmt.Errorf("archive home %s: %w", home, err)
-		}
-		res := ArchivedHome{Home: home, Backup: b.ID}
-		if err := g.mgr.removeHome(ctx, userID, home); err != nil {
-			res.Note = "archived, but the home was kept: " + errInternalText
-			log.Printf("archive %q/%q: %q", userID, home, err)
-		} else {
-			res.Removed = true
 		}
 		out = append(out, res)
 	}
@@ -254,33 +290,92 @@ func (g *Gateway) archiveUser(ctx context.Context, userID string) ([]ArchivedHom
 	return out, nil
 }
 
-// RestoredHome is the outcome for one home in restoreUser.
-type RestoredHome struct {
+// archiveHome archives and removes one home. It stops the home's workspaces
+// first and holds their locks until the home is gone, so the archive holds
+// everything that was written. After a failed backup the workspaces stay
+// stopped (the user has left); they start on their next use.
+func (g *Gateway) archiveHome(ctx context.Context, userID, home string) (ArchivedHome, error) {
+	unlock, _, err := g.mgr.lockHomeTracked(ctx, userID, home)
+	if err != nil {
+		return ArchivedHome{}, err
+	}
+	defer unlock()
+	b, err := g.backups.create(kindArchived, naming.Volume(userID, home), "", func(w io.Writer) error {
+		return g.mgr.exportBackup(ctx, userID, home, w)
+	})
+	if err != nil {
+		return ArchivedHome{}, err
+	}
+	res := ArchivedHome{Home: home, Backup: b.ID, Removed: true}
+	if err := g.mgr.removeHomeLocked(ctx, userID, home); err != nil {
+		log.Printf("archive %q/%q: %q", userID, home, err)
+		// Docker may have deleted the volume although its answer was lost.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if _, verr := g.mgr.ownedVolume(cctx, userID, home); !errors.Is(verr, errNoHome) {
+			res.Removed = false
+			res.Note = "archived, but the home was kept: " + errInternalText
+		}
+	}
+	return res, nil
+}
+
+// ArchiveRef names one archived backup of one home, as archiveUser reported it.
+type ArchiveRef struct {
 	Home   string `json:"home"`
 	Backup string `json:"backup"`
 }
 
-// restoreUser puts the newest archived backup of each home back.
-func (g *Gateway) restoreUser(ctx context.Context, userID string) ([]RestoredHome, error) {
-	if g.backups == nil {
-		return nil, errNoBackups
-	}
+// RestoredHome is the outcome for one home in restoreUser.
+type RestoredHome struct {
+	Home   string `json:"home"`
+	Backup string `json:"backup"`
+	Status string `json:"status"` // restored, kept or failed
+	Note   string `json:"note,omitempty"`
+}
+
+const (
+	homeRestored = "restored"
+	homeKept     = "kept" // the home exists: nothing was written
+	homeFailed   = "failed"
+)
+
+// restoreUser puts the given archived backups back, in order. It writes only
+// homes that do not exist: an existing home may hold newer files. Every item
+// is tried and reported; the error is the first failure.
+func (g *Gateway) restoreUser(ctx context.Context, userID string, refs []ArchiveRef) ([]RestoredHome, error) {
 	out := []RestoredHome{}
-	for _, home := range g.mgr.homeNames() {
-		list, err := g.backups.list(kindArchived, naming.Volume(userID, home))
-		if err != nil {
-			return out, err
-		}
-		if len(list) == 0 {
-			continue
-		}
-		// A departed user's workspaces are not started again.
-		if _, err := g.restoreBackup(ctx, userID, home, kindArchived, list[0].ID); err != nil {
-			return out, fmt.Errorf("restore home %s: %w", home, err)
-		}
-		out = append(out, RestoredHome{Home: home, Backup: list[0].ID})
+	if g.backups == nil {
+		return out, errNoBackups
 	}
-	return out, nil
+	var firstErr error
+	for _, ref := range refs {
+		res := RestoredHome{Home: ref.Home, Backup: ref.Backup, Status: homeRestored}
+		if err := g.restoreArchived(ctx, userID, ref); errors.Is(err, errHomeExists) {
+			res.Status, res.Note = homeKept, errHomeExists.Error()+" and was not changed"
+		} else if err != nil {
+			log.Printf("restore %q/%q from %q: %q", userID, ref.Home, ref.Backup, err)
+			res.Status, res.Note = homeFailed, restoreErrorText(err, ref.Backup)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("restore home %s: %w", ref.Home, err)
+			}
+		}
+		out = append(out, res)
+	}
+	return out, firstErr
+}
+
+func (g *Gateway) restoreArchived(ctx context.Context, userID string, ref ArchiveRef) error {
+	if len(g.mgr.policiesForHome(ref.Home)) == 0 {
+		return fmt.Errorf("no persistent policy uses home %q", ref.Home)
+	}
+	// An early check only, to skip reading the archive; putHome decides.
+	if _, err := g.mgr.ownedVolume(ctx, userID, ref.Home); err == nil {
+		return errHomeExists
+	}
+	// A departed user's workspaces are not started again.
+	_, err := g.restoreBackup(ctx, userID, ref.Home, kindArchived, ref.Backup, true)
+	return err
 }
 
 // serveHomeControl handles the control-API paths below workspaces/<ws>/home/:
@@ -299,6 +394,7 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 	}
 	volume := naming.Volume(userID, home)
 	parts := strings.Split(rest, "/")
+	var unrestorable *unrestorableError
 	switch {
 	case rest == "archive" && r.Method == http.MethodGet:
 		g.exportHome(w, r, userID, home)
@@ -328,6 +424,9 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 			httpError(w, http.StatusRequestEntityTooLarge, "the home is larger than the export limit (EXPORT_MAX_BYTES); large sparse files count at their full size")
 		case errors.Is(err, errExportBusy):
 			httpError(w, http.StatusTooManyRequests, errExportBusy.Error())
+		case errors.As(err, &unrestorable):
+			log.Printf("snapshot %q/%q: %q", userID, home, err)
+			httpError(w, http.StatusUnprocessableEntity, "no snapshot was taken: "+unrestorable.Error())
 		case err != nil:
 			log.Printf("snapshot %q/%q: %q", userID, home, err)
 			httpError(w, http.StatusBadGateway, "could not take the snapshot")
@@ -350,7 +449,11 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		}
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="home-%s-%s.tar.gz"`, home, parts[1]))
-		_, _ = io.Copy(w, io.LimitReader(f, g.mgr.snapshotStreamMax()))
+		if _, err := io.Copy(w, io.LimitReader(f, g.mgr.snapshotStreamMax())); err != nil {
+			// The status is sent: only an aborted connection shows the failure.
+			log.Printf("download snapshot %q of %q/%q: %q (connection aborted)", parts[1], userID, home, err)
+			panic(http.ErrAbortHandler)
+		}
 	case len(parts) == 2 && parts[0] == "snapshots" && r.Method == http.MethodDelete:
 		if err := g.backups.remove(kindSnapshot, volume, parts[1]); err != nil {
 			httpError(w, http.StatusNotFound, "no such snapshot")
@@ -358,7 +461,7 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "restore" && r.Method == http.MethodPost:
-		stopped, err := g.restoreBackup(r.Context(), userID, home, kindSnapshot, parts[1])
+		stopped, err := g.restoreBackup(r.Context(), userID, home, kindSnapshot, parts[1], false)
 		// Start again what this restore stopped, also after a failure, and
 		// nothing else: the user may not be allowed to start a workspace.
 		restarted := true
@@ -374,7 +477,7 @@ func (g *Gateway) serveHomeControl(w http.ResponseWriter, r *http.Request, userI
 			httpError(w, http.StatusRequestEntityTooLarge, errSnapshotTooLarge.Error())
 		case err != nil:
 			log.Printf("restore %q of %q/%q: %q", parts[1], userID, home, err)
-			httpError(w, http.StatusBadGateway, "could not restore the snapshot")
+			httpError(w, http.StatusBadGateway, "could not restore the snapshot: "+restoreErrorText(err, parts[1]))
 		default:
 			log.Printf("restored snapshot %q of %q/%q", parts[1], userID, home)
 			res := map[string]any{"restored": parts[1], "home": home}

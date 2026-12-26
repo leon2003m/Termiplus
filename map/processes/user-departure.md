@@ -1,7 +1,7 @@
 ---
 type: process
 status: verified
-verified: 2026-11-04 (native integration)
+verified: 2026-12-26 @ working tree
 consumes: [../objects/identity/directory.md, ../objects/identity/identity-store.md, ../objects/workspaces/home-volume.md]
 produces: [../objects/control-plane/departed.md, ../objects/storage/backup.md, ../objects/control-plane/audit-log.md]
 ---
@@ -12,23 +12,23 @@ A user who leaves Keycloak (disabled or deleted) has their homes archived after 
 
 ## Input → Movement → Output
 
-On a timer, the MCP server lists all Keycloak users. Newly disabled users, and subjects known to the IdentityStore that are missing from Keycloak, become departed entries with a start time. Entries older than `MCP_DEPARTED_AFTER` are archived. For each of the subject's gateway user ids, the gateway tars every home into `BACKUP_DIR/archived/`. It then removes the home (only if the sockproxy allows it) and all of the user's containers. A re-enabled user is restored from the newest archive of each home.
+On a timer, the MCP server lists all Keycloak users. Newly disabled users, and subjects known to the IdentityStore that are missing from Keycloak, become departed entries with a start time. Entries older than `MCP_DEPARTED_AFTER` are archived. For each of the subject's gateway user ids, the gateway tars every home into `BACKUP_DIR/archived/`. It then removes the home (only if the sockproxy allows it) and all of the user's containers. For a re-enabled user, the removed homes are restored from the archives recorded in the entry, but only where no home exists.
 
 ## Why this shape
 
-Deletion is irreversible and Keycloak can be briefly wrong, so departure only starts a timer. A failed or empty user listing aborts the round instead of marking everyone departed. Archiving happens before removal. A home whose backup fails is never removed, and the run stops with an error. Home removal also needs `ALLOW_HOME_REMOVE=1` in the sockproxy, so a deployment can keep homes even after archiving. Every automatic action is audited with actor `termiplus`.
+Deletion is irreversible and Keycloak can be briefly wrong, so departure only starts a timer. A failed or empty user listing aborts the round instead of marking everyone departed. Archiving happens before removal. A home whose backup fails is never removed, and the run stops with an error. The home's workspaces are stopped before the backup and locked until the home is gone, so no write is lost. On return an existing home is never written: it may hold newer files. Home removal also needs `ALLOW_HOME_REMOVE=1` in the sockproxy, so a deployment can keep homes even after archiving. Every automatic action is audited with actor `termiplus`.
 
 ## Steps
 
-1. `RunDeparted` runs every `MCP_DEPARTED_INTERVAL`, one run at a time: `internal/mcp/departed.go:104`, `cmd/mcp/main.go:140-149`.
-2. `CheckDeparted`: list users, and on error stop. Record `disabled`. Delete the entries of users who came back. Record `deleted` only for a non-empty listing. Collect due entries: `departed.go:134-207`.
-3. Back: restore via `userHomes(…, "restore")` with an audit entry: `departed.go:195-199`, `:216`.
-4. Due: `archiveDeparted` → `userHomes(…, "archive")` for each id from `gatewayUserIDs` (Open WebUI id and subject): `departed.go:120`, `:234`.
-5. Gateway control API `POST user/archive` / `user/restore`: `internal/gateway/control.go:129`, `:143`; error text redacted by `homesErrorText`.
-6. `archiveUser`: for each persistent home, back it up as `archived`, then `removeHome`; then remove every container of the user: `internal/gateway/userhomes.go:215-259`.
+1. `RunDeparted` runs every `MCP_DEPARTED_INTERVAL`, one run at a time: `internal/mcp/departed.go`, `cmd/mcp/main.go`.
+2. `CheckDeparted`: list users, and stop on an error or an empty listing. Record `disabled` and `deleted`. For users who are back: delete the entry if no archive was tried, else set `returned_at`. Collect due entries, never of an enabled user.
+3. Back: `restoreDeparted` sends the open receipts of each recorded user id to the gateway. The entry is deleted when all are `restored`. Otherwise it stays with the error and the next run tries again.
+4. Due: `archiveDeparted` calls the gateway for each id from `gatewayUserIDs` (Open WebUI id and subject). It writes `unconfirmed` first and merges the answer, also the `homes` of a 502 (`GatewayBackend.UserHomes`).
+5. Gateway control API `POST user/archive`, and `POST user/restore` with `{"homes":[{"home","backup"}]}`: `internal/gateway/control.go` (serveControl); error text redacted by `homesErrorText` and `restoreErrorText`.
+6. `archiveUser` → `archiveHome` per persistent home: lock and stop its workspaces, back it up as `archived`, remove it with `removeHomeLocked`, unlock. Then remove every container of the user: `internal/gateway/userhomes.go`.
    `user/archive` first removes the user's stored desktop sizes. If that fails it answers 502 and archives nothing, so the entry stays without `ArchivedAt` and the next run retries.
-7. `restoreUser` restores the newest archived backup per home: `userhomes.go:261`.
-8. Admins can force, list or restore with `manage_departed`: `departed.go:261`, `:310`.
+7. `restoreUser` reports each home as `restored`, `kept` (it exists) or `failed`. The absence check is under the home's locks (`putHome`). A failed extraction leaves a home, which is `kept` from then on.
+8. Admins can force, list, restore or resolve with `manage_departed`; `resolveDeparted` closes an open return without touching a home. Procedure: `docs/mcp.md`.
 
 ## If you change this
 
