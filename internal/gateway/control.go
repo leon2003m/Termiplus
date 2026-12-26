@@ -296,6 +296,8 @@ func homesErrorText(err error) string {
 		return errExportTooLarge.Error()
 	case errors.As(err, &ue):
 		return ue.Error()
+	case errors.Is(err, errRemovalUnknown):
+		return errRemovalUnknown.Error()
 	}
 	return errInternalText
 }

@@ -125,7 +125,14 @@ func (g *Gateway) serveHomes(w http.ResponseWriter, r *http.Request, rest string
 	case sub == "archive" && r.Method == http.MethodPut:
 		if _, err := g.mgr.importHome(r.Context(), userID, home, r.Body); err != nil {
 			log.Printf("admin: import home %q of %q: %q", home, userID, err)
-			httpError(w, http.StatusBadGateway, "could not restore the home")
+			msg := "could not restore the home"
+			for _, known := range []error{errHomeIncomplete, errNewHomeRemoved, errPartialRestore} {
+				if errors.Is(err, known) {
+					msg += ": " + known.Error()
+					break
+				}
+			}
+			httpError(w, http.StatusBadGateway, msg)
 			return
 		}
 		log.Printf("admin: restored home %q of %q", home, userID)

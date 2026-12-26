@@ -17,9 +17,10 @@ import (
 
 // filterHomeTar copies the tar stream in to out. The rules for its entries are
 // in hometar.Checker, which the gateway shares. A refused entry ends the
-// stream with a denial; entries before it have already been passed on.
+// stream with a denial, and so does a missing end marker; entries before it have
+// already been passed on.
 func filterHomeTar(in io.Reader, out io.Writer) error {
-	tr := tar.NewReader(in)
+	tr := tar.NewReader(hometar.NeedMore(in))
 	tw := tar.NewWriter(out)
 	var rules hometar.Checker
 	for {

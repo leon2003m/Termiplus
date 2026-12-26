@@ -370,6 +370,48 @@ class OpenWebUIUserHeaders(unittest.TestCase):
         self.assertEqual(HeaderRecorder.seen, [])
 
 
+class Redirector(http.server.BaseHTTPRequestHandler):
+    code = 302
+    target = ""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(Redirector.code)
+        self.send_header("Location", Redirector.target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+class Elsewhere(HeaderRecorder):
+    do_GET = HeaderRecorder.do_POST
+
+
+class RedirectsAreNotFollowed(unittest.TestCase):
+    """A redirect must not carry the user's token or the plugin key elsewhere."""
+
+    def test_no_redirect_is_followed(self):
+        servers = [http.server.HTTPServer(("127.0.0.1", 0), h) for h in (Redirector, Elsewhere)]
+        for srv in servers:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+        t = plugin.Tools()
+        t.valves.mcp_url, Redirector.target = (f"http://127.0.0.1:{s.server_address[1]}/" for s in servers)
+        t.valves.plugin_key = "k" * 64
+        t.valves.timeout_seconds = 5
+        HeaderRecorder.seen = []
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code):
+                Redirector.code = code
+                out = asyncio.run(t.list_sessions(__oauth_token__=TOKEN, __user__={"id": "u-1"}))
+                self.assertEqual(HeaderRecorder.seen, [])
+                self.assertIn(f"redirect (HTTP {code})", out)
+                self.assertIn("mcp_url", out)
+
+
 class ConfirmRecorder(http.server.BaseHTTPRequestHandler):
     """Answers the first call with "confirmation required", later ones with OK."""
 

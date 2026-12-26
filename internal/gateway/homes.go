@@ -34,6 +34,12 @@ var (
 	errHomeExists  = errors.New("the home exists already")
 	// errPartialRestore: an extraction began and failed.
 	errPartialRestore = errors.New("the home may hold a mix of old and restored files")
+	// errNewHomeRemoved: a restore failed, and the home that it had created is
+	// gone again.
+	errNewHomeRemoved = errors.New("the new home was removed again")
+	// errHomeIncomplete: a restore failed, and the home that it had created
+	// could not be removed, or it is not known if it was.
+	errHomeIncomplete = errors.New("the new home is incomplete and could not be removed")
 )
 
 // homeOf returns the home volume name part of a persistent policy.
@@ -205,27 +211,6 @@ func (m *manager) export(ctx context.Context, userID, home string, w io.Writer, 
 	})
 }
 
-// errTruncated: a tar ended without its end marker (two zero blocks where a
-// header is due), so entries may be missing. archive/tar takes such an end for
-// a normal one.
-var errTruncated = errors.New("the home archive is incomplete: it has no end marker")
-
-// needMore reports the end of r as errTruncated. tar.Reader returns io.EOF
-// itself after a complete end marker, without reading on; every io.EOF that
-// comes from the stream is therefore too early.
-type needMore struct{ r io.Reader }
-
-func (n needMore) Read(p []byte) (int, error) {
-	k, err := n.r.Read(p)
-	if errors.Is(err, io.EOF) {
-		err = errTruncated
-		if k > 0 {
-			err = nil // the next read reports it, if there is one
-		}
-	}
-	return k, err
-}
-
 // copyHomeArchive keeps Docker's tar byte-for-byte, but refuses one that is
 // incomplete, and rejects an oversized member at its header, before Docker
 // streams a sparse file's expanded holes. The writer also counts headers,
@@ -247,7 +232,7 @@ func copyArchive(w io.Writer, r io.Reader, maxBytes int64, check func(*tar.Heade
 		maxBytes = math.MaxInt64
 	}
 	cw := &archiveLimitWriter{w: w, remaining: maxBytes}
-	tr := tar.NewReader(needMore{io.TeeReader(r, cw)})
+	tr := tar.NewReader(hometar.NeedMore(io.TeeReader(r, cw)))
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -513,7 +498,9 @@ func (m *manager) importHome(ctx context.Context, userID, home string, r io.Read
 
 // putHome is importHome. With onlyAbsent it refuses with errHomeExists, before
 // it stops or writes anything, if the home exists. That check and the import
-// are under the same locks, so no workspace creates the home in between.
+// are under the same locks, so no workspace creates the home in between. If a
+// home that it creates itself cannot be filled, it removes that home again
+// (errNewHomeRemoved, else errHomeIncomplete).
 func (m *manager) putHome(ctx context.Context, userID, home string, r io.Reader, onlyAbsent bool) ([]string, error) {
 	pols := m.policiesForHome(home)
 	if len(pols) == 0 {
@@ -532,12 +519,32 @@ func (m *manager) putHome(ctx context.Context, userID, home string, r io.Reader,
 	if err != nil {
 		return stopped, err
 	}
-	if absent {
-		if err := m.docker.CreateVolume(ctx, naming.Volume(userID, home), map[string]string{naming.LabelUser: userID, naming.LabelPolicy: pols[0]}); err != nil {
-			return stopped, fmt.Errorf("create volume: %w", err)
-		}
+	if !absent {
+		return stopped, m.extractHome(ctx, userID, home, r)
 	}
-	return stopped, m.withHelper(ctx, userID, home, func(helper string) error {
+	err = m.docker.CreateVolume(ctx, naming.Volume(userID, home), map[string]string{naming.LabelUser: userID, naming.LabelPolicy: pols[0]})
+	if err != nil {
+		err = fmt.Errorf("create volume: %w", err) // it may exist all the same
+	} else {
+		err = m.extractHome(ctx, userID, home, r)
+	}
+	if err == nil {
+		return stopped, nil
+	}
+	// The home did not exist when the locks were taken, so what is there now
+	// comes from this call. The cleanup must outlive a cancelled request.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if rerr := m.removeHomeLocked(cctx, userID, home); rerr != nil {
+		return stopped, fmt.Errorf("%w (%v): %w", errHomeIncomplete, rerr, err)
+	}
+	return stopped, fmt.Errorf("%w: %w", errNewHomeRemoved, err)
+}
+
+// extractHome writes the tar r into the existing home. The caller holds the
+// locks of the home and has stopped its containers.
+func (m *manager) extractHome(ctx context.Context, userID, home string, r io.Reader) error {
+	return m.withHelper(ctx, userID, home, func(helper string) error {
 		pr, pw := io.Pipe()
 		go func() { pw.CloseWithError(rerootHomeTar(r, pw)) }()
 		defer pr.Close()
@@ -595,9 +602,10 @@ func (m *manager) removeHomeLocked(ctx context.Context, userID, home string) err
 
 // rerootHomeTar turns Docker's "user/..." entries into entries relative to
 // the home directory itself (what PUT ...?path=/home/user expects) and drops
-// the entry for the directory itself. Anything outside "user/" is refused.
+// the entry for the directory itself. Anything outside "user/" is refused, and
+// so is an archive without its end marker.
 func rerootHomeTar(in io.Reader, out io.Writer) error {
-	tr := tar.NewReader(in)
+	tr := tar.NewReader(hometar.NeedMore(in))
 	tw := tar.NewWriter(out)
 	for {
 		h, err := tr.Next()

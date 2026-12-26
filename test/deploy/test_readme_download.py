@@ -1,4 +1,4 @@
-"""Runs the backup download that README.md documents against a stub gateway.
+"""Runs both home downloads that README.md documents against a stub gateway.
 
 A failed download must never touch an existing good backup (review item A37).
 """
@@ -9,6 +9,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import textwrap
 import threading
 import unittest
 from pathlib import Path
@@ -17,10 +18,15 @@ README = Path(__file__).resolve().parents[2] / "README.md"
 
 
 def documented():
-    """The shell text for the download: from its comment to the restore."""
-    section = README.read_text().split("### Back up, restore and delete homes", 1)[1]
+    """The shell text of each download, by section."""
+    text = README.read_text()
+    section = text.split("\n### Back up, restore and delete homes", 1)[1]
     block = re.search(r"```sh\n(.*?)```", section, re.S).group(1)
-    return block.split("# put it back", 1)[0]
+    step = text.split("\n#### Homes from before the quota", 1)[1].split("\n4. ", 1)[1].split("\n5. ", 1)[0]
+    return {
+        "backup": block.split("# put it back", 1)[0],
+        "quota migration": textwrap.dedent(re.search(r" *```sh\n(.*?) *```", step, re.S).group(1)),
+    }
 
 
 def archive():
@@ -78,9 +84,9 @@ class Download(unittest.TestCase):
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
 
-    def run_documented(self, mode):
+    def run_documented(self, block, mode):
         self.srv.mode = mode
-        text = documented()
+        text = documented()[block]
         self.assertIn("http://gateway:8080/admin/homes/default/archive", text)
         text = text.replace("http://gateway:8080", "http://127.0.0.1:%d" % self.srv.server_port).replace("<id>", "u-1")
         env = {"PATH": os.environ["PATH"], "HOME": self.dir.name, "ADMIN_API_KEY": "admin-key-for-the-stub"}
@@ -88,22 +94,33 @@ class Download(unittest.TestCase):
 
     def test_failures_keep_the_old_backup(self):
         old = Path(self.dir.name, "home.tar")
-        for mode in ("404", "redirect", "not a tar", "empty", "cut in a member", "cut at the end blocks"):
-            with self.subTest(answer=mode):
-                old.write_bytes(b"the good old backup")
-                p = self.run_documented(mode)
-                self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
-                self.assertEqual(old.read_bytes(), b"the good old backup")
-                self.assertEqual(os.listdir(self.dir.name), ["home.tar"])
+        for block in documented():
+            for mode in ("404", "redirect", "not a tar", "empty", "cut in a member", "cut at the end blocks"):
+                with self.subTest(block=block, answer=mode):
+                    old.write_bytes(b"the good old backup")
+                    p = self.run_documented(block, mode)
+                    self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertNotIn("export ok", p.stdout)
+                    self.assertEqual(old.read_bytes(), b"the good old backup")
+                    self.assertEqual(os.listdir(self.dir.name), ["home.tar"])
 
     def test_valid_archive_replaces_it(self):
         old = Path(self.dir.name, "home.tar")
-        old.write_bytes(b"the good old backup")
-        p = self.run_documented("valid")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(old.read_bytes(), GOOD)
-        self.assertEqual(os.listdir(self.dir.name), ["home.tar"])
-        self.assertEqual(self.srv.seen, [("/admin/homes/default/archive", "admin-key-for-the-stub", "u-1")])
+        listing = Path(self.dir.name, "home.list")
+        for block in documented():
+            with self.subTest(block=block):
+                old.write_bytes(b"the good old backup")
+                self.srv.seen.clear()
+                p = self.run_documented(block, "valid")
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertEqual(old.read_bytes(), GOOD)
+                self.assertFalse(Path(self.dir.name, "home.tar.part").exists())
+                self.assertEqual(self.srv.seen, [("/admin/homes/default/archive", "admin-key-for-the-stub", "u-1")])
+                if block == "quota migration":
+                    self.assertEqual(p.stdout, "export ok\n")
+                    self.assertEqual(listing.read_text(), "user/new.txt\n")
+                else:
+                    self.assertFalse(listing.exists())
 
 
 if __name__ == "__main__":

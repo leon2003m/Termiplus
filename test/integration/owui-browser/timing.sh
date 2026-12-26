@@ -10,17 +10,32 @@ POLICY="${1:-default}"
 STATE="${OWUI_E2E_STATE:-/var/tmp/owui-e2e}"
 OUT="${TIMING_OUT:-$STATE/artifacts/timing}"
 PROJECT=termiplus-owui
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+OWN_DIR="$STATE/owned"
+# shellcheck source=test/integration/owned.sh
+. "$ROOT/test/integration/owned.sh"
+own_verify || exit 1
 mkdir -p "$OUT"
 KEY="$(cat "$STATE/work/deploy/secrets/gateway_api_key")"
 now() { date +%s.%N; }
 RUN="${TIMING_LABEL:-run}"
 
+# IDs of the spec sandboxes on the networks of this run. The label alone also
+# matches the sandbox of another deployment.
+spec_containers() {
+  local c ctrs
+  ctrs="$(own_containers)" || return 1
+  for c in $ctrs; do
+    if [ "$(docker inspect -f '{{index .Config.Labels "termiplus.user"}}' "$c" 2>/dev/null)" = termiplus-spec ]; then echo "$c"; fi
+  done
+}
+
 # A cold sandbox: no spec container and no spec instance in the gateway, as right
 # after a stack start. COLD_CACHES=1 also drops the VM's page cache (the state
 # after a reboot), COLD_LOAD=<n> runs n CPU burners during the request (a stack
 # starting up with Keycloak and Open WebUI at the same time).
-mapfile -t old < <(docker ps -aq --filter label=termiplus.user=termiplus-spec)
-if [ "${#old[@]}" -gt 0 ]; then docker rm -f "${old[@]}" >/dev/null; fi
+old="$(spec_containers)"
+for c in $old; do docker rm -f "$c" >/dev/null; done
 docker restart "$PROJECT-gateway-1" >/dev/null
 for _ in $(seq 1 60); do
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$PROJECT-gateway-1")" = healthy ] && break
@@ -47,7 +62,8 @@ CURL=$!
 name=""; ip=""; first_conn=""; first_200=""
 while kill -0 "$CURL" 2>/dev/null; do
   if [ -z "$name" ]; then
-    name="$(docker ps -a --format '{{.Names}}' --filter label=termiplus.user=termiplus-spec | head -1)"
+    id="$(spec_containers | head -1)" || id=""
+    if [ -n "$id" ]; then name="$(docker inspect -f '{{.Name}}' "$id" 2>/dev/null || true)"; name="${name#/}"; fi
   fi
   if [ -n "$name" ] && [ -z "$ip" ]; then
     ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name" 2>/dev/null || true)"

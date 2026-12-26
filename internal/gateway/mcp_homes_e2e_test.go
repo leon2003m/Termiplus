@@ -287,6 +287,16 @@ func (f *fakeDir) FindUser(_ context.Context, name string) (*mcp.DirUser, error)
 	}
 	return nil, nil
 }
+func (f *fakeDir) User(_ context.Context, id string) (*mcp.DirUser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.users {
+		if u.ID == id {
+			return &u, nil
+		}
+	}
+	return nil, nil
+}
 func (f *fakeDir) Users(context.Context) ([]mcp.DirUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

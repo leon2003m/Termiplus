@@ -214,6 +214,28 @@ A backup holds only files, folders and links with plain names. If a home has ano
 
 A restore first checks the whole backup. A damaged backup changes nothing. If the restore itself stops partway, the home can hold a mix of old and restored files. The message then names the backup. The backup stays. Restore it again.
 
+### How termiplus finds departed users
+
+At every check, termiplus reads the list of all users from the identity provider. A disabled user is departed. A user whom termiplus knows, but who is not in the list, can be deleted. The list can be wrong or incomplete, so termiplus asks for each missing user directly. Only the answer "not found" (404) counts as deleted. After any other error, termiplus leaves this user alone and asks again at the next check.
+
+termiplus stops the check without any change in these cases:
+
+- The list cannot be read, or it is empty.
+- More than half of the known users without a departure record are missing. This also applies if there is only one such user and this user is missing. A wrong realm looks exactly like this.
+
+The log of the MCP server then has a line that starts with `departed users:`. Check `MCP_KC_ADMIN_URL` and `MCP_KC_REALM`. While the check stops, termiplus archives and restores no homes automatically.
+
+If the users are really deleted, do these steps:
+
+1. Back up the homes that you want to keep. Use the [admin API](../README.md#back-up-restore-and-delete-homes-admin-api).
+2. Stop the MCP server.
+3. Remove the deleted users from the file that `MCP_IDENTITY_FILE` names. Keep a copy of the file.
+4. Start the MCP server. termiplus no longer knows these users, so it does not archive their homes. Delete the homes with the admin API.
+
+To avoid this, disable users first and delete them after their homes are archived.
+
+If one home cannot be archived, termiplus still archives the other homes and removes the other containers of the user. The home and its workspaces stay. It tries again at every check. "It is not known if it was removed" means that Docker gave no clear answer. The record keeps the backup ID, and termiplus checks again.
+
 ### Departed users who come back
 
 When a departed user is enabled again, termiplus restores the homes that it removed. It uses the archives in the record of that user. It never writes over a home that exists. The record stays open until all these homes are restored. termiplus tries again at every check.
@@ -228,6 +250,8 @@ An open record appears in the console under **Homes that were not restored**. Th
    - **The user needs only the archived files.** Delete the current home with the admin API. Then select **Restore again**.
    - **The user needs both.** Unpack the archive with `gunzip -c <file> > home.tar`. Then send `home.tar` with `PUT` in the admin API. Files with the same name are replaced. Then select **Mark as resolved**.
    - **The user needs only the current files.** Select **Mark as resolved**.
+
+"A restore did not finish" means that an earlier restore stopped and the home can be incomplete. The message stays until the home is restored or you resolve the record. Without `ALLOW_HOME_REMOVE=1`, termiplus cannot remove such a home itself. Download the current home if the user has worked in it. Then set `ALLOW_HOME_REMOVE=1`, delete the home with the admin API and select **Restore again**.
 
 "An archive attempt ended without an answer" means that termiplus does not know if a home was removed. Compare the homes of the user with the archives. Then select **Mark as resolved**.
 

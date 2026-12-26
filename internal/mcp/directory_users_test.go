@@ -105,6 +105,42 @@ func TestKeycloakUsersErrorHidesBackendText(t *testing.T) {
 	}
 }
 
+// Only a 404 says that a user does not exist.
+func TestKeycloakUser(t *testing.T) {
+	status, body := 200, `{"id":"u-1","username":"erin","enabled":true}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			_, _ = w.Write([]byte(`{"access_token":"tok","expires_in":300}`))
+			return
+		}
+		if r.URL.Path != "/admin/realms/termiplus/users/u-1" {
+			t.Errorf("path %q", r.URL.Path)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	dir, _ := NewKeycloakDirectory(srv.URL, "termiplus", "c", "s")
+	if u, err := dir.User(context.Background(), "u-1"); err != nil || u == nil || !u.Enabled || u.Username != "erin" {
+		t.Fatalf("%+v %v", u, err)
+	}
+	status = 404
+	if u, err := dir.User(context.Background(), "u-1"); err != nil || u != nil {
+		t.Fatalf("404: %+v %v", u, err)
+	}
+	for _, status = range []int{401, 403, 500, 503} {
+		if _, err := dir.User(context.Background(), "u-1"); err == nil {
+			t.Errorf("%d must be an error", status)
+		}
+	}
+	status = 200
+	for _, body = range []string{"{}", "<html>", `{"id":"u-2"}`} {
+		if _, err := dir.User(context.Background(), "u-1"); err == nil {
+			t.Errorf("answer %q must be an error", body)
+		}
+	}
+}
+
 func TestKeycloakUsersMalformedAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/token") {

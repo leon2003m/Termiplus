@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Decides what a test run may delete. Sourced by run.sh, alpha-e2e.sh,
-# validate.sh and owui-browser/run.sh; does nothing when executed.
+# validate.sh, owui-browser/run.sh and owui-browser/timing.sh; does nothing when
+# executed.
 #
 # The state of a run is a directory ($OWN_DIR) that is written only after a
 # clean inventory of the Docker daemon. Cleanup needs that state, the same
